@@ -322,6 +322,21 @@ describe('createCustomerContextClient', () => {
     expect(JSON.parse(init.body as string)).toEqual({ variationIds: ['var_bottle'] });
   });
 
+  it('asks as an anonymous visitor when told to: credentials omit reaches fetch', async () => {
+    const fetcher = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ pricing: [], availability: [], memberships: [] }), {
+          status: 200,
+        }),
+    ) as unknown as typeof fetch;
+    const client = createCustomerContextClient(CONFIG, { fetcher, credentials: 'omit' });
+
+    await client.fetchPurchaseContext(['var_bottle']);
+
+    const [, init] = (fetcher as ReturnType<typeof vi.fn>).mock.calls[0] as [string, RequestInit];
+    expect(init.credentials).toBe('omit');
+  });
+
   it('skips the request entirely for an empty id list', async () => {
     const fetcher = vi.fn() as unknown as typeof fetch;
     const client = createCustomerContextClient(CONFIG, { fetcher });

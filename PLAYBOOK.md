@@ -61,13 +61,13 @@ status (`site-delta`, `working-plan`, `exploration`, `archive`). Follow
    key (`pgpk_live_…`, allowed origins = every marketing-site origin: production
    `www`, staging, `*.workers.dev` fallbacks, local dev). Server-rendered data
    still comes only from Sanity, and commerce islands read the storefront with the
-   publishable key. Session auth (§4) additionally needs the store's **secret**
-   key (`pgsk`) as `PRIVATE_PG_SECRET`: a runtime **Worker secret**
-   (`wrangler secret put PRIVATE_PG_SECRET --name <worker>`), never a build
-   variable, a GitHub variable or `PUBLIC_`. It serves only the `/api/auth/*` and
-   `/api/store/*` routes, so RULES.md Rule 1 (no Store API during SSR) is
-   unaffected. Until the publishable key exists, local dev, build and deploy fail
-   fast (§3); mock commerce exists only in stories and tests.
+   publishable key. That is the only key a site holds: customer sign-in is the
+   store's (§3), so a new site has no secret key, no auth Worker secret and no
+   `/api/auth/*` or `/api/store/*` route. Put the store domain on the winery's
+   own registrable domain (`store.example.com` beside `www.example.com`), or no
+   page ever sees a customer signed in. Until the publishable key exists, local
+   dev, build and deploy fail fast (§3); mock commerce exists only in stories and
+   tests.
 
 ## 2. Sanity provisioning
 
@@ -145,13 +145,37 @@ RULES.md Rule 5 is the invariant; this is what the reference site does about it:
   and `PUBLIC_STORE_ORIGIN` with a `requireEnv` that throws naming the variable;
   runtime modules do the same through `requireConfig` (`src/lib/config.ts`). No
   defaults for any of them.
-- **Customer auth is session auth, with no mode switch.** A site that still
-  carries `PUBLIC_PG_AUTH_MODE` must make it required with no default and build
-  `session` everywhere (CI, preview, prototype), then delete the flag and the
-  cross-origin `direct` model. It needs `PRIVATE_PG_SECRET` as a runtime Worker
-  secret (§1); the deploy refuses a Worker without it (§5). The session flow is
-  `docs/winery-store-requirements.md` §7 (reference site:
-  `src/lib/storefront-api/browser-auth.ts`, `src/pages/api/store/[...path].ts`).
+- **Customer auth is the store's sign-in, with no mode switch.** The store, on
+  the winery's own domain, holds the one sign-in in its HttpOnly cookies. The
+  site's pages call the public storefront API on that host directly and the
+  browser attaches the sign-in: no site route, no secret key, no session or
+  customer token anywhere in the site. The kit does all of it: `CartRuntime`
+  with `storefrontApi` alone, purchase panels with no `session`, and
+  `useCustomerSession()` / `customerSessionStore.signIn()` / `.signOut()` for
+  the header's account link (`docs/winery-store-requirements.md` §7).
+  - **Sign-in works only where the page and the store share a registrable
+    domain.** A preview host on another domain, a `*.workers.dev` fallback or
+    `localhost` shows every visitor signed out; test sign-in on a host under the
+    winery's domain.
+  - **Sign-out always leaves the document**: it reloads the page, or goes to the
+    on-site URL the site passes (and reloads if that is the same document),
+    after removing the cart token under the `tokenStorageKey` of the
+    `storefrontApi` it was configured with. Pass every island the same
+    `storefrontApi`. Only the logout endpoint's own 2xx counts (no redirect
+    followed, no renewal); a failed sign-out changes nothing and the site shows
+    the shopper that it failed.
+  - **Until the platform owns it, a sign-in that ends anywhere other than this
+    page's sign-out** (a sign-out on the store, an expiry, another tab) leaves
+    the cart the browser already holds.
+  - A site still on 0.7.x runs its own code-exchange session (`/api/auth/*`,
+    `/api/store/*`, `PRIVATE_PG_SECRET` as a Worker secret, the `session` and
+    `customerContextApi` props) until it moves; that is documented in §7 of the
+    requirements only as what those sites run. **Such a site must pass
+    `customerContextApi` to `CartRuntime`**: that prop alone keeps its cart
+    requests cookieless (the runtime cannot see a panel's `session`; a page
+    with a `session` panel and no such prop logs one `console.warn`). To move,
+    delete those routes, the secret and the two props, and point every sign-in
+    and sign-out at the kit.
 - **Seeds and scripts never default to production** (§2, RULES.md Rule 6).
 - **An empty prerendered page fails the build.** A throw in a page body is logged
   by the prerenderer, which then writes a zero-byte `index.html` and exits 0.
@@ -173,19 +197,26 @@ RULES.md Rule 5 is the invariant; this is what the reference site does about it:
       restricted / by-request; allocation: members-only / purchasable / in-cart /
       not-allocated). A product card that gates its own buy button asks the same
       permission question as the PDP and never lets the CMS lens decide it; pass
-      `signInHref`, `waitingListHref`, `customerContextApi` and `session` to the panel
+      `waitingListHref` to the panel, and no `session` or `customerContextApi`
+      (the panel follows the page's shared session read, and its SIGN IN goes to
+      the store's sign-in, returning to the page)
 - [ ] Multi-format wines show the FormatSelector (server-sorted variations);
       products with options (merch Color, Size) show the kit's `OptionSelector`.
       Compose both; the kit renders at most one
 - [ ] Cart sidebar, header indicator, add-to-cart all driven by kit hooks
 - [ ] Checkout hands off to the hosted checkout URL (with UTM appended)
-- [ ] Sign-in: every "Log in" link is the site's own `/api/auth/login`
-      (`ROUTES.login`), which 302s to the hosted OTP form; the callback exchanges
-      the code and lands the customer on the hosted account. `/sign-in` survives
-      only as the page a failed round trip lands on. No `direct` cross-origin mode
-- [ ] **Never prefetch `/api/*`.** `prefetchAll` is fine for pages but
-      `/api/auth/login` mints a CSRF nonce per GET, so a prefetch can overwrite the
-      nonce of a login in progress in another tab. Every anchor that can carry an
+- [ ] Sign-in: every "Log in" link starts the store's sign-in returning to the
+      current page (`customerSessionStore.signIn()`, or an anchor to
+      `createSignInUrl()`); "Sign out" calls `customerSessionStore.signOut()`,
+      which reloads the page on success, and shows the shopper when it rejects
+      (`CustomerSignOutError`, e.g. `503 sign_out_unavailable`; nothing changed).
+      The header's account link reads `useCustomerSession()` and renders
+      `unknown` (a failed read) as signed out. No site auth route (0.7.x sites
+      keep `/api/auth/login` until they move)
+- [ ] **Never prefetch `/api/*`.** `prefetchAll` is fine for pages, but an
+      endpoint can have side effects on GET (0.7.x sites: `/api/auth/login` mints a
+      CSRF nonce per GET, so a prefetch can overwrite the nonce of a login in
+      progress in another tab). Every anchor that can carry an
       endpoint href sets `data-astro-prefetch` from `prefetchAttr(href)` (reference site:
       `src/lib/site.ts`), and the route answers a prefetch request (`Sec-Purpose`,
       `Purpose` or `X-Moz` containing `prefetch`) with `204` and no cookie
@@ -283,9 +314,10 @@ that site's checkout.
 
 **Runtime secrets, headers, smoke**
 
-- **Worker secrets.** `PRIVATE_PG_SECRET` is set once per Worker with
-  `wrangler secret put`; `wrangler deploy` neither sets nor clears it, so a Worker
-  without it deploys green and then fails every sign-in. Both deploys run
+- **Worker secrets.** A site on the store's sign-in has no auth secret. A 0.7.x
+  site sets `PRIVATE_PG_SECRET` once per Worker with `wrangler secret put`;
+  `wrangler deploy` neither sets nor clears it, so a Worker without it deploys
+  green and then fails every sign-in. Its deploys run
   `.github/scripts/require-worker-secret.mjs`, which lists the Worker's secret
   *names* and fails first. Staging also needs `SANITY_API_READ_TOKEN` (it reads
   drafts per request); the deploy ships it with
@@ -306,9 +338,9 @@ that site's checkout.
   the served headers against the same module.
 - **Post-deploy smoke** (`scripts/smoke.ts`, list and rule in
   `tests/visual/smoke.ts`): after every deploy, fixed checks (home, a page, a wine
-  page, a product page, one legacy 301, `sitemap.xml`, `robots.txt`, and
-  `/api/auth/session` returning 200 JSON, which proves the Worker holds its
-  secret), then every URL in the deployed sitemap must answer 200 HTML with no
+  page, a product page, one legacy 301, `sitemap.xml`, `robots.txt`, and, on a
+  0.7.x site only, `/api/auth/session` returning 200 JSON, which proves the
+  Worker holds its secret), then every URL in the deployed sitemap must answer 200 HTML with no
   redirect hop. Redirects are not followed; failed probes retry (rollout lag).
   Staging renders on demand, so a page that throws on its content surfaces here as
   a 500. The deployed origin comes from `scripts/deployed-origin.ts`, not from a
@@ -356,8 +388,8 @@ cd ../winery-kit && pnpm docs:check
   reason; the test fails when one starts resolving, so the fix must delete the
   entry), both in `tests/visual/contract.ts`. Not followed: external store
   destinations (the contract asserts the first hop's status and `Location`, never
-  the store's page), and the login endpoint, which is checked as one hop to the
-  hosted login and not as a page; the three legacy `/profile` auth URLs make a
+  the store's page), and, on a 0.7.x site, the login endpoint, which is checked as
+  one hop to the hosted login and not as a page; the three legacy `/profile` auth URLs make a
   second, cross-origin hop through it by design. Unit tests cover published-routes
   integrity (sitemap ⇄ route files ⇄ redirect map), loader fail-fast, and render
   parity (`src/lib/published-routes.test.ts`, `src/lib/render-parity.test.ts`).
@@ -377,7 +409,10 @@ cd ../winery-kit && pnpm docs:check
 
 Then a browser pass: home, wines index, one single-format PDP, one
 multi-format PDP, add to cart → sidebar → checkout handoff, sign-in
-round-trip, 404, mobile nav, `prefers-reduced-motion`. For allocation sites:
+round-trip (from a URL with `utm_*` or `gclid`: the return lands on the same page
+without them and the stored attribution is unchanged) and sign-out (the page
+reloads with an empty cart), both on a host under the winery's domain (anywhere
+else every visitor reads signed out), 404, mobile nav, `prefers-reduced-motion`. For allocation sites:
 anonymous, signed-in non-member, and member-with-entitlement PDP states.
 
 ## 7. Cutover
@@ -431,7 +466,7 @@ to its checkout.
 | Problem block in preview, throw in production | `src/lib/problems.ts`, `src/lib/content/route.ts` |
 | Static/dynamic parity guard | `src/lib/render-parity.test.ts` |
 | Seed and migration safety | `scripts/seed/options.ts`, `scripts/seed/options.test.ts` |
-| Session auth, login, prefetch guard | `src/pages/api/auth/`, `src/lib/storefront-api/auth-flow.ts`, `prefetchAttr` in `src/lib/site.ts` |
+| Prefetch guard; session auth and login of a 0.7.x site (until it moves to the store's sign-in, §3) | `prefetchAttr` in `src/lib/site.ts`; `src/pages/api/auth/`, `src/lib/storefront-api/auth-flow.ts` |
 | Hosted join and booking links | `src/lib/content/store-links.ts`, `src/lib/content/load.ts`, `src/lib/redirects.ts` |
 | Security headers | `src/lib/security-headers.ts`, `src/middleware.ts` |
 | URL policy, canonical, robots, redirects | `src/lib/site.ts`, `src/components/Head.astro`, `src/lib/robots.ts`, `src/lib/redirects.ts` |

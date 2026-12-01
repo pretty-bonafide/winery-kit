@@ -21,6 +21,15 @@ export const CLICK_ID_PARAMS: ReadonlyArray<readonly [param: string, type: Click
   ['ttclid', 'tiktok'],
 ];
 
+/** The query params whose presence on a landing makes it a new touch: the UTM
+ * set and the ad click ids. A URL the kit sends a visitor back to (the store's
+ * sign-in return) carries none of them, or the return would replace the
+ * visitor's real touch. Derived from the two lists above, so it cannot drift. */
+export const TOUCH_QUERY_PARAMS: readonly string[] = [
+  ...UTM_KEYS.map((key) => `utm_${key}`),
+  ...CLICK_ID_PARAMS.map(([param]) => param),
+];
+
 /**
  * The stored last-touch acquisition. `params` is empty when the touch had no
  * UTMs. The optional keys are present only when known:

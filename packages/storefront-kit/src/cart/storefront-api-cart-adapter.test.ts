@@ -338,6 +338,106 @@ describe('getCart / getPromotions', () => {
     expect(tokenStorage.getCartToken()).toBe('valid-cart-token');
   });
 
+  it('sends cart requests with cookies by default, and renews an expired sign-in once', async () => {
+    const answers = [
+      () => new Response(JSON.stringify({ error: 'token_expired' }), { status: 401 }),
+      () => new Response(JSON.stringify({ id: 'draft_1', items: [] }), { status: 200 }),
+    ];
+    const calls: { url: string; init: RequestInit }[] = [];
+    const fetcher = vi.fn(async (url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      if (url.endsWith('/auth/refresh')) return new Response('{}', { status: 200 });
+      return (answers.shift() as () => Response)();
+    }) as unknown as typeof fetch;
+    const adapter = createStorefrontApiCartAdapter({
+      baseUrl: 'https://api.example.com/public/v1',
+      publishableKey: 'pk_test',
+      tokenStorage: createMemoryTokenStorage('valid-cart-token'),
+      fetcher,
+    });
+
+    const cart = await adapter.getCart();
+
+    expect(cart.itemCount).toBe(0);
+    expect(calls.map((call) => call.url.replace('https://api.example.com/public/v1', ''))).toEqual([
+      '/carts/current',
+      '/auth/refresh',
+      '/carts/current',
+    ]);
+    expect(calls.every((call) => call.init.credentials === 'include')).toBe(true);
+  });
+
+  it('lets the retry’s answer stand: one renewal, one retry', async () => {
+    const fetcher = vi.fn(async (url: string) =>
+      url.endsWith('/auth/refresh')
+        ? new Response('{}', { status: 200 })
+        : new Response(JSON.stringify({ error: 'token_expired' }), { status: 401 }),
+    ) as unknown as typeof fetch;
+    const adapter = createStorefrontApiCartAdapter({
+      baseUrl: 'https://api.example.com/public/v1',
+      publishableKey: 'pk_test',
+      tokenStorage: createMemoryTokenStorage('valid-cart-token'),
+      fetcher,
+    });
+
+    const error = await captureCartError(() => adapter.getCart());
+
+    expect(error.reason).toBe('token_expired');
+    expect(vi.mocked(fetcher).mock.calls.map(([url]) => String(url).split('/v1')[1])).toEqual([
+      '/carts/current',
+      '/auth/refresh',
+      '/carts/current',
+    ]);
+  });
+
+  it('an abort during the renewal cancels it, sends no retry, and settles as an abort', async () => {
+    const controller = new AbortController();
+    const urls: string[] = [];
+    let refreshSignal: AbortSignal | null | undefined;
+    const fetcher = vi.fn(async (url: string, init: RequestInit) => {
+      urls.push(url.split('/v1')[1]);
+      if (!url.endsWith('/auth/refresh')) {
+        return new Response(JSON.stringify({ error: 'token_expired' }), { status: 401 });
+      }
+      refreshSignal = init.signal;
+      // Like fetch: the request rejects when its signal aborts.
+      return new Promise<Response>((_, reject) => {
+        init.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+      });
+    }) as unknown as typeof fetch;
+    const adapter = createStorefrontApiCartAdapter({
+      baseUrl: 'https://api.example.com/public/v1',
+      publishableKey: 'pk_test',
+      tokenStorage: createMemoryTokenStorage('valid-cart-token'),
+      fetcher,
+    });
+
+    const read = adapter.getCart(controller.signal);
+    await vi.waitFor(() => expect(urls).toContain('/auth/refresh'));
+    controller.abort();
+
+    await expect(read).rejects.toMatchObject({ name: 'AbortError' });
+    expect(refreshSignal).toBe(controller.signal);
+    expect(urls).toEqual(['/carts/current', '/auth/refresh']);
+  });
+
+  it('never renews when cookies are not sent (a 0.7.x site)', async () => {
+    const fetcher = vi.fn(
+      async () => new Response(JSON.stringify({ error: 'token_expired' }), { status: 401 }),
+    ) as unknown as typeof fetch;
+    const adapter = createStorefrontApiCartAdapter({
+      baseUrl: 'https://api.example.com/public/v1',
+      publishableKey: 'pk_test',
+      tokenStorage: createMemoryTokenStorage('valid-cart-token'),
+      fetcher,
+      credentials: 'omit',
+    });
+
+    await captureCartError(() => adapter.getCart());
+
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
   it('getPromotions rejects when the quote fails, so the store can retry it', async () => {
     const fetcher = vi.fn(
       async () => new Response('{}', { status: 500 }),

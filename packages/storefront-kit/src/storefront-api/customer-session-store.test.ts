@@ -1,0 +1,564 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { resetCartTokenSignOutForTests } from '../cart/cart-token-sign-out.js';
+import { createStorefrontApiCartAdapter } from '../cart/storefront-api-cart-adapter.js';
+import {
+  CUSTOMER_SESSION_DEADLINE_MS,
+  type CustomerSessionLocation,
+  CustomerSignOutError,
+  createCustomerSessionStore,
+  resolveSignInReturnTo,
+} from './customer-session-store.js';
+
+const STORE = { baseUrl: 'https://store.example.com/api/public/v1', publishableKey: 'pk_test' };
+const PAGE = 'https://www.example.com/wines/2023-cabernet?ref=nav';
+const TOKEN_KEY = 'wine_turbo_public_cart_token';
+
+type Route = (init: RequestInit) => Response | Promise<Response>;
+
+function json(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), { status });
+}
+
+/** What a browser's fetch gives for a redirect under `redirect: 'manual'`. */
+function opaqueRedirect() {
+  return {
+    type: 'opaqueredirect',
+    status: 0,
+    ok: false,
+    headers: new Headers(),
+    text: async () => '',
+  } as unknown as Response;
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
+
+/** A fake store API: one handler per `METHOD path` under the API base. */
+function fakeApi(routes: Record<string, Route>) {
+  const calls: { key: string; init: RequestInit }[] = [];
+  const fetcher = vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
+    const key = `${init.method ?? 'GET'} ${String(input).replace(STORE.baseUrl, '')}`;
+    calls.push({ key, init });
+    const route = routes[key];
+    if (!route) throw new Error(`unexpected request: ${key}`);
+    return route(init);
+  }) as unknown as typeof fetch;
+  return { fetcher, calls, count: (key: string) => calls.filter((c) => c.key === key).length };
+}
+
+/** A page location that records what the store did to it, and what the cart
+ * token was at that moment. */
+function fakeLocation(href = PAGE) {
+  const events: { action: 'reload' | 'assign'; url?: string; tokenAtThatMoment: string | null }[] =
+    [];
+  const location: CustomerSessionLocation = {
+    href,
+    assign: vi.fn((url: string | URL) => {
+      events.push({
+        action: 'assign',
+        url: String(url),
+        tokenAtThatMoment: window.localStorage.getItem(TOKEN_KEY),
+      });
+    }),
+    reload: vi.fn(() => {
+      events.push({ action: 'reload', tokenAtThatMoment: window.localStorage.getItem(TOKEN_KEY) });
+    }),
+  };
+  return { location, events };
+}
+
+const SIGNED_IN = { status: 'authenticated', customer: { id: 'cus_1', firstName: 'Ada' } };
+
+function waitForStatus(store: ReturnType<typeof createCustomerSessionStore>) {
+  return vi.waitFor(() => {
+    const { status } = store.getSnapshot();
+    if (status === 'pending') throw new Error('still pending');
+    return status;
+  });
+}
+
+beforeEach(() => {
+  window.localStorage.clear();
+  resetCartTokenSignOutForTests();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+describe('customerSessionStore: one read per page load', () => {
+  it('reads the session once however many consumers configure it', async () => {
+    const api = fakeApi({ 'GET /auth/session': () => json(SIGNED_IN) });
+    const store = createCustomerSessionStore();
+
+    store.configure({ storefrontApi: STORE, fetcher: api.fetcher });
+    store.configure({ storefrontApi: { ...STORE }, fetcher: api.fetcher });
+    store.configure({ storefrontApi: { ...STORE }, fetcher: api.fetcher });
+
+    expect(await waitForStatus(store)).toBe('authenticated');
+    expect(api.count('GET /auth/session')).toBe(1);
+    expect(store.getSnapshot().customer).toEqual({ id: 'cus_1', firstName: 'Ada' });
+  });
+
+  it('sends the read with the sign-in cookies and the publishable key', async () => {
+    const api = fakeApi({ 'GET /auth/session': () => json({ status: 'anonymous' }) });
+    const store = createCustomerSessionStore();
+
+    store.configure({ storefrontApi: STORE, fetcher: api.fetcher });
+    expect(await waitForStatus(store)).toBe('anonymous');
+
+    const { init } = api.calls[0];
+    expect(init.credentials).toBe('include');
+    expect(new Headers(init.headers).get('X-Publishable-Key')).toBe('pk_test');
+  });
+
+  it('is pending until the read ends; the server snapshot stays pending', async () => {
+    const api = fakeApi({ 'GET /auth/session': () => json({ status: 'anonymous' }) });
+    const store = createCustomerSessionStore();
+
+    store.configure({ storefrontApi: STORE, fetcher: api.fetcher });
+    expect(store.getSnapshot().status).toBe('pending');
+
+    await waitForStatus(store);
+    expect(store.getServerSnapshot().status).toBe('pending');
+  });
+
+  it('keeps today’s renew-and-retry on an expired sign-in', async () => {
+    let renewed = false;
+    const api = fakeApi({
+      'GET /auth/session': () =>
+        renewed ? json(SIGNED_IN) : json({ error: 'token_expired' }, 401),
+      'POST /auth/refresh': () => {
+        renewed = true;
+        return json({});
+      },
+    });
+    const store = createCustomerSessionStore();
+
+    store.configure({ storefrontApi: STORE, fetcher: api.fetcher });
+
+    expect(await waitForStatus(store)).toBe('authenticated');
+    expect(api.count('GET /auth/session')).toBe(2);
+  });
+});
+
+describe('customerSessionStore: a read with no answer is unknown, and changes nothing', () => {
+  it('a failed request is unknown, logged, and touches no storage', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    window.localStorage.setItem(TOKEN_KEY, 'cart-token');
+    const api = fakeApi({
+      'GET /auth/session': () => {
+        throw new TypeError('network down');
+      },
+    });
+    const store = createCustomerSessionStore();
+
+    store.configure({ storefrontApi: STORE, fetcher: api.fetcher });
+
+    expect(await waitForStatus(store)).toBe('unknown');
+    expect(store.getSnapshot().customer).toBeNull();
+    expect(error).toHaveBeenCalledWith(
+      expect.stringContaining('session read failed'),
+      expect.any(Error),
+    );
+    expect(window.localStorage.getItem(TOKEN_KEY)).toBe('cart-token');
+    expect(window.localStorage.length).toBe(1);
+  });
+
+  it('an error answer, and a 401 the renewal did not cure, are unknown', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    for (const routes of [
+      { 'GET /auth/session': () => json({ message: 'boom' }, 503) },
+      {
+        'GET /auth/session': () => json({ error: 'token_expired' }, 401),
+        'POST /auth/refresh': () => json({}),
+      },
+      {
+        'GET /auth/session': () => json({ error: 'token_expired' }, 401),
+        'POST /auth/refresh': () => json({ error: 'invalid_refresh_token' }, 401),
+      },
+    ] as Record<string, Route>[]) {
+      const store = createCustomerSessionStore();
+      store.configure({ storefrontApi: STORE, fetcher: fakeApi(routes).fetcher });
+      expect(await waitForStatus(store)).toBe('unknown');
+    }
+  });
+
+  it('a read past the deadline is unknown and aborted, its late answer ignored, storage untouched', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    window.localStorage.setItem(TOKEN_KEY, 'cart-token');
+    let signal: AbortSignal | undefined;
+    const held = deferred<Response>();
+    const api = fakeApi({
+      'GET /auth/session': (init) => {
+        signal = init.signal ?? undefined;
+        return held.promise;
+      },
+    });
+    const store = createCustomerSessionStore();
+
+    store.configure({ storefrontApi: STORE, fetcher: api.fetcher });
+    await vi.advanceTimersByTimeAsync(CUSTOMER_SESSION_DEADLINE_MS - 1);
+    expect(store.getSnapshot().status).toBe('pending');
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(store.getSnapshot().status).toBe('unknown');
+    expect(signal?.aborted).toBe(true);
+
+    held.resolve(json(SIGNED_IN));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.getSnapshot().status).toBe('unknown');
+    expect(window.localStorage.getItem(TOKEN_KEY)).toBe('cart-token');
+  });
+});
+
+describe('customerSessionStore: sign out, then reload', () => {
+  it('on a 2xx with an empty body: removes the cart token, then reloads the page', async () => {
+    window.localStorage.setItem(TOKEN_KEY, 'members-cart-token');
+    const api = fakeApi({
+      'GET /auth/session': () => json(SIGNED_IN),
+      // The contract: 200 on success, with no body to depend on.
+      'POST /auth/logout': () => new Response(null, { status: 200 }),
+    });
+    const page = fakeLocation();
+    const store = createCustomerSessionStore({ location: () => page.location });
+    store.configure({ storefrontApi: STORE, fetcher: api.fetcher });
+
+    await store.signOut();
+
+    expect(api.count('POST /auth/logout')).toBe(1);
+    expect(api.calls.find((call) => call.key === 'POST /auth/logout')?.init.credentials).toBe(
+      'include',
+    );
+    expect(window.localStorage.getItem(TOKEN_KEY)).toBeNull();
+    // In that order: the token was already gone when the page reloaded.
+    expect(page.events).toEqual([{ action: 'reload', tokenAtThatMoment: null }]);
+    expect(page.location.assign).not.toHaveBeenCalled();
+  });
+
+  it('goes to the given URL instead of reloading, after the token is removed', async () => {
+    window.localStorage.setItem(TOKEN_KEY, 'members-cart-token');
+    const api = fakeApi({
+      'GET /auth/session': () => json(SIGNED_IN),
+      'POST /auth/logout': () => new Response(null, { status: 204 }),
+    });
+    const page = fakeLocation();
+    const store = createCustomerSessionStore({ location: () => page.location });
+    store.configure({ storefrontApi: STORE, fetcher: api.fetcher });
+
+    await store.signOut({ redirectTo: '/goodbye' });
+
+    expect(page.events).toEqual([
+      { action: 'assign', url: 'https://www.example.com/goodbye', tokenAtThatMoment: null },
+    ]);
+    expect(page.location.reload).not.toHaveBeenCalled();
+  });
+
+  it('a redirect to this document (a fragment at most differs) goes there, then reloads', async () => {
+    const api = fakeApi({
+      'GET /auth/session': () => json(SIGNED_IN),
+      'POST /auth/logout': () => new Response(null, { status: 200 }),
+    });
+    for (const [redirectTo, url] of [
+      ['#signed-out', `${PAGE}#signed-out`],
+      // A bare `#`: its URL's `hash` is empty, the document is still this one.
+      ['#', `${PAGE}#`],
+      [PAGE, PAGE],
+    ] as const) {
+      const page = fakeLocation();
+      const store = createCustomerSessionStore({ location: () => page.location });
+      store.configure({ storefrontApi: STORE, fetcher: api.fetcher });
+
+      await store.signOut({ redirectTo });
+
+      expect(page.events, redirectTo).toEqual([
+        { action: 'assign', url, tokenAtThatMoment: null },
+        { action: 'reload', tokenAtThatMoment: null },
+      ]);
+    }
+  });
+
+  it('with no redirectTo, reloads the page as it is when the sign-out succeeds', async () => {
+    const logout = deferred<Response>();
+    const api = fakeApi({
+      'GET /auth/session': () => json(SIGNED_IN),
+      'POST /auth/logout': () => logout.promise,
+    });
+    const page = fakeLocation();
+    const store = createCustomerSessionStore({ location: () => page.location });
+    store.configure({ storefrontApi: STORE, fetcher: api.fetcher });
+
+    const signOut = store.signOut();
+    await vi.waitFor(() => expect(api.count('POST /auth/logout')).toBe(1));
+    // The page changes its query while the sign-out is pending
+    // (`history.replaceState`): the reload keeps that URL; nothing is assigned.
+    page.location.href = `${PAGE}&tab=reviews`;
+    logout.resolve(new Response(null, { status: 200 }));
+    await signOut;
+
+    expect(page.events).toEqual([{ action: 'reload', tokenAtThatMoment: null }]);
+  });
+
+  it('a redirected sign-out (an opaque redirect, status 0) fails with code `redirected`', async () => {
+    window.localStorage.setItem(TOKEN_KEY, 'members-cart-token');
+    const api = fakeApi({
+      'GET /auth/session': () => json(SIGNED_IN),
+      'POST /auth/logout': () => opaqueRedirect(),
+    });
+    const page = fakeLocation();
+    const store = createCustomerSessionStore({ location: () => page.location });
+    store.configure({ storefrontApi: STORE, fetcher: api.fetcher });
+
+    const failure = await store.signOut().catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(CustomerSignOutError);
+    expect(failure).toMatchObject({ code: 'redirected', status: undefined });
+    expect((failure as Error).message).toContain('redirected the sign-out');
+    expect(window.localStorage.getItem(TOKEN_KEY)).toBe('members-cart-token');
+    expect(page.events).toEqual([]);
+  });
+
+  it('refuses a redirectTo off this site before anything is sent', async () => {
+    window.localStorage.setItem(TOKEN_KEY, 'members-cart-token');
+    const api = fakeApi({
+      'GET /auth/session': () => json(SIGNED_IN),
+      'POST /auth/logout': () => new Response(null, { status: 200 }),
+    });
+    const page = fakeLocation();
+    const store = createCustomerSessionStore({ location: () => page.location });
+    store.configure({ storefrontApi: STORE, fetcher: api.fetcher });
+
+    for (const elsewhere of ['https://evil.example/', '//evil.example/', 'javascript:alert(1)']) {
+      await expect(store.signOut({ redirectTo: elsewhere }), elsewhere).rejects.toThrow(
+        /this site/,
+      );
+    }
+    expect(api.count('POST /auth/logout')).toBe(0);
+    expect(window.localStorage.getItem(TOKEN_KEY)).toBe('members-cart-token');
+    expect(page.events).toEqual([]);
+  });
+
+  it('removes the token under the storefront’s own key, on a page with no cart, and no other', async () => {
+    window.localStorage.setItem(TOKEN_KEY, 'other-storefront-token');
+    window.localStorage.setItem('example_cart_token', 'members-cart-token');
+    const api = fakeApi({
+      'GET /auth/session': () => json(SIGNED_IN),
+      'POST /auth/logout': () => new Response(null, { status: 200 }),
+    });
+    const page = fakeLocation();
+    const store = createCustomerSessionStore({ location: () => page.location });
+    store.configure({
+      storefrontApi: { ...STORE, tokenStorageKey: 'example_cart_token' },
+      fetcher: api.fetcher,
+    });
+
+    await store.signOut();
+
+    expect(window.localStorage.getItem('example_cart_token')).toBeNull();
+    expect(window.localStorage.getItem(TOKEN_KEY)).toBe('other-storefront-token');
+  });
+
+  it('sends one sign-out, redirects not followed, and never renews', async () => {
+    const api = fakeApi({
+      'GET /auth/session': () => json(SIGNED_IN),
+      'POST /auth/refresh': () => json({}),
+      'POST /auth/logout': () => json({ error: 'token_expired' }, 401),
+    });
+    const page = fakeLocation();
+    const store = createCustomerSessionStore({ location: () => page.location });
+    store.configure({ storefrontApi: STORE, fetcher: api.fetcher });
+    await waitForStatus(store);
+
+    await expect(store.signOut()).rejects.toBeInstanceOf(CustomerSignOutError);
+
+    expect(api.count('POST /auth/logout')).toBe(1);
+    expect(api.count('POST /auth/refresh')).toBe(0);
+    expect(api.calls.find((call) => call.key === 'POST /auth/logout')?.init.redirect).toBe(
+      'manual',
+    );
+    expect(page.events).toEqual([]);
+  });
+
+  it('on a 503: rejects with the typed error; token, session state and page untouched', async () => {
+    window.localStorage.setItem(TOKEN_KEY, 'members-cart-token');
+    const api = fakeApi({
+      'GET /auth/session': () => json(SIGNED_IN),
+      'POST /auth/logout': () => json({ error: 'sign_out_unavailable' }, 503),
+    });
+    const page = fakeLocation();
+    const store = createCustomerSessionStore({ location: () => page.location });
+    store.configure({ storefrontApi: STORE, fetcher: api.fetcher });
+    await waitForStatus(store);
+    const before = store.getSnapshot();
+    const listener = vi.fn();
+    store.subscribe(listener);
+
+    const failure = await store.signOut().catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(CustomerSignOutError);
+    expect(failure).toMatchObject({ status: 503, code: 'sign_out_unavailable' });
+    expect(window.localStorage.getItem(TOKEN_KEY)).toBe('members-cart-token');
+    expect(store.getSnapshot()).toBe(before);
+    expect(listener).not.toHaveBeenCalled();
+    expect(page.events).toEqual([]);
+  });
+
+  it('rejects with the typed error on any other refusal, a redirect or no answer, changing nothing', async () => {
+    for (const logout of [
+      () => json({ message: 'nope' }, 500),
+      () => json({ error: 'forbidden' }, 403),
+      // Not followed (`redirect: 'manual'`): a redirect is not the endpoint's 2xx.
+      () => opaqueRedirect(),
+      () => {
+        throw new TypeError('network down');
+      },
+    ] as Route[]) {
+      window.localStorage.setItem(TOKEN_KEY, 'members-cart-token');
+      const page = fakeLocation();
+      const store = createCustomerSessionStore({ location: () => page.location });
+      store.configure({
+        storefrontApi: STORE,
+        fetcher: fakeApi({
+          'GET /auth/session': () => json(SIGNED_IN),
+          'POST /auth/logout': logout,
+        }).fetcher,
+      });
+
+      await expect(store.signOut()).rejects.toBeInstanceOf(CustomerSignOutError);
+      expect(window.localStorage.getItem(TOKEN_KEY)).toBe('members-cart-token');
+      expect(page.events).toEqual([]);
+
+      // The write guard is not latched: a cart-token write still lands.
+      window.localStorage.removeItem(TOKEN_KEY);
+      const adapter = createStorefrontApiCartAdapter({
+        ...STORE,
+        fetcher: fakeApi({
+          'POST /carts': () => json({ cartToken: 'new-cart-token', draftId: 'draft_2' }),
+          'POST /carts/current/items': () => json({}),
+          'GET /carts/current': () => json({ id: 'draft_2', items: [] }),
+        }).fetcher,
+      });
+      await adapter.addItem({ productId: 'prod', purchaseOptionId: 'var_1' });
+      expect(window.localStorage.getItem(TOKEN_KEY)).toBe('new-cart-token');
+    }
+  });
+
+  it('a token write attempted after the 2xx and before unload is dropped (held POST /carts)', async () => {
+    // The real adapter on real storage: an add with no saved token creates a
+    // cart, and that creation is held until after the sign-out.
+    const createCart = deferred<Response>();
+    const cartApi = fakeApi({
+      'POST /carts': () => createCart.promise,
+      'POST /carts/current/items': () => json({}),
+      'GET /carts/current': () => json({ id: 'draft_1', items: [] }),
+    });
+    const adapter = createStorefrontApiCartAdapter({ ...STORE, fetcher: cartApi.fetcher });
+    const add = adapter.addItem({ productId: 'prod', purchaseOptionId: 'var_1' });
+    await vi.waitFor(() => expect(cartApi.count('POST /carts')).toBe(1));
+
+    const page = fakeLocation();
+    const store = createCustomerSessionStore({ location: () => page.location });
+    store.configure({
+      storefrontApi: STORE,
+      fetcher: fakeApi({
+        'GET /auth/session': () => json(SIGNED_IN),
+        'POST /auth/logout': () => new Response(null, { status: 200 }),
+      }).fetcher,
+    });
+    await store.signOut();
+    expect(page.events).toEqual([{ action: 'reload', tokenAtThatMoment: null }]);
+
+    createCart.resolve(json({ cartToken: 'members-cart-token', draftId: 'draft_1' }));
+    await add;
+
+    expect(window.localStorage.getItem(TOKEN_KEY)).toBeNull();
+  });
+
+  it('a token write before any sign-out is kept (the guard drops only late writes)', async () => {
+    const cartApi = fakeApi({
+      'POST /carts': () => json({ cartToken: 'cart-token', draftId: 'draft_1' }),
+      'POST /carts/current/items': () => json({}),
+      'GET /carts/current': () => json({ id: 'draft_1', items: [] }),
+    });
+    const adapter = createStorefrontApiCartAdapter({ ...STORE, fetcher: cartApi.fetcher });
+
+    await adapter.addItem({ productId: 'prod', purchaseOptionId: 'var_1' });
+
+    expect(window.localStorage.getItem(TOKEN_KEY)).toBe('cart-token');
+  });
+});
+
+describe('sign in returns to the page it started from', () => {
+  it('refuses a return_to that is not on the page’s own origin', () => {
+    for (const elsewhere of [
+      'https://evil.example/wines',
+      '//evil.example/wines',
+      '/\\evil.example/wines',
+      'https://www.example.com.evil.example/',
+      'https://www.example.com@evil.example/',
+      'http://www.example.com/wines',
+      'https://store.example.com/account',
+      'javascript:alert(1)',
+      'data:text/html,hi',
+    ]) {
+      expect(() => resolveSignInReturnTo(elsewhere, PAGE), elsewhere).toThrow(/this site/);
+    }
+  });
+
+  it('accepts the page itself and any URL on its origin', () => {
+    expect(resolveSignInReturnTo(undefined, PAGE)).toBe(PAGE);
+    expect(resolveSignInReturnTo('/account?tab=orders', PAGE)).toBe(
+      'https://www.example.com/account?tab=orders',
+    );
+  });
+
+  it('strips the campaign parameters and keeps the rest of the query and the fragment', () => {
+    const tagged =
+      'https://www.example.com/wines/2023-cabernet?utm_source=ig&utm_medium=social&utm_campaign=fall&utm_term=t&utm_content=c&gclid=g1&gbraid=g2&wbraid=g3&msclkid=m&fbclid=f&ttclid=t2&ref=nav&color=red#notes';
+
+    expect(resolveSignInReturnTo(undefined, tagged)).toBe(
+      'https://www.example.com/wines/2023-cabernet?ref=nav&color=red#notes',
+    );
+    expect(resolveSignInReturnTo('/clubs?utm_source=email&tab=join#top', tagged)).toBe(
+      'https://www.example.com/clubs?tab=join#top',
+    );
+  });
+
+  it('signIn visits the store’s sign-in with the current page as return_to', () => {
+    const page = fakeLocation('https://www.example.com/wines/2023-cabernet?utm_source=ig&ref=nav');
+    const store = createCustomerSessionStore({ location: () => page.location });
+    store.configure({
+      storefrontApi: STORE,
+      fetcher: fakeApi({ 'GET /auth/session': () => json({ status: 'anonymous' }) }).fetcher,
+    });
+
+    store.signIn();
+
+    const visited = new URL(String(vi.mocked(page.location.assign).mock.calls[0][0]));
+    expect(`${visited.origin}${visited.pathname}`).toBe(`${STORE.baseUrl}/auth/login`);
+    expect(visited.searchParams.get('return_to')).toBe(
+      'https://www.example.com/wines/2023-cabernet?ref=nav',
+    );
+    expect(visited.searchParams.get('key')).toBe('pk_test');
+  });
+
+  it('starts no sign-in for a return_to on another origin', () => {
+    const page = fakeLocation();
+    const store = createCustomerSessionStore({ location: () => page.location });
+    store.configure({
+      storefrontApi: STORE,
+      fetcher: fakeApi({ 'GET /auth/session': () => json({ status: 'anonymous' }) }).fetcher,
+    });
+
+    expect(() => store.signIn('https://evil.example/')).toThrow(/this site/);
+    expect(() => store.createSignInUrl('//evil.example/')).toThrow(/this site/);
+    expect(page.location.assign).not.toHaveBeenCalled();
+  });
+});

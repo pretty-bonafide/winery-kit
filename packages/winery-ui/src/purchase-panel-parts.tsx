@@ -230,7 +230,8 @@ export function WaitingListCta({
 }
 
 /** Sign-in anchor — renders only in the members-only state, for a visitor who
- * is not signed in, when the site supplied `signInHref`. Extra anchor
+ * is not signed in: the store's sign-in returning to this page, or the
+ * site's `signInHref` when it supplies one. Extra anchor
  * attributes pass through (an Astro site sets `data-astro-prefetch` and
  * `data-astro-reload` on its login endpoint). Never a purchase CTA. */
 export function SignInCta({

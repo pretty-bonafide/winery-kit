@@ -1,0 +1,309 @@
+// The page's one read of the customer's sign-in on the store, shared by every
+// consumer: purchase panels and any account link a site renders.
+//
+// The store (the platform's host on the winery's own domain) holds the sign-in
+// in HttpOnly cookies. A page calls the public storefront API on that host
+// directly and the browser attaches the cookies, so nothing here sees, holds or
+// stores a customer token. This module reads who is signed in (once per page
+// load), starts a sign-in (a full page visit to the store), and ends one.
+//
+// It keeps no state across requests, page loads or tabs. The read happens once;
+// a sign-out reloads the page, which ends every request in flight and every
+// piece of in-memory state at once, so nothing has to be reconciled.
+//
+// One limit: the browser attaches the store's cookies only where the page and
+// the store share a registrable domain (`www.example.com` and
+// `store.example.com`). On any other host (a preview on another domain,
+// `localhost`) the read answers anonymous and the visitor is shown signed out.
+import { endCartTokensForSignOut } from '../cart/cart-token-sign-out.js';
+import { createLocalStorageCartTokenStorage } from '../cart/storefront-api-cart-adapter.js';
+import { TOUCH_QUERY_PARAMS } from '../utm/core.js';
+import { type AuthenticatedCustomerSession, createStorefrontAuthClient } from './auth.js';
+import type { StorefrontApiConfig } from './config.js';
+
+/** How long the page's session read may take before it is `unknown`. Bounds
+ * how long a buy button waits on the sign-in. */
+export const CUSTOMER_SESSION_DEADLINE_MS = 6000;
+
+export type CustomerSessionStatus = 'pending' | 'authenticated' | 'anonymous' | 'unknown';
+
+export interface CustomerSessionState {
+  /** `pending` until the page's read has ended; then `authenticated` or
+   * `anonymous` as the store answered, or `unknown` when the read failed, was
+   * answered with an error, or ran past `CUSTOMER_SESSION_DEADLINE_MS`.
+   * Render `unknown` as signed out. It causes nothing else. */
+  status: CustomerSessionStatus;
+  /** The signed-in customer, for display only (an account greeting). Never an
+   * authorization fact: the platform decides every request itself. */
+  customer: AuthenticatedCustomerSession['customer'] | null;
+}
+
+export interface ConfigureCustomerSessionOptions {
+  /** The same value the cart uses: a sign-out removes the cart token under its
+   * `tokenStorageKey` (the default key when none is set). */
+  storefrontApi: StorefrontApiConfig & { tokenStorageKey?: string };
+  fetcher?: typeof fetch;
+}
+
+export interface CustomerSignOutOptions {
+  /** Where to go once the store has ended the sign-in: an http(s) URL on the
+   * page's own origin, or sign-out is refused before it is sent. Default: the
+   * current page. A URL that is the current document (a fragment at most
+   * differs) is gone to and then reloaded, so the document always unloads. */
+  redirectTo?: string;
+}
+
+/** Why `signOut()` rejected. Nothing changed: the shopper is still signed in,
+ * and the cart, session and page are as they were, so show the shopper that
+ * the sign-out failed. `status` is the store's HTTP status (`503` with `code`
+ * `sign_out_unavailable` when the store could not end the sign-in); it is
+ * absent when the store could not be reached, or redirected the sign-out
+ * (`code` `redirected`). */
+export class CustomerSignOutError extends Error {
+  readonly code?: string;
+  readonly status?: number;
+
+  constructor(message: string, options: { code?: string; status?: number; cause?: unknown } = {}) {
+    super(message, options.cause === undefined ? undefined : { cause: options.cause });
+    this.name = 'CustomerSignOutError';
+    this.code = options.code;
+    this.status = options.status;
+  }
+}
+
+/** The parts of `window.location` the store uses (injectable for tests). */
+export type CustomerSessionLocation = Pick<Location, 'href' | 'assign' | 'reload'>;
+
+export interface CreateCustomerSessionStoreOptions {
+  /** Default: `window.location`, read when needed. */
+  location?: () => CustomerSessionLocation;
+}
+
+export interface CustomerSessionStore {
+  /** Starts the page's one session read. Every consumer may call it: a call
+   * after the first does nothing (one read per page load). */
+  configure(options: ConfigureCustomerSessionOptions): void;
+  getSnapshot(): CustomerSessionState;
+  /** The pristine `pending` state, for SSR and the hydration render. */
+  getServerSnapshot(): CustomerSessionState;
+  subscribe(listener: () => void): () => void;
+  /** The store's sign-in URL, returning to `returnTo` (default: the current
+   * page) without its campaign parameters. Throws when `returnTo` is not an
+   * http(s) URL on the page's own origin. */
+  createSignInUrl(returnTo?: string): string;
+  /** Visits the store's sign-in, returning to `returnTo` (default: the
+   * current page). Throws, and visits nothing, as `createSignInUrl` does. */
+  signIn(returnTo?: string): void;
+  /** Ends the sign-in on the store (`POST /auth/logout`, one request,
+   * redirects not followed). On the endpoint's own 2xx: removes this
+   * storefront's cart token from storage, then reloads the page (or goes to
+   * `redirectTo`), and resolves once that navigation has started: the page is
+   * unloading, so show nothing new. On a 503, any other non-2xx, a redirect
+   * or a network failure: rejects with a `CustomerSignOutError` and changes
+   * nothing. Throws, sending nothing, for a `redirectTo` off this site. */
+  signOut(options?: CustomerSignOutOptions): Promise<void>;
+  /** Tests, or a host that must start over: forgets the configuration and the
+   * read. */
+  reset(): void;
+}
+
+const initialState: CustomerSessionState = { status: 'pending', customer: null };
+
+/**
+ * The URL a sign-in returns to: `returnTo` (default: the page itself)
+ * resolved against the page, refused unless it is an http(s) URL on the page's
+ * own origin, so a sign-in can never land the customer on another site. The
+ * campaign parameters (`TOUCH_QUERY_PARAMS`: the UTM set and the ad click ids)
+ * are removed, since on return they would read as a new touch and replace the
+ * visitor's real one; the rest of the query and the fragment are kept.
+ */
+export function resolveSignInReturnTo(returnTo: string | undefined, pageUrl: string): string {
+  const target = resolveOnPageOrigin(returnTo ?? pageUrl, pageUrl, 'Sign-in return_to');
+  // Only touched when present: rewriting the query re-encodes the rest of it.
+  for (const param of TOUCH_QUERY_PARAMS) {
+    if (target.searchParams.has(param)) target.searchParams.delete(param);
+  }
+  return target.toString();
+}
+
+/** `url` resolved against the page; throws unless it is http(s) on the page's
+ * own origin. */
+function resolveOnPageOrigin(url: string, pageUrl: string, what: string): URL {
+  const page = new URL(pageUrl);
+  let target: URL;
+  try {
+    target = new URL(url, page);
+  } catch {
+    throw new Error(`${what} is not a URL.`);
+  }
+  const isWeb = target.protocol === 'https:' || target.protocol === 'http:';
+  if (!isWeb || target.origin !== page.origin) {
+    throw new Error(`${what} must be on this site (${page.origin}).`);
+  }
+  return target;
+}
+
+/** The document a URL names: origin, path and query; the fragment, a bare
+ * `#` included, is ignored. */
+function documentKey(url: URL) {
+  return url.origin + url.pathname + url.search;
+}
+
+function toSignOutError(error: unknown) {
+  const { code, status } = (error ?? {}) as { code?: unknown; status?: unknown };
+  const hasStatus = typeof status === 'number';
+  return new CustomerSignOutError(
+    hasStatus
+      ? `Sign-out failed: the store answered ${status}.`
+      : code === 'redirected'
+        ? 'Sign-out failed: the store redirected the sign-out.'
+        : 'Sign-out failed: the store could not be reached.',
+    {
+      code: typeof code === 'string' ? code : undefined,
+      status: hasStatus ? status : undefined,
+      cause: error,
+    },
+  );
+}
+
+export function createCustomerSessionStore(
+  options: CreateCustomerSessionStoreOptions = {},
+): CustomerSessionStore {
+  const getLocation = options.location ?? (() => window.location);
+  let state = initialState;
+  let config: ConfigureCustomerSessionOptions | null = null;
+  // Advances at reset(), so a read begun before it publishes nothing.
+  let generation = 0;
+  const listeners = new Set<() => void>();
+
+  function publish(next: CustomerSessionState) {
+    state = next;
+    for (const listener of listeners) listener();
+  }
+
+  function requireConfig(action: string) {
+    if (!config) throw new Error(`customerSessionStore: configure() must run before ${action}.`);
+    return config;
+  }
+
+  function read(active: ConfigureCustomerSessionOptions) {
+    const readGeneration = generation;
+    const baseFetcher: typeof fetch =
+      active.fetcher ?? ((input, init) => globalThis.fetch(input, init));
+    const controller = new AbortController();
+    // The read's own client: its requests (the read, and today's platform's
+    // renew-and-retry) stop at the deadline. Nothing else shares this signal.
+    const client = createStorefrontAuthClient(active.storefrontApi, {
+      fetcher: (input, init) => baseFetcher(input, { ...init, signal: controller.signal }),
+    });
+    let settled = false;
+    const settle = (next: CustomerSessionState, error?: unknown) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(deadline);
+      if (readGeneration !== generation) return;
+      if (next.status === 'unknown') {
+        // Never silent: a signed-in customer shown as signed out needs the
+        // breadcrumb.
+        console.error(
+          '[storefront] customer session read failed: the sign-in is unknown and the visitor is shown signed out.',
+          error,
+        );
+      }
+      publish(next);
+    };
+    const deadline = setTimeout(() => {
+      controller.abort();
+      settle(
+        { status: 'unknown', customer: null },
+        new Error(`Customer session read exceeded ${CUSTOMER_SESSION_DEADLINE_MS} ms.`),
+      );
+    }, CUSTOMER_SESSION_DEADLINE_MS);
+
+    client.getSession().then(
+      (view) =>
+        settle(
+          view.status === 'authenticated'
+            ? { status: 'authenticated', customer: view.customer }
+            : { status: 'anonymous', customer: null },
+        ),
+      // A failed request, an error answer, or a 401 the renewal did not cure:
+      // none of them is the store saying "anonymous".
+      (error: unknown) => settle({ status: 'unknown', customer: null }, error),
+    );
+  }
+
+  function createSignInUrl(returnTo?: string) {
+    const { storefrontApi, fetcher } = requireConfig('a sign-in');
+    const target = resolveSignInReturnTo(returnTo, getLocation().href);
+    return createStorefrontAuthClient(storefrontApi, { fetcher }).createLoginUrl(target);
+  }
+
+  return {
+    configure(next) {
+      if (config) return;
+      config = next;
+      read(next);
+    },
+
+    getSnapshot() {
+      return state;
+    },
+
+    getServerSnapshot() {
+      return initialState;
+    },
+
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+
+    createSignInUrl,
+
+    signIn(returnTo) {
+      getLocation().assign(createSignInUrl(returnTo));
+    },
+
+    async signOut(signOutOptions = {}) {
+      const { storefrontApi, fetcher } = requireConfig('a sign-out');
+      // Validated before the store is asked, so a `redirectTo` off this site
+      // is refused with nothing changed.
+      const location = getLocation();
+      const target =
+        signOutOptions.redirectTo === undefined
+          ? null
+          : resolveOnPageOrigin(signOutOptions.redirectTo, location.href, 'Sign-out redirectTo');
+      try {
+        // Its own client: no deadline or signal from the session read.
+        await createStorefrontAuthClient(storefrontApi, { fetcher }).logout();
+      } catch (error) {
+        throw toSignOutError(error);
+      }
+      // The sign-in is over. From here until the page unloads no cart token is
+      // written; this storefront's token goes now, then the document goes.
+      // Where to is decided now, against the page's URL at this moment: the
+      // current page is reloaded, and a target that is this document (only the
+      // fragment may differ) is gone to and then reloaded, never left standing.
+      endCartTokensForSignOut(createLocalStorageCartTokenStorage(storefrontApi.tokenStorageKey));
+      if (target === null) {
+        location.reload();
+        return;
+      }
+      const page = new URL(location.href);
+      location.assign(target.href);
+      if (documentKey(target) === documentKey(page)) location.reload();
+    },
+
+    reset() {
+      config = null;
+      generation += 1;
+      publish(initialState);
+    },
+  };
+}
+
+/** The page's shared session. Every kit consumer reads this one instance. */
+export const customerSessionStore = createCustomerSessionStore();

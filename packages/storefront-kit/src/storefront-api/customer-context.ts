@@ -135,6 +135,9 @@ export interface CustomerContextClient {
 
 export interface CustomerContextClientOptions {
   fetcher?: typeof fetch;
+  /** Default `'include'`. `'omit'` asks as an anonymous visitor: the answer
+   * then carries no customer's prices or memberships. */
+  credentials?: RequestCredentials;
 }
 
 export function createCustomerContextClient(
@@ -151,7 +154,7 @@ export function createCustomerContextClient(
     });
 
     const init: RequestInit = {
-      credentials: 'include',
+      credentials: options.credentials ?? 'include',
       headers,
       method: body === undefined ? 'GET' : 'POST',
     };

@@ -1,4 +1,5 @@
 import type { z } from 'zod';
+import { guardCartTokenStorage } from './cart-token-sign-out.js';
 import type {
   AddToCartInput,
   CartAdapter,
@@ -15,7 +16,7 @@ import {
   storefrontCheckoutSessionResponseSchema,
 } from './storefront-api-schemas.js';
 
-const DEFAULT_TOKEN_STORAGE_KEY = 'wine_turbo_public_cart_token';
+export const DEFAULT_CART_TOKEN_STORAGE_KEY = 'wine_turbo_public_cart_token';
 
 export interface CartTokenStorage {
   getCartToken(): string | null;
@@ -30,6 +31,9 @@ export interface StorefrontApiCartAdapterOptions {
   tokenStorage?: CartTokenStorage;
   tokenStorageKey?: string;
   fetcher?: typeof fetch;
+  /** Default `'include'`: cart and checkout requests carry the store's sign-in
+   * cookies. A 0.7.x site that holds its own session keeps `'omit'`
+   * (`CartRuntime` passes it when given `customerContextApi`). */
   credentials?: RequestCredentials;
   now?: () => Date;
 }
@@ -42,7 +46,7 @@ interface StorefrontRequestOptions {
 }
 
 export function createLocalStorageCartTokenStorage(
-  key = DEFAULT_TOKEN_STORAGE_KEY,
+  key = DEFAULT_CART_TOKEN_STORAGE_KEY,
 ): CartTokenStorage {
   return {
     getCartToken() {
@@ -77,10 +81,16 @@ export function createStorefrontApiCartAdapter(
 ): CartAdapter {
   const baseUrl = normalizeBaseUrl(options.baseUrl);
   const fetcher: typeof fetch = options.fetcher ?? ((input, init) => fetch(input, init));
-  const tokenStorage =
-    options.tokenStorage ?? createLocalStorageCartTokenStorage(options.tokenStorageKey);
+  // Every token write goes through the sign-out guard: once the store confirmed
+  // a sign-out on this page, a late write (a held `POST /carts`) is dropped.
+  const tokenStorage = guardCartTokenStorage(
+    options.tokenStorage ?? createLocalStorageCartTokenStorage(options.tokenStorageKey),
+  );
   const now = options.now ?? (() => new Date());
-  const credentials = options.credentials ?? 'omit';
+  // The store's sign-in cookies ride every cart request, so the platform
+  // decides each one for the customer signed in on the store, or for an
+  // anonymous visitor. A 0.7.x site that holds its own session passes 'omit'.
+  const credentials = options.credentials ?? 'include';
 
   async function request(path: string, requestOptions: StorefrontRequestOptions = {}) {
     const headers = new Headers({
@@ -104,7 +114,21 @@ export function createStorefrontApiCartAdapter(
       init.body = JSON.stringify(requestOptions.body);
     }
 
-    return fetcher(`${baseUrl}${path}`, init);
+    const response = await fetcher(`${baseUrl}${path}`, init);
+    // Today's platform can answer a request carrying an expired sign-in cookie
+    // `401 token_expired`: renew once and retry once, then the answer stands.
+    // Only when cookies are sent; nothing is shared with the session read.
+    if (credentials !== 'include' || response.status !== 401) return response;
+    if (getErrorReason(await readJsonBody(response.clone())) !== 'token_expired') return response;
+    const renewed = await fetcher(`${baseUrl}/auth/refresh`, {
+      credentials,
+      headers: { Accept: 'application/json', 'X-Publishable-Key': options.publishableKey },
+      method: 'POST',
+      signal: requestOptions.signal,
+    }).catch(() => null);
+    // A caller that cancelled meanwhile gets its abort, and no retry is sent.
+    requestOptions.signal?.throwIfAborted();
+    return renewed?.ok ? fetcher(`${baseUrl}${path}`, init) : response;
   }
 
   async function createCartToken() {

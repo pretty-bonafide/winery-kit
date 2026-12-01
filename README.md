@@ -185,7 +185,7 @@ so a shop card that never attaches `viewRef` drops out of the funnel at
    <script>
      import { initAnalytics, trackPageView } from '@pretty-good/storefront-kit/analytics';
 
-     void initAnalytics({ apiKey: import.meta.env.PUBLIC_AMPLITUDE_API_KEY, site: 'paco' });
+     void initAnalytics({ apiKey: import.meta.env.PUBLIC_AMPLITUDE_API_KEY, site: 'example' });
      // Client Router sites: astro:page-load fires on the first load and every
      // navigation. Without the Client Router, call trackPageView() once instead.
      document.addEventListener('astro:page-load', trackPageView);
@@ -209,7 +209,7 @@ with the store origin(s), as for `forwardUtmToLinks`:
 <script>
   import { initAnalytics, trackPageView, trackStoreLinkClicks } from '@pretty-good/storefront-kit/analytics';
 
-  void initAnalytics({ apiKey: import.meta.env.PUBLIC_AMPLITUDE_API_KEY, site: 'paco', serverUrl: '/api/e' });
+  void initAnalytics({ apiKey: import.meta.env.PUBLIC_AMPLITUDE_API_KEY, site: 'example', serverUrl: '/api/e' });
   trackStoreLinkClicks({ origins: import.meta.env.PUBLIC_STORE_ORIGIN });
   document.addEventListener('astro:page-load', trackPageView);
 </script>
@@ -345,8 +345,8 @@ record on every event.
   and a single leading `www.` removed so `www.instagram.com` and
   `instagram.com` report as one; other subdomains stay) and is ignored when it
   is internal (checked on the full hostname): the page's own host, any host on the same
-  site domain (the last two labels: `www.pacowinery.com` and
-  `store.pacowinery.com` are both `pacowinery.com`), or a configured internal
+  site domain (the last two labels: `www.examplewinery.com` and
+  `store.examplewinery.com` are both `examplewinery.com`), or a configured internal
   host. The two-label rule ignores the public suffix list, so on a `.co.uk`-style
   domain every `*.co.uk` site counts as internal; list hosts explicitly there.
 - **Brand hosts on other domains** (a store on the platform's domain, an auth
@@ -355,7 +355,7 @@ record on every event.
 
   ```ts
   configureUtmStorage({
-    storageKey: 'paco_utm_v1', // optional; default pg_utm_v1
+    storageKey: 'example_utm_v1', // optional; default pg_utm_v1
     internalHosts: [EXTERNAL_STORE_ORIGIN], // origins or hostnames
   });
   ```
@@ -424,8 +424,94 @@ What changes in the data (check charts and filters):
   `configureUtmStorage` / the `utmStorageKey` prop on `CartRuntime`).
 - Customer commerce context: `POST /purchase-context` batches pricing,
   availability, and memberships for visible PDP variations.
-- Who may buy (retail lens, opt-in): a site that supplies `session` (plus `signInHref`,
-  `waitingListHref`, `customerContextApi`) to `usePurchasePanel` gets, for a visitor the
-  platform denies with no request path, `members-only` (signed out: sentence, SIGN IN,
-  waiting list) or `not-allocated` (signed in). Without `session`, a denial is
-  `unavailable` as before. See `docs/winery-store-requirements.md` §4 and §7.
+- Who may buy (retail lens): a panel follows the page's shared session read, so for a
+  visitor the platform denies with no request path it shows `members-only` (signed out:
+  sentence, SIGN IN to the store, waiting list when `waitingListHref` is set) or
+  `not-allocated` (signed in). A 0.7.x panel given `customerContextApi` without `session`
+  keeps a denial `unavailable`. See `docs/winery-store-requirements.md` §4 and §7.
+
+## Customer sign-in (the store's)
+
+The store, on the winery's own domain (`store.example.com` beside
+`www.example.com`), holds the one sign-in in its HttpOnly cookies. A site holds
+no session, no customer token and no secret key, and has no auth route: the kit
+calls the public storefront API on the store's host with
+`credentials: 'include'`, and the browser attaches the sign-in.
+
+```tsx
+// The page's islands. The panels share one session read; the cart never waits for it.
+<CartRuntime client:load storefrontApi={storefrontApi} />
+<ExamplePurchasePanel client:load storefrontApi={storefrontApi} slug={slug} cartSeed={seed} />
+```
+
+```tsx
+// A header account link: the same read, no request of its own.
+import { useState } from 'react';
+import { customerSessionStore } from '@pretty-good/storefront-kit/storefront-api';
+import { useCustomerSession } from '@pretty-good/storefront-kit/react';
+
+export function AccountLink({ storefrontApi }) {
+  const { status, customer } = useCustomerSession(storefrontApi);
+  const [signOutFailed, setSignOutFailed] = useState(false);
+  if (status === 'authenticated') {
+    const signOut = () => {
+      setSignOutFailed(false);
+      // On success the page reloads. It rejects (a CustomerSignOutError) when
+      // the store did not end the sign-in: the shopper is still signed in, so say so.
+      customerSessionStore.signOut().catch(() => setSignOutFailed(true));
+    };
+    return (
+      <>
+        <button type="button" onClick={signOut}>
+          Sign out{customer?.firstName ? `, ${customer.firstName}` : ''}
+        </button>
+        {signOutFailed && <p role="alert">We couldn’t sign you out. Please try again.</p>}
+      </>
+    );
+  }
+  // pending and unknown render as signed out, the same as the server-rendered header
+  return (
+    <button type="button" onClick={() => customerSessionStore.signIn()}>
+      Sign in
+    </button>
+  );
+}
+```
+
+- **One read per page load.** Every purchase panel and every `useCustomerSession()`
+  share one `GET /auth/session`: `pending` until it ends, then `authenticated`,
+  `anonymous`, or `unknown` when the read failed, took over 6 s or was answered with an
+  error (logged). Render `unknown` as signed out; it causes nothing else.
+- **Sign in** (`signIn(returnTo?)` / `createSignInUrl(returnTo?)`) visits the store's
+  sign-in and comes back to the current page, without its UTM and ad click-id
+  parameters. A `returnTo` that is not on the page's own origin throws.
+- **Sign out** (`signOut({ redirectTo? })`) sends one `POST /auth/logout`, redirects not
+  followed, never renewed. On the endpoint's own 2xx it removes this storefront's cart
+  token (under the `tokenStorageKey` of the `storefrontApi` the session was configured
+  with, or the default key), then the document always unloads: it reloads, or goes to
+  `redirectTo` (an http(s) URL on this site; one that is this document, a fragment at most
+  differing, is gone to and then reloaded). Nothing writes a cart token back before the
+  unload. Otherwise (`503 sign_out_unavailable`, another refusal, a redirect, no answer)
+  it rejects with a `CustomerSignOutError` and nothing changes: show the shopper the
+  failure, as above. A `redirectTo` off this site is refused before anything is sent.
+- **Pass every island the same `storefrontApi`**, `tokenStorageKey` included, so the
+  session store (configured by the first island that reads it) knows which cart token a
+  sign-out removes.
+- **A visitor not known to be signed in** (`anonymous`, or `unknown`) gets the panel's
+  purchase-context read without cookies, so it can never show a customer's prices,
+  memberships or signed-in badge.
+- **Cart requests** carry cookies; against today's platform a `401 token_expired` answer
+  is renewed once (`POST /auth/refresh`) and the request retried once.
+- **Sign-in works only where the page and the store share a registrable domain.** A
+  preview host on another domain, a `*.workers.dev` fallback or `localhost` shows every
+  visitor signed out.
+- **Until the platform owns it**, a sign-in that ends anywhere other than this page's
+  sign-out (a sign-out on the store, an expiry, another tab) leaves the cart the browser
+  already holds.
+- **0.7.x sites** (own `/api/auth/*` and `/api/store/*`, `PRIVATE_PG_SECRET`) keep
+  working: `customerContextApi` on `CartRuntime` keeps cart requests at
+  `credentials: 'omit'`, and `session` / `customerContextApi` on a panel keep 0.7.2's
+  behaviour; neither reads the store's session. **`customerContextApi` on `CartRuntime` is
+  the only switch for the cart**: the runtime cannot see a panel's props, so a 0.7.x site
+  that passes only `session` to its panels sends cart requests with cookies, and the page
+  logs one `console.warn` naming the fix. The `customer-auth` exports are deprecated.

@@ -69,8 +69,13 @@ and login, so orders are attributable even though checkout happens on another or
   expired records read as "no attribution". Sites that predate the kit keep their original
   `{brand}_utm_v1` key through `configureUtmStorage` / `utmStorageKey`.
 - Storage failures (private mode, disabled storage) degrade silently to no attribution.
-- **Forwarding:** append stored params to (a) the checkout redirect URL and (b) the auth
-  `return_to` URL, without overwriting params already present on the target URL.
+- **Forwarding:** append stored params to (a) the checkout redirect URL and (b) on 0.7.x
+  sites, the auth `return_to` URL, without overwriting params already present on the target
+  URL. The store's sign-in (§7) returns to the site's own page, where the stored record
+  still is, so its `return_to` carries no campaign parameters: the kit removes the UTM set
+  and the ad click ids (`TOUCH_QUERY_PARAMS` in `utm/core.ts`, derived from the lists the
+  capture reads) from the page URL, since on return they would read as a new touch and
+  replace the stored one.
 
 **Reference:** `src/components/UtmCapture.astro`, `src/lib/utm/core.ts`, `src/lib/utm/storage.ts`
 
@@ -111,12 +116,14 @@ compound API. Sites pick a **lens**; the lens decides which states are reachable
   visitor's permission (a used-up per-customer cap, a `sold_out` status): muted price, no
   enabled purchase CTA; the alternative suggestion (below) fills the CTA slot.
 - `members-only` — a visitor who is not signed in. Allocation: anonymous or non-member.
-  Retail (opt-in, see §7): the platform's customer-aware read denies THIS visitor the
+  Retail (see §7): the platform's customer-aware read denies THIS visitor the
   purchase (`!canAddToCart` or `permission: 'unavailable'`, no cap, not `sold_out`), no
-  request path is open, and the site supplied the panel's `session` so the visitor is
-  known to be signed out. Without `session` a denial is `unavailable`, exactly as before.
+  request path is open, and the visitor is known to be signed out (the page's shared
+  session read, or a 0.7.x site's `session`). A 0.7.x panel given `customerContextApi`
+  without `session` keeps a denial `unavailable`, exactly as before.
   Price visible, the members sentence ("Reserved for select members. Sign in
-  to check your availability."), a SIGN IN action when the site supplies `signInHref`, the
+  to check your availability."), a SIGN IN action (the store's sign-in returning to the
+  page, or the site's `signInHref`), the
   waiting-list CTA (retail: only when `waitingListHref` is supplied); never an enabled
   purchase CTA. The anonymous read cannot say *why* a wine is not public, so the state
   never promises that signing in unlocks it.
@@ -242,7 +249,10 @@ test suites) and `winery-kit/packages/winery-ui` (PurchasePanel compound API);
    `CartRuntime` component from the required public config; calls the platform public v1
    cart endpoints with an
    `X-Cart-Token` header. Token created lazily via `POST /carts` and persisted in
-   `localStorage` (`wine_turbo_public_cart_token`). `credentials: 'omit'` on cart calls.
+   `localStorage` (`wine_turbo_public_cart_token`). `credentials: 'include'` on cart and
+   checkout calls, so the platform decides each one for the customer signed in on the store
+   (§7), or for an anonymous visitor. Cart requests never wait for the session read. A 0.7.x
+   site that passes `customerContextApi` to `CartRuntime` keeps `credentials: 'omit'`.
 
 **Cart contract** (normalized across adapters)
 - `CartSnapshot`: `{ id, currency: 'USD', itemCount, subtotal (cents), checkoutUrl, lines, updatedAt }`
@@ -285,14 +295,89 @@ test suites) and `winery-kit/packages/winery-ui` (PurchasePanel compound API);
 
 ## 7. Login / Auth (Required)
 
-**Model: hosted OTP on the store origin + a site-domain session.** The marketing site never
-handles credentials. The store runs the OTP form; the site exchanges the resulting
-authorization code server-side and keeps the tokens sealed in its own HttpOnly cookie, so
-the browser talks only to same-origin endpoints: no publishable key, no cross-site cookie,
-no CORS. The kit's `customer-auth` module owns the protocol; each site owns the
-`/api/auth/*` and `/api/store/*` endpoints and the cookie.
+**Model: the store holds the one sign-in.** No winery site holds a session, a customer
+token or a secret key, and a site has no auth route. The store (the platform's host on the
+winery's own domain, `{store origin}`) runs the hosted OTP form and keeps the sign-in in its
+own HttpOnly cookies. A site's pages call the public storefront API on that host directly
+(`PUBLIC_PG_STOREFRONT_API_URL`; every call carries `X-Publishable-Key` and
+`credentials: 'include'`), and the browser attaches the sign-in. Page script never sees,
+holds or stores a customer token. The kit owns the client: `customerSessionStore`
+(`@pretty-good/storefront-kit/storefront-api`) and `useCustomerSession`
+(`@pretty-good/storefront-kit/react`).
+
+**Sign-in works only where the page and the store share a registrable domain**
+(`www.example.com` and `store.example.com`). The browser attaches the store's cookies
+nowhere else: a page on a preview host on another domain, a `*.workers.dev` fallback or
+`localhost` shows every visitor signed out, and its cart is an anonymous cart.
 
 **Behavior**
+- **One session read per page load, shared.** `GET {API}/auth/session` →
+  `{ status: 'anonymous' }` or `{ status: 'authenticated', customer: { id, firstName?, email? } }`.
+  The kit reads it once per page load and every consumer shares the answer: every purchase
+  panel given no `session` (both lenses) and any account link the site renders with
+  `useCustomerSession()`. The status is `pending` until the read ends, then
+  `authenticated` or `anonymous` as the store answered, or `unknown` when the read failed,
+  was answered with an error, or had not answered within 6 s
+  (`CUSTOMER_SESSION_DEADLINE_MS`). `unknown` is logged, renders as signed out, and causes
+  nothing else. `customer` is for display only (an account greeting), never an
+  authorization fact: the platform decides every request itself. Against today's platform,
+  which can answer `401 { error: 'token_expired' }`, the read calls `POST {API}/auth/refresh`
+  once and reads again.
+- **Cart and checkout requests carry the sign-in** (`credentials: 'include'`), so the
+  platform decides each one for the signed-in customer, or for an anonymous visitor when
+  there is no sign-in. They never wait for the session read (§5). Against today's
+  platform, a cart request answered `401 { error: 'token_expired' }` is renewed once
+  (`POST {API}/auth/refresh`) and retried once, and that answer stands; nothing is shared
+  with the session read. A cart sent without cookies (a 0.7.x site) never renews.
+- **A visitor not known to be signed in sees nothing a signed-out visitor would not.**
+  When the shared read is `anonymous` or `unknown`, a panel's purchase-context read is
+  sent without cookies, so it cannot come back with a customer's prices, memberships or
+  the signed-in badge.
+- **Sign in:** `customerSessionStore.signIn(returnTo?)` (or an anchor to
+  `createSignInUrl(returnTo?)`) is a full page visit to
+  `{API}/auth/login?return_to={url}&key={publishableKey}`; the store signs the customer in
+  on its host and returns to `{url}`. `return_to` defaults to the current page, without its
+  campaign parameters (§3; the rest of the query and the fragment are kept), and is refused
+  (the call throws, nothing is visited) unless it is an http(s) URL on the page's own
+  origin. A purchase panel's SIGN IN defaults to the same URL; a site's `signInHref`
+  overrides it.
+- **Sign out, then leave the document:** `customerSessionStore.signOut()` sends one
+  `POST {API}/auth/logout`, with redirects not followed and no renewal. The store answers
+  `200` on success (the kit reads no body; only the endpoint's own 2xx counts), or
+  `503 { error: 'sign_out_unavailable' }` having changed nothing. On a 2xx the kit removes
+  the cart token of the storefront it signed out of (the `tokenStorageKey` of the
+  `storefrontApi` the session store was configured with, or the default key; every island
+  gets the same `storefrontApi`), then the document always unloads: it reloads, or
+  `signOut({ redirectTo })` goes to that URL. `redirectTo` must be http(s) on the page's own
+  origin (anything else is refused before the request is sent); one that is the current
+  document, a fragment at most differing, is gone to and then reloaded. The unload is the
+  design: it ends every request in flight and every piece
+  of in-memory state at once (cart, prices, the session read), so nothing is reconciled on
+  the page. Between the 2xx and the unload no cart token is written back to storage (one
+  in-memory flag on the page, set only once the unload is certain, checked at the cart
+  adapter's token writes). On a 503, any other non-2xx, a redirect (reported with `code`
+  `redirected` and no `status`) or a network failure, `signOut()` rejects with a `CustomerSignOutError`
+  (`status`, `code`) and changes nothing: the shopper is still signed in, so the site shows
+  that the sign-out failed.
+- **A sign-in that ends anywhere else leaves the cart.** Until the platform owns it, a
+  sign-in that ends other than through this page's sign-out (a sign-out on the store, an
+  expiry, a sign-out in another tab) leaves the cart the browser already holds: its token
+  stays in storage and the next page load reads that cart. (The platform change that closes
+  this: a cart a customer's request touched belongs to that customer, and an anonymous
+  request with its token gets a fresh cart.)
+- Nothing blocks page render on auth.
+
+**0.7.x sites until they move.** Sites built on 0.7.x hold a code-exchange session in their
+own HttpOnly cookie, with `/api/auth/*` and `/api/store/*` routes and the store's secret key
+as `PRIVATE_PG_SECRET`. That is not how a site is built any more; it is documented here only
+because those sites still run it. Their props keep 0.7.2's behaviour exactly: `CartRuntime`
+given `customerContextApi` sends cart requests with `credentials: 'omit'`; a panel given
+`session` or `customerContextApi` never reads the store's session. `customerContextApi` on
+`CartRuntime` is the only switch for the cart: the runtime cannot see a panel's props, so
+a site that passes only `session` to its panels sends cart requests with the store's
+cookies, and the page logs one `console.warn` naming the fix. The kit's `customer-auth`
+exports stay, each marked `@deprecated`. The 0.7.x flow, for those sites:
+
 - **Start login:** every sign-in link is the site's own `/api/auth/login`, reached by
   top-level navigation (not fetch, and never prefetched). The endpoint mints a CSRF nonce
   and redirects to `{API}/auth/login?return_to={callback}&key={publishableKey}&response_type=code`
@@ -325,8 +410,9 @@ no CORS. The kit's `customer-auth` module owns the protocol; each site owns the
   same-origin proxy) for the purchase-context read. When `session` is provided it is the
   only source of "signed in" on both lenses (the allocation lens's direct platform
   session read is skipped) and the purchase-context read waits until it is not `pending`.
-  Omitted, the panel behaves exactly as before: a retail denial stays `unavailable`, there
-  is no sign-in action, and the allocation lens reads its own platform session. The
+  A panel given `customerContextApi` without `session` behaves as 0.7.1 did: a retail
+  denial stays `unavailable`, there is no sign-in action, and the allocation lens reads its
+  own platform session. (A panel given neither follows the shared read, above.) The
   contract for `session`:
   - it SETTLES: the status goes `pending` -> `anonymous` | `authenticated`. A session read
     that fails is `anonymous`; the kit has no timeout, so a status that stays `pending`
@@ -354,26 +440,30 @@ no CORS. The kit's `customer-auth` module owns the protocol; each site owns the
 - **Logout:** `POST /api/auth/logout` clears the session and returns the anonymous view.
 - `/sign-in` is the page a failed round trip lands on, not the entry point.
 - Any auth error degrades silently to anonymous — never block page render on auth.
+- The secret key is a runtime server secret (`PRIVATE_PG_SECRET`), never a build variable
+  or a `PUBLIC_` value.
 
-The secret key is a runtime server secret (`PRIVATE_PG_SECRET`), never a build variable or a
-`PUBLIC_` value. The cross-origin `createStorefrontAuthClient` remains exported for older
-sites; new sites use session auth only.
-
-**Reference:** `packages/storefront-kit/src/customer-auth/`, `src/pages/api/auth/`,
+**Reference:** `packages/storefront-kit/src/storefront-api/customer-session-store.ts`,
+`packages/storefront-kit/src/react/use-customer-session.ts`,
+`packages/storefront-kit/src/cart/cart-token-sign-out.ts`; 0.7.x sites:
+`packages/storefront-kit/src/customer-auth/` (deprecated), `src/pages/api/auth/`,
 `src/pages/api/store/[...path].ts`
 
 ---
 
 ## 8. Header: Login State + Cart Indicator (Required)
 
-- Header/nav renders **anonymous by default** (SSR), then a client script checks the session
-  and progressively upgrades:
+- Header/nav renders **anonymous by default** (SSR), then a client island reads the page's
+  shared session (`useCustomerSession()`, §7; it adds no request of its own) and
+  progressively upgrades:
   - Elements tagged `data-auth-signin-label` swap text "SIGN IN" → "ACCOUNT" (and aria-label).
   - Elements tagged `data-auth-anonymous-only` (e.g., "Create Account") are hidden.
   - Applies across all nav surfaces: desktop nav, mobile menu, mobile tab bar.
 - **Cart indicator:** hydrated island in the header showing item count badge (capped display
   at "99+"); subscribes to the cart store; click opens the sidebar.
-- Auth check failures leave the default anonymous header — no errors surfaced.
+- A session read that fails (`unknown`) leaves the default anonymous header — no errors
+  surfaced. A sign-out that fails is different: the shopper is still signed in, so the
+  header says the sign-out did not go through (§7).
 
 **Reference:** `src/components/NavBar.astro`, `src/components/cart/<Brand>HeaderCartIndicator.tsx`
 
@@ -397,13 +487,21 @@ POST   /purchase-context             pricing + customer availability + membershi
 POST   /pricing/preview              promotion-evaluated customer pricing (credentialed)
 POST   /availability/customer        per-variation availability status + limits (credentialed)
 GET    /memberships                  non-cancelled club memberships (credentialed)
-GET    /auth/login?return_to=&key=&response_type=code   hosted OTP (top-level navigation, not fetch)
-POST   /auth/token                   code exchange + refresh (site server, secret key only; see §7)
+GET    /auth/session                 who is signed in on the store (credentialed; one read per page, §7)
+GET    /auth/login?return_to=&key=   the store's hosted sign-in (top-level navigation, not fetch)
+POST   /auth/logout                  end the sign-in on the store (credentialed) → 2xx, or
+                                     503 sign_out_unavailable having changed nothing
+POST   /auth/refresh                 renew an expired access cookie (credentialed; only after a
+                                     `401 token_expired`, which today's platform can answer)
+GET    /auth/login?return_to=&key=&response_type=code   0.7.x sites: hosted OTP, code mode
+POST   /auth/token                   0.7.x sites: code exchange + refresh (site server, secret key only)
 ```
 
 **Headers**
-- Browser: `X-Publishable-Key`, `Accept: application/json`; cart identity via `X-Cart-Token`.
-- Site server: `Authorization: Bearer {secret key}`; customer scope via `x-customer-token`.
+- Browser: `X-Publishable-Key`, `Accept: application/json`, `credentials: 'include'` (the
+  store's sign-in cookies); cart identity via `X-Cart-Token`.
+- Site server (0.7.x sites only): `Authorization: Bearer {secret key}`; customer scope via
+  `x-customer-token`.
 
 **Error code mapping** (normalized `CartErrorCode`, with `{ code, message, status?, recoverable? }`)
 

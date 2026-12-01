@@ -19,6 +19,7 @@ const bundleSchema = z.object({
 
 const IV_BYTES = 12;
 
+/** @deprecated Kept only for 0.7.x sites that hold their own session. */
 export async function sealSession(bundle: TokenBundle, secret: string): Promise<string> {
   const key = await deriveKey(secret);
   const iv = crypto.getRandomValues(new Uint8Array(IV_BYTES));
@@ -27,6 +28,7 @@ export async function sealSession(bundle: TokenBundle, secret: string): Promise<
   return `${toBase64Url(iv)}.${toBase64Url(new Uint8Array(ciphertext))}`;
 }
 
+/** @deprecated Kept only for 0.7.x sites that hold their own session. */
 export async function unsealSession(
   sealed: string | null | undefined,
   secret: string,

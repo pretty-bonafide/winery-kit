@@ -11,12 +11,14 @@
 // endpoints).
 import type { CustomerSessionView } from '../storefront-api/auth.js';
 
+/** @deprecated Kept only for 0.7.x sites that hold their own session. */
 export interface CustomerIdentity {
   id: string;
   firstName?: string;
   email?: string;
 }
 
+/** @deprecated Kept only for 0.7.x sites that hold their own session. */
 export interface TokenBundle {
   accessToken: string;
   refreshToken: string;
@@ -25,9 +27,12 @@ export interface TokenBundle {
   customer: CustomerIdentity;
 }
 
-/** Refresh this far before the hard expiry so an in-flight read never races it. */
+/** Refresh this far before the hard expiry so an in-flight read never races it.
+ *
+ * @deprecated Kept only for 0.7.x sites that hold their own session. */
 export const DEFAULT_REFRESH_SKEW_MS = 60_000;
 
+/** @deprecated Kept only for 0.7.x sites that hold their own session. */
 export function isAccessTokenExpired(
   bundle: TokenBundle,
   now: number,
@@ -36,11 +41,14 @@ export function isAccessTokenExpired(
   return now >= bundle.expiresAt - skewMs;
 }
 
-/** True when the bundle is still usable but close enough to expiry to refresh. */
+/** True when the bundle is still usable but close enough to expiry to refresh.
+ *
+ * @deprecated Kept only for 0.7.x sites that hold their own session. */
 export function shouldRefresh(bundle: TokenBundle, now: number): boolean {
   return isAccessTokenExpired(bundle, now);
 }
 
+/** @deprecated Kept only for 0.7.x sites that hold their own session. */
 export function toSessionView(bundle: TokenBundle | null): CustomerSessionView {
   if (!bundle) return { status: 'anonymous' };
   const { id, firstName, email } = bundle.customer;
@@ -60,6 +68,8 @@ export function toSessionView(bundle: TokenBundle | null): CustomerSessionView {
  * we read claims solely to render the account name/email, so an unverified
  * base64url decode of the payload is sufficient (and never used for authz).
  * Returns null when the value is not a well-formed JWT with a usable subject.
+ *
+ * @deprecated Kept only for 0.7.x sites that hold their own session.
  */
 export function decodeCustomerFromJwt(accessToken: string): CustomerIdentity | null {
   const payload = decodeJwtPayload(accessToken);

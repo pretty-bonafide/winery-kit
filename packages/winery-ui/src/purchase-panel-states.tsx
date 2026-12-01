@@ -4,9 +4,10 @@
 // consumer until that state has a designed render — the same discipline as
 // the per-state mock sheets, encoded in the types.
 //
-// The retail lens's `membersOnly` / `notAllocated` are optional: they resolve only
-// for a site that supplies the panel's `session`, and a site that has not
-// designed them gets its `unavailable` render (never nothing, never a buy button).
+// The retail lens's `membersOnly` / `notAllocated` are optional: they resolve once
+// the panel knows who the visitor is (the page's shared session read, or a 0.7.x
+// site's `session`), and a site that has not designed them gets its
+// `unavailable` render (never nothing, never a buy button).
 //
 // The `lens` prop only narrows the prop type (which renderers are required);
 // runtime dispatch reads the resolved state off the Root context.
@@ -25,8 +26,8 @@ export interface RetailStateRenderers {
    * used-up cap). */
   unavailable: PurchaseStateRenderer;
   /** OPTIONAL. The platform says an anonymous visitor may not buy this wine and
-   * no request path is open (reachable only when the site supplies the panel's
-   * `session`): the members sentence, a sign-in action and the waiting-list CTA.
+   * no request path is open (reachable once the panel knows the visitor is
+   * signed out): the members sentence, a sign-in action and the waiting-list CTA.
    * Says nothing about why the wine is not public. Omitted → the `unavailable`
    * renderer is used. */
   membersOnly?: PurchaseStateRenderer;
