@@ -14,7 +14,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "build:watch": "tsc -p tsconfig.build.json --watch --preserveWatchOutput",
-    "test": "vitest run --passWithNoTests"
+    "test": "tsc -p tsconfig.json && vitest run --passWithNoTests"
   },
   "peerDependencies": {
     "@pretty-good/storefront-kit": "^0.8.0",

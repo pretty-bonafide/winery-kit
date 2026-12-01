@@ -484,24 +484,32 @@ export function AccountLink({ storefrontApi }) {
   error (logged). Render `unknown` as signed out; it causes nothing else.
 - **Sign in** (`signIn(returnTo?)` / `createSignInUrl(returnTo?)`) visits the store's
   sign-in and comes back to the current page, without its UTM and ad click-id
-  parameters. A `returnTo` that is not on the page's own origin throws.
+  parameters or any username and password. A `returnTo` that is not on the page's own
+  origin throws.
 - **Sign out** (`signOut({ redirectTo? })`) sends one `POST /auth/logout`, redirects not
   followed, never renewed. On the endpoint's own 2xx it removes this storefront's cart
   token (under the `tokenStorageKey` of the `storefrontApi` the session was configured
-  with, or the default key), then the document always unloads: it reloads, or goes to
-  `redirectTo` (an http(s) URL on this site; one that is this document, a fragment at most
-  differing, is gone to and then reloaded). Nothing writes a cart token back before the
-  unload. Otherwise (`503 sign_out_unavailable`, another refusal, a redirect, no answer)
-  it rejects with a `CustomerSignOutError` and nothing changes: show the shopper the
-  failure, as above. A `redirectTo` off this site is refused before anything is sent.
+  with, or the default key), the session becomes `anonymous`, and the page reloads, or
+  goes to `redirectTo` (an http(s) URL on this site, username and password dropped; one
+  that is this document, a fragment at most differing, is gone to and then reloaded).
+  Nothing on that page writes a cart token back afterwards. A document the navigation does
+  not replace (the target answers `204`, or the visitor stops it) shows the visitor signed
+  out in `useCustomerSession()`, keeps what its purchase panels showed, needs a reload for
+  its cart to work again, and reloads if it is restored from the back-forward cache.
+  Otherwise (`503 sign_out_unavailable`, another refusal, a redirect, an unreachable store,
+  or no answer within 6 s: `code` `timeout`) it rejects with a `CustomerSignOutError` and nothing
+  changes on the page: show the shopper the failure, as above. A timeout means the store
+  did not answer in time; it may or may not have ended the sign-in, and the next session
+  read says which. A `redirectTo` off this site is refused before anything is sent.
 - **Pass every island the same `storefrontApi`**, `tokenStorageKey` included, so the
   session store (configured by the first island that reads it) knows which cart token a
   sign-out removes.
 - **A visitor not known to be signed in** (`anonymous`, or `unknown`) gets the panel's
   purchase-context read without cookies, so it can never show a customer's prices,
   memberships or signed-in badge.
-- **Cart requests** carry cookies; against today's platform a `401 token_expired` answer
-  is renewed once (`POST /auth/refresh`) and the request retried once.
+- **Cart requests** carry cookies and follow no redirect (one fails like a network
+  failure); against today's platform a `401 token_expired` answer is renewed once
+  (`POST /auth/refresh`) and the request retried once.
 - **Sign-in works only where the page and the store share a registrable domain.** A
   preview host on another domain, a `*.workers.dev` fallback or `localhost` shows every
   visitor signed out.
@@ -515,3 +523,6 @@ export function AccountLink({ storefrontApi }) {
   the only switch for the cart**: the runtime cannot see a panel's props, so a 0.7.x site
   that passes only `session` to its panels sends cart requests with cookies, and the page
   logs one `console.warn` naming the fix. The `customer-auth` exports are deprecated.
+- **Upgrading to 0.8.0:** a retail `PurchasePanel.States` must pass `membersOnly` and
+  `notAllocated` (a panel following the shared read reaches both); without them it no
+  longer compiles, and there is no fallback to `unavailable`.

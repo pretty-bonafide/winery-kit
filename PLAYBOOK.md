@@ -157,13 +157,18 @@ RULES.md Rule 5 is the invariant; this is what the reference site does about it:
     domain.** A preview host on another domain, a `*.workers.dev` fallback or
     `localhost` shows every visitor signed out; test sign-in on a host under the
     winery's domain.
-  - **Sign-out always leaves the document**: it reloads the page, or goes to the
+  - **Sign-out reloads or navigates**: it reloads the page, or goes to the
     on-site URL the site passes (and reloads if that is the same document),
     after removing the cart token under the `tokenStorageKey` of the
     `storefrontApi` it was configured with. Pass every island the same
-    `storefrontApi`. Only the logout endpoint's own 2xx counts (no redirect
-    followed, no renewal); a failed sign-out changes nothing and the site shows
-    the shopper that it failed.
+    `storefrontApi`. A document the navigation does not replace (a `204`, or a
+    stopped navigation) shows the visitor signed out in its account link (its
+    purchase panels keep what they showed), needs a reload for its cart, and
+    reloads if restored from the back-forward cache. Only the logout
+    endpoint's own 2xx counts (no redirect followed, no renewal, 6 s to answer);
+    a failed sign-out changes nothing on the page and the site shows the
+    shopper that it failed (after a timeout the store may or may not have ended
+    the sign-in; the next session read says which).
   - **Until the platform owns it, a sign-in that ends anywhere other than this
     page's sign-out** (a sign-out on the store, an expiry, another tab) leaves
     the cart the browser already holds.
@@ -176,6 +181,8 @@ RULES.md Rule 5 is the invariant; this is what the reference site does about it:
     with a `session` panel and no such prop logs one `console.warn`). To move,
     delete those routes, the secret and the two props, and point every sign-in
     and sign-out at the kit.
+  - **Upgrading to 0.8.0**, either way: a retail `PurchasePanel.States` must
+    pass `membersOnly` and `notAllocated`; without them it no longer compiles.
 - **Seeds and scripts never default to production** (§2, RULES.md Rule 6).
 - **An empty prerendered page fails the build.** A throw in a page body is logged
   by the prerenderer, which then writes a zero-byte `index.html` and exits 0.

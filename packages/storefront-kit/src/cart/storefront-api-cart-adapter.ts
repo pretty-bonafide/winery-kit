@@ -106,6 +106,9 @@ export function createStorefrontApiCartAdapter(
       credentials,
       headers,
       method: requestOptions.method ?? 'GET',
+      // Never followed: a redirect would carry the cart token (and the
+      // cookies) to wherever it points. It fails like any network failure.
+      redirect: 'error',
       signal: requestOptions.signal,
     };
 
@@ -124,6 +127,7 @@ export function createStorefrontApiCartAdapter(
       credentials,
       headers: { Accept: 'application/json', 'X-Publishable-Key': options.publishableKey },
       method: 'POST',
+      redirect: 'error',
       signal: requestOptions.signal,
     }).catch(() => null);
     // A caller that cancelled meanwhile gets its abort, and no retry is sent.

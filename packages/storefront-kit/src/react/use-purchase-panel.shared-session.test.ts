@@ -157,6 +157,8 @@ const fetchStub = vi.fn(async (input: RequestInfo | URL, init: RequestInit = {})
       return json(api.cartReads === 1 ? SAVED_CART : SAVED_CART_WITH_ADD);
     case 'POST /carts/current/items':
       return json({});
+    case 'POST /auth/logout':
+      return new Response(null, { status: 200 });
     default:
       throw new Error(`unexpected request: ${key}`);
   }
@@ -314,6 +316,27 @@ describe('a failed session read is unknown', () => {
 
     expect(mocks.fetchContext).toHaveBeenCalledWith(['var_1'], 'include');
     expect(panels.a.view.memberBadge).toBe('SIGNED IN · CLUB');
+  });
+});
+
+describe('a sign-out on this page', () => {
+  it('publishes anonymous; a panel keeps what it showed and logs no contract violation', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const reload = vi.spyOn(window.location, 'reload').mockImplementation(() => undefined);
+    await renderPage(runtime(), panel('a'));
+    expect(panels.a.view.state).toBe('purchasable');
+
+    await act(async () => {
+      await customerSessionStore.signOut();
+    });
+    await settle();
+
+    expect(customerSessionStore.getSnapshot().status).toBe('anonymous');
+    expect(reload).toHaveBeenCalledTimes(1);
+    // Frozen at its first settled status until the reload replaces it.
+    expect(panels.a.isAuthenticated).toBe(true);
+    expect(panels.a.view.state).toBe('purchasable');
+    expect(error).not.toHaveBeenCalled();
   });
 });
 

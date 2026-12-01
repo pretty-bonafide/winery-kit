@@ -367,6 +367,56 @@ describe('getCart / getPromotions', () => {
     expect(calls.every((call) => call.init.credentials === 'include')).toBe(true);
   });
 
+  it('follows no redirect: the request, the renewal and the retry are sent with redirect: error', async () => {
+    const answers = [
+      () => new Response(JSON.stringify({ error: 'token_expired' }), { status: 401 }),
+      () => new Response(JSON.stringify({ id: 'draft_1', items: [] }), { status: 200 }),
+    ];
+    const calls: { url: string; init: RequestInit }[] = [];
+    const fetcher = vi.fn(async (url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      if (url.endsWith('/auth/refresh')) return new Response('{}', { status: 200 });
+      return (answers.shift() as () => Response)();
+    }) as unknown as typeof fetch;
+    const adapter = createStorefrontApiCartAdapter({
+      baseUrl: 'https://api.example.com/public/v1',
+      publishableKey: 'pk_test',
+      tokenStorage: createMemoryTokenStorage('valid-cart-token'),
+      fetcher,
+    });
+
+    await adapter.getCart();
+
+    expect(calls.map((call) => [call.url.split('/v1')[1], call.init.redirect])).toEqual([
+      ['/carts/current', 'error'],
+      ['/auth/refresh', 'error'],
+      ['/carts/current', 'error'],
+    ]);
+  });
+
+  it('a redirected request fails as a network failure and leaves the stored token alone', async () => {
+    // What fetch does under `redirect: 'error'` when the answer is a redirect.
+    const fetcher = vi.fn(async () => {
+      throw new TypeError('Failed to fetch');
+    }) as unknown as typeof fetch;
+    const tokenStorage = createMemoryTokenStorage('valid-cart-token');
+    const adapter = createStorefrontApiCartAdapter({
+      baseUrl: 'https://api.example.com/public/v1',
+      publishableKey: 'pk_test',
+      tokenStorage,
+      fetcher,
+    });
+
+    await expect(adapter.getCart()).rejects.toBeInstanceOf(TypeError);
+    await expect(
+      adapter.addItem({ productId: 'prod_1', purchaseOptionId: 'var_1' }),
+    ).rejects.toBeInstanceOf(TypeError);
+    expect(tokenStorage.getCartToken()).toBe('valid-cart-token');
+    expect(
+      vi.mocked(fetcher).mock.calls.every(([, init]) => (init as RequestInit).redirect === 'error'),
+    ).toBe(true);
+  });
+
   it('lets the retry’s answer stand: one renewal, one retry', async () => {
     const fetcher = vi.fn(async (url: string) =>
       url.endsWith('/auth/refresh')

@@ -251,7 +251,9 @@ test suites) and `winery-kit/packages/winery-ui` (PurchasePanel compound API);
    `X-Cart-Token` header. Token created lazily via `POST /carts` and persisted in
    `localStorage` (`wine_turbo_public_cart_token`). `credentials: 'include'` on cart and
    checkout calls, so the platform decides each one for the customer signed in on the store
-   (§7), or for an anonymous visitor. Cart requests never wait for the session read. A 0.7.x
+   (§7), or for an anonymous visitor. Cart requests, and their renewal, follow no redirect
+   (`redirect: 'error'`: a redirect fails like a network failure, so the cart token never
+   goes elsewhere). Cart requests never wait for the session read. A 0.7.x
    site that passes `customerContextApi` to `CartRuntime` keeps `credentials: 'omit'`.
 
 **Cart contract** (normalized across adapters)
@@ -329,42 +331,56 @@ nowhere else: a page on a preview host on another domain, a `*.workers.dev` fall
   platform, a cart request answered `401 { error: 'token_expired' }` is renewed once
   (`POST {API}/auth/refresh`) and retried once, and that answer stands; nothing is shared
   with the session read. A cart sent without cookies (a 0.7.x site) never renews.
-- **A visitor not known to be signed in sees nothing a signed-out visitor would not.**
-  When the shared read is `anonymous` or `unknown`, a panel's purchase-context read is
-  sent without cookies, so it cannot come back with a customer's prices, memberships or
-  the signed-in badge.
+- **A purchase panel shows a visitor not known to be signed in nothing a signed-out
+  visitor would not.** The kit enforces this for two reads only, the session read and a
+  panel's purchase-context read: when the shared read is `anonymous` or `unknown`, the
+  panel's purchase-context read is sent without cookies, so it cannot come back with a
+  customer's prices, memberships or the signed-in badge. Product cards are the named
+  limit below.
 - **Sign in:** `customerSessionStore.signIn(returnTo?)` (or an anchor to
   `createSignInUrl(returnTo?)`) is a full page visit to
   `{API}/auth/login?return_to={url}&key={publishableKey}`; the store signs the customer in
   on its host and returns to `{url}`. `return_to` defaults to the current page, without its
   campaign parameters (§3; the rest of the query and the fragment are kept), and is refused
   (the call throws, nothing is visited) unless it is an http(s) URL on the page's own
-  origin. A purchase panel's SIGN IN defaults to the same URL; a site's `signInHref`
+  origin. A username and password in it, or in the page's URL, are dropped. A purchase
+  panel's SIGN IN defaults to the same URL; a site's `signInHref`
   overrides it.
-- **Sign out, then leave the document:** `customerSessionStore.signOut()` sends one
+- **Sign out, then reload or navigate:** `customerSessionStore.signOut()` sends one
   `POST {API}/auth/logout`, with redirects not followed and no renewal. The store answers
   `200` on success (the kit reads no body; only the endpoint's own 2xx counts), or
   `503 { error: 'sign_out_unavailable' }` having changed nothing. On a 2xx the kit removes
   the cart token of the storefront it signed out of (the `tokenStorageKey` of the
   `storefrontApi` the session store was configured with, or the default key; every island
-  gets the same `storefrontApi`), then the document always unloads: it reloads, or
-  `signOut({ redirectTo })` goes to that URL. `redirectTo` must be http(s) on the page's own
-  origin (anything else is refused before the request is sent); one that is the current
-  document, a fragment at most differing, is gone to and then reloaded. The unload is the
-  design: it ends every request in flight and every piece
-  of in-memory state at once (cart, prices, the session read), so nothing is reconciled on
-  the page. Between the 2xx and the unload no cart token is written back to storage (one
-  in-memory flag on the page, set only once the unload is certain, checked at the cart
-  adapter's token writes). On a 503, any other non-2xx, a redirect (reported with `code`
-  `redirected` and no `status`) or a network failure, `signOut()` rejects with a `CustomerSignOutError`
-  (`status`, `code`) and changes nothing: the shopper is still signed in, so the site shows
-  that the sign-out failed.
+  gets the same `storefrontApi`), the shared session becomes `anonymous`, and the page
+  reloads, or `signOut({ redirectTo })` goes to that URL. `redirectTo` must be http(s) on
+  the page's own origin (anything else is refused before the request is sent, and any
+  username and password in it are dropped); one that is the current document, a fragment at
+  most differing, is gone to and then reloaded. The reload is the design: it ends every
+  request in flight and every piece of in-memory state at once (cart, prices, the session
+  read), so nothing is reconciled on the page. A document the navigation does not replace
+  (the target answers `204`, or the visitor stops it) survives: its account link shows the
+  visitor signed out, a purchase panel keeps what it showed, its cart needs a reload to work
+  again, and if it is restored from the back-forward cache it reloads. From the 2xx on, no
+  cart token is written back to storage on that page (one in-memory flag on the page, set
+  once the store has ended the sign-in, checked at the cart adapter's token writes). On a
+  503, any other non-2xx, a redirect (reported with `code` `redirected` and no `status`), a
+  network failure, or no answer within 6 s (`CUSTOMER_SESSION_DEADLINE_MS`; `code` `timeout`
+  and no `status`), `signOut()` rejects with a `CustomerSignOutError` (`status`, `code`)
+  and changes nothing on the page, so the site shows that the sign-out failed. A timeout
+  means the store did not answer in time: it may or may not have ended the sign-in, and the
+  next session read says which.
 - **A sign-in that ends anywhere else leaves the cart.** Until the platform owns it, a
   sign-in that ends other than through this page's sign-out (a sign-out on the store, an
   expiry, a sign-out in another tab) leaves the cart the browser already holds: its token
   stays in storage and the next page load reads that cart. (The platform change that closes
   this: a cart a customer's request touched belongs to that customer, and an anonymous
   request with its token gets a fresh cart.)
+- **Product cards follow the store's cookies, not the session read.** The shared commerce
+  read for product cards (`customerCommerceStore`) is sent with cookies whatever the
+  session read answered. So when the session read fails and that read succeeds, a
+  signed-in customer's cards reflect their own access while the panel shows them signed
+  out. No other visitor's data is involved.
 - Nothing blocks page render on auth.
 
 **0.7.x sites until they move.** Sites built on 0.7.x hold a code-exchange session in their
@@ -436,7 +452,8 @@ exports stay, each marked `@deprecated`. The 0.7.x flow, for those sites:
   document changes the session only through full-document navigations; a site whose visitor
   can change without one remounts the panel with a React `key` on the visitor.
   In `PurchasePanel.States`, the retail `membersOnly` / `notAllocated` renderers are
-  optional; a retail state with no renderer renders the site's `unavailable` renderer.
+  required from 0.8.0, as for every reachable state (§4): a retail `States` without them
+  does not compile, and there is no fallback to the `unavailable` renderer.
 - **Logout:** `POST /api/auth/logout` clears the session and returns the anonymous view.
 - `/sign-in` is the page a failed round trip lands on, not the entry point.
 - Any auth error degrades silently to anonymous — never block page render on auth.

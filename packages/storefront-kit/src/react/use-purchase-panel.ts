@@ -309,13 +309,18 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
       }
       return;
     }
+    // The shared read changes after it settled only when this page's sign-out
+    // succeeded (it publishes `anonymous` before the page reloads or
+    // navigates): the kit's own doing, not a site breaking the contract. The
+    // panel keeps what it showed; the reload replaces it.
+    if (followsSharedSession) return;
     if (suppliedStatus !== settledStatus && !hasLoggedViolation.current) {
       hasLoggedViolation.current = true;
       console.error(
         `usePurchasePanel: the \`session\` prop changed from "${settledStatus}" to "${suppliedStatus}" after it settled. It must settle once per mounted panel; remount the panel (a React \`key\` on the visitor) when the visitor changes. The panel keeps showing "${settledStatus}".`,
       );
     }
-  }, [hasSiteSession, settledStatus, suppliedStatus]);
+  }, [followsSharedSession, hasSiteSession, settledStatus, suppliedStatus]);
   const labels = { ...DEFAULT_ADD_LABELS, ...options.labels };
 
   const { cart, isMutating } = useCartStore();

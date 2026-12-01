@@ -82,12 +82,43 @@ function waitForStatus(store: ReturnType<typeof createCustomerSessionStore>) {
   });
 }
 
+/** The `pageshow` listeners a sign-out registered on the test window. */
+let pageshowListeners: EventListenerOrEventListenerObject[] = [];
+
+function firePageshow(persisted: boolean) {
+  const event = new Event('pageshow');
+  Object.defineProperty(event, 'persisted', { value: persisted });
+  window.dispatchEvent(event);
+}
+
+/** A cart-token write still lands: the sign-out guard is not latched. */
+async function expectTokenWritesLand() {
+  window.localStorage.removeItem(TOKEN_KEY);
+  const adapter = createStorefrontApiCartAdapter({
+    ...STORE,
+    fetcher: fakeApi({
+      'POST /carts': () => json({ cartToken: 'new-cart-token', draftId: 'draft_2' }),
+      'POST /carts/current/items': () => json({}),
+      'GET /carts/current': () => json({ id: 'draft_2', items: [] }),
+    }).fetcher,
+  });
+  await adapter.addItem({ productId: 'prod', purchaseOptionId: 'var_1' });
+  expect(window.localStorage.getItem(TOKEN_KEY)).toBe('new-cart-token');
+}
+
 beforeEach(() => {
   window.localStorage.clear();
   resetCartTokenSignOutForTests();
+  const addEventListener = window.addEventListener.bind(window);
+  vi.spyOn(window, 'addEventListener').mockImplementation((type, listener, options) => {
+    if (type === 'pageshow' && listener) pageshowListeners.push(listener);
+    addEventListener(type, listener, options);
+  });
 });
 
 afterEach(() => {
+  for (const listener of pageshowListeners) window.removeEventListener('pageshow', listener);
+  pageshowListeners = [];
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -281,6 +312,28 @@ describe('customerSessionStore: sign out, then reload', () => {
       expect(page.events, redirectTo).toEqual([
         { action: 'assign', url, tokenAtThatMoment: null },
         { action: 'reload', tokenAtThatMoment: null },
+      ]);
+    }
+  });
+
+  it('a redirectTo with a username or password goes there without them', async () => {
+    const api = fakeApi({
+      'GET /auth/session': () => json(SIGNED_IN),
+      'POST /auth/logout': () => new Response(null, { status: 200 }),
+    });
+    for (const [href, redirectTo] of [
+      [PAGE, 'https://ada:secret@www.example.com/goodbye'],
+      // A relative redirectTo inherits the page's userinfo.
+      ['https://ada:secret@www.example.com/wines/2023-cabernet', '/goodbye'],
+    ]) {
+      const page = fakeLocation(href);
+      const store = createCustomerSessionStore({ location: () => page.location });
+      store.configure({ storefrontApi: STORE, fetcher: api.fetcher });
+
+      await store.signOut({ redirectTo });
+
+      expect(page.events, redirectTo).toEqual([
+        { action: 'assign', url: 'https://www.example.com/goodbye', tokenAtThatMoment: null },
       ]);
     }
   });
@@ -495,6 +548,180 @@ describe('customerSessionStore: sign out, then reload', () => {
   });
 });
 
+describe('customerSessionStore: a document that outlives its own sign-out', () => {
+  function signedInStore(logout: Route = () => new Response(null, { status: 200 })) {
+    const api = fakeApi({
+      'GET /auth/session': () => json(SIGNED_IN),
+      'POST /auth/logout': logout,
+    });
+    const page = fakeLocation();
+    const store = createCustomerSessionStore({ location: () => page.location });
+    store.configure({ storefrontApi: STORE, fetcher: api.fetcher });
+    return { api, page, store };
+  }
+
+  it('restored from the back-forward cache after a successful sign-out, it reloads', async () => {
+    // The reload branch.
+    const reloaded = signedInStore();
+    await reloaded.store.signOut();
+    // The redirect branch: the navigation away, then back restores this document.
+    const redirected = signedInStore();
+    await redirected.store.signOut({ redirectTo: '/goodbye' });
+    expect(pageshowListeners).toHaveLength(2);
+
+    firePageshow(true);
+
+    expect(reloaded.page.events.map((event) => event.action)).toEqual(['reload', 'reload']);
+    expect(redirected.page.events.map((event) => event.action)).toEqual(['assign', 'reload']);
+  });
+
+  it('a pageshow that is not a restore does not reload', async () => {
+    const { page, store } = signedInStore();
+    await store.signOut({ redirectTo: '/goodbye' });
+
+    firePageshow(false);
+
+    expect(page.events.map((event) => event.action)).toEqual(['assign']);
+  });
+
+  it('a failed sign-out registers no pageshow listener', async () => {
+    for (const logout of [
+      () => json({ error: 'sign_out_unavailable' }, 503),
+      () => {
+        throw new TypeError('network down');
+      },
+    ] as Route[]) {
+      const { page, store } = signedInStore(logout);
+      await expect(store.signOut()).rejects.toBeInstanceOf(CustomerSignOutError);
+      firePageshow(true);
+      expect(page.events).toEqual([]);
+    }
+    expect(pageshowListeners).toEqual([]);
+  });
+
+  it('publishes anonymous before it navigates, so a document that stays shows the visitor signed out', async () => {
+    const { page, store } = signedInStore();
+    expect(await waitForStatus(store)).toBe('authenticated');
+    const seen: { status: string; navigatedYet: boolean }[] = [];
+    store.subscribe(() => {
+      seen.push({ status: store.getSnapshot().status, navigatedYet: page.events.length > 0 });
+    });
+
+    await store.signOut({ redirectTo: '/goodbye' });
+
+    expect(seen).toEqual([{ status: 'anonymous', navigatedYet: false }]);
+    expect(store.getSnapshot()).toEqual({ status: 'anonymous', customer: null });
+    expect(page.events.map((event) => event.action)).toEqual(['assign']);
+  });
+
+  it('a session read still in flight when the sign-out succeeds publishes nothing', async () => {
+    const read = deferred<Response>();
+    const api = fakeApi({
+      'GET /auth/session': () => read.promise,
+      'POST /auth/logout': () => new Response(null, { status: 200 }),
+    });
+    const page = fakeLocation();
+    const store = createCustomerSessionStore({ location: () => page.location });
+    store.configure({ storefrontApi: STORE, fetcher: api.fetcher });
+
+    await store.signOut({ redirectTo: '/goodbye' });
+    read.resolve(json(SIGNED_IN));
+    await vi.waitFor(() => expect(api.count('GET /auth/session')).toBe(1));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(store.getSnapshot().status).toBe('anonymous');
+  });
+});
+
+describe('customerSessionStore: a sign-out has a deadline', () => {
+  /** A signed-in page on fake timers, its session read already answered. */
+  async function signedInStoreOnFakeTimers(logout: Route) {
+    vi.useFakeTimers();
+    window.localStorage.setItem(TOKEN_KEY, 'members-cart-token');
+    const api = fakeApi({
+      'GET /auth/session': () => json(SIGNED_IN),
+      'POST /auth/logout': logout,
+    });
+    const page = fakeLocation();
+    const store = createCustomerSessionStore({ location: () => page.location });
+    store.configure({ storefrontApi: STORE, fetcher: api.fetcher });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.getSnapshot().status).toBe('authenticated');
+    return { api, page, store };
+  }
+
+  async function expectTimedOutWithNothingChanged(
+    outcome: Promise<unknown>,
+    page: ReturnType<typeof fakeLocation>,
+    store: ReturnType<typeof createCustomerSessionStore>,
+  ) {
+    let settled = false;
+    void outcome.then(() => {
+      settled = true;
+    });
+    await vi.advanceTimersByTimeAsync(CUSTOMER_SESSION_DEADLINE_MS - 1);
+    expect(settled).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(1);
+    const failure = await outcome;
+    expect(failure).toBeInstanceOf(CustomerSignOutError);
+    expect(failure).toMatchObject({ code: 'timeout', status: undefined });
+    expect((failure as Error).message).toContain('did not answer');
+    // Nothing local changed: token kept, no navigation, session as it was, no
+    // listener, no guard latched.
+    expect(window.localStorage.getItem(TOKEN_KEY)).toBe('members-cart-token');
+    expect(page.events).toEqual([]);
+    expect(store.getSnapshot().status).toBe('authenticated');
+    expect(pageshowListeners).toEqual([]);
+    await expectTokenWritesLand();
+  }
+
+  it('a request that never settles rejects with timeout at the deadline, and is aborted', async () => {
+    let signal: AbortSignal | undefined;
+    const { page, store } = await signedInStoreOnFakeTimers((init) => {
+      signal = init.signal ?? undefined;
+      return new Promise<Response>(() => undefined);
+    });
+
+    const outcome = store.signOut().then(
+      () => 'resolved',
+      (error: unknown) => error,
+    );
+
+    await expectTimedOutWithNothingChanged(outcome, page, store);
+    expect(signal?.aborted).toBe(true);
+  });
+
+  it('an error body that never finishes rejects with timeout at the deadline', async () => {
+    const { page, store } = await signedInStoreOnFakeTimers(
+      () => new Response(new ReadableStream({ start() {} }), { status: 503 }),
+    );
+
+    const outcome = store.signOut().then(
+      () => 'resolved',
+      (error: unknown) => error,
+    );
+
+    await expectTimedOutWithNothingChanged(outcome, page, store);
+  });
+
+  it('a response just before the deadline succeeds, and the deadline is cleared', async () => {
+    const logout = deferred<Response>();
+    const { page, store } = await signedInStoreOnFakeTimers(() => logout.promise);
+
+    const outcome = store.signOut().then(
+      () => 'resolved',
+      (error: unknown) => error,
+    );
+    await vi.advanceTimersByTimeAsync(CUSTOMER_SESSION_DEADLINE_MS - 1);
+    logout.resolve(new Response(null, { status: 200 }));
+
+    expect(await outcome).toBe('resolved');
+    expect(page.events).toEqual([{ action: 'reload', tokenAtThatMoment: null }]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
 describe('sign in returns to the page it started from', () => {
   it('refuses a return_to that is not on the page’s own origin', () => {
     for (const elsewhere of [
@@ -529,6 +756,44 @@ describe('sign in returns to the page it started from', () => {
     expect(resolveSignInReturnTo('/clubs?utm_source=email&tab=join#top', tagged)).toBe(
       'https://www.example.com/clubs?tab=join#top',
     );
+  });
+
+  it('never carries a username or password: they are removed, not refused', () => {
+    const withUserinfo = 'https://ada:secret@www.example.com/wines/2023-cabernet?ref=nav#notes';
+
+    // An explicit returnTo with userinfo.
+    expect(resolveSignInReturnTo('https://ada:secret@www.example.com/account', PAGE)).toBe(
+      'https://www.example.com/account',
+    );
+    expect(resolveSignInReturnTo('https://ada@www.example.com/account', PAGE)).toBe(
+      'https://www.example.com/account',
+    );
+    // The page itself (the default) with userinfo.
+    expect(resolveSignInReturnTo(undefined, withUserinfo)).toBe(
+      'https://www.example.com/wines/2023-cabernet?ref=nav#notes',
+    );
+    // A relative returnTo inherits the page's userinfo; it is removed as well.
+    expect(resolveSignInReturnTo('/clubs?tab=join', withUserinfo)).toBe(
+      'https://www.example.com/clubs?tab=join',
+    );
+  });
+
+  it('the store’s sign-in URL carries no userinfo from the page', () => {
+    const page = fakeLocation('https://ada:secret@www.example.com/wines/2023-cabernet?ref=nav');
+    const store = createCustomerSessionStore({ location: () => page.location });
+    store.configure({
+      storefrontApi: STORE,
+      fetcher: fakeApi({ 'GET /auth/session': () => json({ status: 'anonymous' }) }).fetcher,
+    });
+
+    store.signIn();
+
+    const visited = String(vi.mocked(page.location.assign).mock.calls[0][0]);
+    expect(new URL(visited).searchParams.get('return_to')).toBe(
+      'https://www.example.com/wines/2023-cabernet?ref=nav',
+    );
+    expect(visited).not.toContain('ada');
+    expect(visited).not.toContain('secret');
   });
 
   it('signIn visits the store’s sign-in with the current page as return_to', () => {
