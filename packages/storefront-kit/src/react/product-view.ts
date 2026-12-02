@@ -1,7 +1,7 @@
 // Pure core of product_viewed: what each surface reports, and whether a view is
 // due. No React, no observer, no tracker — use-product-view.ts is the shell.
 import type { ProductViewedInput } from '../analytics/core.js';
-import type { AddToCartInput } from '../cart/cart-types.js';
+import type { CartAddInput } from '../cart/cart-types.js';
 import type { CartProductSeed, ResolvedCartProduct } from '../pdp/purchase-panel-state.js';
 
 /**
@@ -32,18 +32,37 @@ export function panelProductView({
 }
 
 /** The view a product card reports for its add-to-cart input, or null until
- * that input has resolved. */
-export function cardProductView(
-  input: AddToCartInput | null | undefined,
-): ProductViewedInput | null {
-  if (!input?.productId) return null;
-  return {
-    type: 'product_viewed',
-    surface: 'card',
-    productSlug: input.productId,
-    productName: input.display?.title,
-    priceCents: input.display?.unitPrice,
-  };
+ * that input has resolved. Its product is the storefront slug: a product add's
+ * `productId`, a gift card's or a configured bundle's `productSlug` (none, no
+ * view), with the price `product_added_to_cart` would report. */
+export function cardProductView(input: CartAddInput | null | undefined): ProductViewedInput | null {
+  if (!input) return null;
+  switch (input.kind) {
+    case 'gift-card':
+      return input.productSlug
+        ? cardView(input.productSlug, input.display?.title, input.amountCents)
+        : null;
+    case 'configured-bundle':
+      return input.productSlug
+        ? cardView(
+            input.productSlug,
+            input.display?.title,
+            input.display?.unitPrice ?? input.expectedUnitPriceCents,
+          )
+        : null;
+    default:
+      return input.productId
+        ? cardView(input.productId, input.display?.title, input.display?.unitPrice)
+        : null;
+  }
+}
+
+function cardView(
+  productSlug: string,
+  productName: string | undefined,
+  priceCents: number | undefined,
+): ProductViewedInput {
+  return { type: 'product_viewed', surface: 'card', productSlug, productName, priceCents };
 }
 
 /** The view to emit now: one per mount, once the product is both seen and

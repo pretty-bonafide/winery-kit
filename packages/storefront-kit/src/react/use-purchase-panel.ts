@@ -57,7 +57,7 @@ import type {
 import { createCustomerContextClient } from '../storefront-api/customer-context.js';
 import { customerSessionStore } from '../storefront-api/customer-session-store.js';
 import { hasPageSignedOut } from '../storefront-api/page-sign-out.js';
-import type { StorefrontProductVariation } from '../storefront-api/products.js';
+import type { StorefrontProductVariation, StorefrontPurchase } from '../storefront-api/products.js';
 import { fetchStorefrontProductBySlug } from '../storefront-api/products.js';
 import { notePanelHasSiteSession } from './legacy-session-warning.js';
 import { panelProductView } from './product-view.js';
@@ -187,6 +187,12 @@ export interface UsePurchasePanelResult {
   addInput: AddToCartInput | null;
   addLabel: string;
   addDisabled: boolean;
+  /** How the product is added, from the product read (undefined while pending,
+   * in mock mode, or when the read carried none). A gift card, a configured
+   * bundle or a product not sold here has no `addInput`, so the panel shows
+   * `degraded`; a page branches on `purchase.kind` to show its own form
+   * (`planCartAdd`) instead. */
+  purchase?: StorefrontPurchase;
   /** Where to send a customer who can't buy this wine. Client-side-verified to
    * be sellable when commerce is configured (null until a candidate is
    * confirmed, or when none qualify); the top candidate, unverified, in mock
@@ -693,6 +699,7 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
     addInput,
     addLabel: addAction.label,
     addDisabled: addAction.disabled,
+    purchase: resolution?.purchase,
     alternative,
     selectFormat,
     selectOptionValue,

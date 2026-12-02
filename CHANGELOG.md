@@ -5,6 +5,60 @@
 take it: **must** (it will not compile, or it breaks), **notice** (it behaves
 differently with no code change) and **may** (opt-in).
 
+## 0.10.0
+
+The kit plans every kind of add from the product read: a product, a fixed
+bundle, a gift card and a configured bundle, so paco and maha share the gift
+card and pick-your-own logic. README "Gift cards and configured bundles" has the
+details. Nothing a site compiles against is removed.
+
+### Added
+
+- `/pdp`: `planCartAdd({ seed, product, order? })`.
+  - Returns `{ ok: true, input }` or `{ ok: false, problem: CartAddProblem }`, typed by the order: a `GiftCardOrder` plans a `GiftCardAddInput`, a `ConfiguredBundleOrder` a `ConfiguredBundleAddInput`, no order an `AddToCartInput`.
+  - A product (or no descriptor) is the add `buildStorefrontCartProduct` gives, unchanged.
+  - A fixed bundle is that add with its wines in `display.components`.
+  - A configured bundle resolves the order's `picks` (`resolveBundleChoices`) at the order's `expectedUnitPriceCents`, else the kit's price, captioned with the chosen wines.
+  - A gift card checks the order's amount (`checkGiftCardAmount`), requires a well-formed recipient email and a message within `messageMaxLength`, and trims both.
+  - `CartAddProblem`:
+    - `product-unread`
+    - `not-sold-here`
+    - `needs-order`
+    - `order-mismatch`
+    - `no-sellable-variation`
+    - `gift-card-order-refused`, with every `GiftCardOrderIssue`
+    - `bundle-choices-refused`, with the `BundleChoicesRefusal`
+
+    It never substitutes an amount or a wine.
+  - Types: `CartAddPlan`, `CartAddPlanInput`, `CartAddOrder`, `GiftCardOrder`, `ConfiguredBundleOrder`, `GiftCardOrderIssue`, `CartAddProblem`.
+- `/pdp`: `planCardPurchase(seed, product)`, what a product card's button does: `add`, `open-product-page` (a gift card, a configured bundle), `not-sold-here` or `unavailable`. Type `CardPurchase`.
+- `/pdp`: `ResolvedCartProduct.purchase`, the read's descriptor.
+- `/react`: `usePurchasePanel().purchase`, the same.
+- `/cart`: picker rules for one choice group: `canAddBundleUnit`, `maxBundleUnitsFor`, `isBundlePickComplete` and `BundleGroupRules`.
+- `/cart`: `AddToCartInput.display.components`, a fixed bundle's wines for the optimistic line's caption.
+- `/analytics`: `productAddedToCartEvent(input)`, the `product_added_to_cart` event `useAddToCart` sends, for a page that adds through `cartStore` itself. Type `ProductAddedToCartInput`.
+
+### Changed
+
+- **`buildStorefrontCartProduct` and `resolveCartProduct`** give no add (`null`) for a gift card, a configured bundle or a product not sold here. Before, they gave a plain variation add, which the platform refuses (`gift_card_requires_gift_line`, `configuration_required`).
+- **A fixed bundle's add** carries its wines, so its line is captioned as soon as it is added, not when the platform answers.
+- **`usePurchaseAction` takes any `CartAddInput`.** A product add behaves as before.
+  - A configured bundle's `quantityInCart` counts the line with its choice.
+  - A gift card is never in the cart.
+  - `resolve-commerce` checks only a product add's variation.
+- **`cardProductView`** takes any `CartAddInput`: a gift card or a configured bundle reports its `productSlug`.
+
+### Upgrading a site from 0.9.1
+
+- **must**, only if the site's code needs it: code that reads `UsePurchaseActionOptions.input` as an `AddToCartInput` narrows on `kind` first.
+- **notice**
+  - A card or panel on a gift-card, configured-bundle or not-sold-here product now shows UNAVAILABLE (a card) or `degraded` (a panel) before any click, where its add used to fail at the platform. Use `planCardPurchase` to link the card to the product page, and `usePurchasePanel().purchase` to show the page's own form.
+  - A fixed bundle's cart line shows its `Includes:` caption at once. Its names are the product read's component names until the next cart read.
+- **may**
+  - Plan gift-card and pick-your-own adds with `planCartAdd`, and drive the button with `usePurchaseAction` (pass a `resolved` policy).
+  - Replace a site's own picker limits with `canAddBundleUnit`, `maxBundleUnitsFor` and `isBundlePickComplete`.
+  - Replace a site's own add event with `productAddedToCartEvent`.
+
 ## 0.9.1
 
 - **notice:** the cart sidebar's footer labels the amount "Subtotal" instead of

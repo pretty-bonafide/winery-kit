@@ -41,7 +41,7 @@
 // It is only ever asserted from an affirmative `hasCartProduct: false` —
 // callers that don't know (direct view-model builds) keep the purchasable
 // default.
-import type { AddToCartInput, CartLine } from '../cart/cart-types.js';
+import type { AddToCartInput, CartLine, CartLineComponent } from '../cart/cart-types.js';
 import { formatUsdCents } from '../money.js';
 import type {
   CustomerMembership,
@@ -50,9 +50,11 @@ import type {
   VariationPricing,
 } from '../storefront-api/customer-context.js';
 import type {
+  StorefrontFixedBundleComponent,
   StorefrontProduct,
   StorefrontProductOption,
   StorefrontProductVariation,
+  StorefrontPurchase,
 } from '../storefront-api/products.js';
 
 export type PurchaseLens = 'retail' | 'allocation';
@@ -447,7 +449,15 @@ export interface ResolvedCartProduct {
   variations: StorefrontProductVariation[];
   /** Product option axes; undefined for the mock (seed-only) resolution. */
   options?: StorefrontProductOption[];
+  /** The product add for the default variation. Null when there is none: no
+   * product, no priced default variation, or a product that is not added as a
+   * plain product (`purchase` is a gift card, a configured bundle or not sold
+   * here: see `purchase` and `planCartAdd`). */
   cartProduct: AddToCartInput | null;
+  /** How the product is added to a cart, as the product read said (live only;
+   * absent when the read carried none or it could not be read). A panel or card
+   * branches on `purchase.kind`. */
+  purchase?: StorefrontPurchase;
 }
 
 /** Base add-to-cart input for a resolved storefront product, merging the CMS
@@ -455,13 +465,23 @@ export interface ResolvedCartProduct {
  * For a product with options the title carries the default variation's label
  * (see cartLineTitle). Null when the product has no purchasable default
  * variation — the panel then degrades. Mirrors the old per-site server
- * builder, now keyed off the seed. */
+ * builder, now keyed off the seed.
+ *
+ * Only a product added as a plain product gets one: `purchase` absent,
+ * `product` or `fixed-bundle`. A fixed bundle's input also carries its wines
+ * (`display.components`), so its line is captioned at once. A gift card, a
+ * configured bundle (both need the shopper's input: `planCartAdd`) and a
+ * product not sold here give null. */
 export function buildStorefrontCartProduct(
   seed: CartProductSeed,
   product: StorefrontProduct | null,
 ): AddToCartInput | null {
   const variation = product?.defaultVariation;
   if (!product || !variation || variation.price == null) return null;
+  const { purchase } = product;
+  if (purchase && purchase.kind !== 'product' && purchase.kind !== 'fixed-bundle') return null;
+  const components =
+    purchase?.kind === 'fixed-bundle' ? fixedBundleLineComponents(purchase.components) : [];
 
   return {
     productId: product.slug,
@@ -473,8 +493,25 @@ export function buildStorefrontCartProduct(
       imageUrl: variation.imageUrl ?? product.imageUrl ?? seed.imageUrl,
       title: cartLineTitle(seed.title, variation),
       unitPrice: variation.price,
+      ...(components.length > 0 ? { components } : {}),
     },
   };
+}
+
+/** A fixed bundle's wines as its cart line captions them: each wine's name and
+ * how many ONE bundle holds. All or nothing, as the cart read's caption: a
+ * component without a name or a count leaves the line uncaptioned until the
+ * platform's own list arrives, never captioned short. */
+function fixedBundleLineComponents(
+  components: readonly StorefrontFixedBundleComponent[],
+): CartLineComponent[] {
+  const lineComponents = components.map((component) => ({
+    title: component.productName.trim(),
+    quantity: component.quantity,
+  }));
+  return lineComponents.every((component) => component.title !== '' && component.quantity >= 1)
+    ? lineComponents
+    : [];
 }
 
 /** Mock add-to-cart input for dev / unconfigured commerce — synthesized from
@@ -532,6 +569,7 @@ export function resolveCartProduct(
     cartProduct: buildStorefrontCartProduct(seed, product),
     variations: resolveProductVariations(product),
     options: product?.options,
+    ...(product?.purchase ? { purchase: product.purchase } : {}),
   };
 }
 

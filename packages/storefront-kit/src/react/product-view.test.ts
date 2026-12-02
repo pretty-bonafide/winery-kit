@@ -80,3 +80,53 @@ describe('productViewToEmit', () => {
     expect(productViewToEmit({ view, seen: true, emitted: true })).toBeNull();
   });
 });
+
+describe('cardProductView for gift cards and configured bundles', () => {
+  it('reports a gift card by its slug at its amount', () => {
+    expect(
+      cardProductView({
+        kind: 'gift-card',
+        productId: 'prod_gift',
+        productSlug: 'gift-card',
+        amountCents: 10000,
+        recipientEmail: 'a@b.co',
+        display: { title: 'Gift Card' },
+      }),
+    ).toEqual({
+      type: 'product_viewed',
+      surface: 'card',
+      productSlug: 'gift-card',
+      productName: 'Gift Card',
+      priceCents: 10000,
+    });
+  });
+
+  it('reports a configured bundle at its shown price, else the expected one', () => {
+    const pack = {
+      kind: 'configured-bundle' as const,
+      productVariationId: 'var_pack',
+      productSlug: '2026-holiday-pack',
+      choices: [],
+      expectedUnitPriceCents: 13500,
+    };
+    expect(cardProductView(pack)).toMatchObject({
+      productSlug: '2026-holiday-pack',
+      priceCents: 13500,
+    });
+    expect(cardProductView({ ...pack, display: { unitPrice: 12000 } })?.priceCents).toBe(12000);
+  });
+
+  it('reports nothing without a slug', () => {
+    expect(
+      cardProductView({
+        kind: 'gift-card',
+        productId: 'p',
+        amountCents: 1,
+        recipientEmail: 'a@b.co',
+      }),
+    ).toBeNull();
+    expect(
+      cardProductView({ kind: 'configured-bundle', productVariationId: 'v', choices: [] }),
+    ).toBeNull();
+  });
+});

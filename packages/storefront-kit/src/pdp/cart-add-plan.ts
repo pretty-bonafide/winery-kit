@@ -1,0 +1,301 @@
+// Functional core: what a page's buy button adds, for every way the store sells
+// a product. The page holds the CMS seed; the island reads the storefront
+// product in the browser (RULES.md Rule 1) and, for a gift card or a
+// pick-your-own bundle, has the shopper's order. `planCartAdd` turns the three
+// into the cart's add (`CartAddInput`) or says, typed, why there is none.
+//
+// Nothing here substitutes: an amount the gift card does not sell, or a wine
+// the bundle does not offer, is refused (`checkGiftCardAmount`,
+// `resolveBundleChoices`), never swapped for another. The platform still
+// decides the add, and its refusal's message is shown as given.
+import {
+  type BundleChoicesRefusal,
+  type BundlePick,
+  resolveBundleChoices,
+} from '../cart/bundle-choices.js';
+import type {
+  AddToCartInput,
+  BundleChoice,
+  CartAddInput,
+  CartLineComponent,
+  ConfiguredBundleAddInput,
+  GiftCardAddInput,
+} from '../cart/cart-types.js';
+import { checkGiftCardAmount } from '../cart/gift-card-amount.js';
+import type {
+  StorefrontConfiguredBundlePurchase,
+  StorefrontGiftCardPurchase,
+  StorefrontProduct,
+  StorefrontPurchase,
+} from '../storefront-api/products.js';
+import { buildStorefrontCartProduct, type CartProductSeed } from './purchase-panel-state.js';
+
+/** The gift card the shopper asked for. Text is trimmed; an empty message is
+ * no message. */
+export interface GiftCardOrder {
+  kind: 'gift-card';
+  /** One of the product's `purchase.amountsCents`. */
+  amountCents: number;
+  /** Required: the card is emailed to it. */
+  recipientEmail: string;
+  /** Up to the product's `purchase.messageMaxLength` characters. */
+  message?: string;
+}
+
+/** The wines the shopper picked for a configured (pick-your-own) bundle. */
+export interface ConfiguredBundleOrder {
+  kind: 'configured-bundle';
+  /** Each wine by its storefront product slug (the CMS join key), and how many units. */
+  picks: readonly BundlePick[];
+  /** The unit price the page showed (a CMS price). Without one, the price the
+   * kit computes from the bundle (`basePriceCents` plus upcharges). Either way
+   * the platform refuses the add (`price_changed`) if it would charge another. */
+  expectedUnitPriceCents?: number;
+}
+
+/** What the shopper chose, for a product that needs a choice to be added. */
+export type CartAddOrder = GiftCardOrder | ConfiguredBundleOrder;
+
+/** One thing wrong with a gift-card order. */
+export type GiftCardOrderIssue =
+  | {
+      field: 'amountCents';
+      reason: 'amount-not-offered';
+      amountCents: number;
+      /** The amounts the card is sold for. */
+      amountsCents: number[];
+    }
+  | { field: 'recipientEmail'; reason: 'missing' | 'invalid' }
+  | { field: 'message'; reason: 'too-long'; length: number; maxLength: number };
+
+/** Why a page has nothing to add. None carries shopper copy: the site words it. */
+export type CartAddProblem =
+  /** The storefront product could not be read (network, 404, origin allowlist). */
+  | { kind: 'product-unread'; slug?: string }
+  /** The store does not sell it here (a reservation, a ticket, on premise only). */
+  | { kind: 'not-sold-here'; cause: 'reservation' | 'ticket' | 'on_premise_only' }
+  /** A gift card or a configured bundle, planned with no order: it needs the
+   * shopper's input first (a card's list button sends them to its page). */
+  | { kind: 'needs-order'; purchase: 'gift-card' | 'configured-bundle' }
+  /** The order is for another kind of product than the read says this is
+   * (`purchase` absent: the read carried no descriptor). */
+  | {
+      kind: 'order-mismatch';
+      order: CartAddOrder['kind'];
+      purchase?: StorefrontPurchase['kind'];
+    }
+  /** No variation to add: no priced default variation (a product, a fixed
+   * bundle), or no variation at all (a configured bundle). */
+  | { kind: 'no-sellable-variation' }
+  /** Every issue with the gift-card order, in field order. */
+  | { kind: 'gift-card-order-refused'; issues: GiftCardOrderIssue[] }
+  /** The picks do not fit the bundle's choice groups. */
+  | { kind: 'bundle-choices-refused'; refusal: BundleChoicesRefusal };
+
+export type CartAddPlan<Input extends CartAddInput = CartAddInput> =
+  | { ok: true; input: Input }
+  | { ok: false; problem: CartAddProblem };
+
+export interface CartAddPlanInput {
+  /** The CMS display seed: the join key, the line's title, an image fallback. */
+  seed: CartProductSeed;
+  /** The storefront product read, or null when it failed. */
+  product: StorefrontProduct | null;
+  /** The shopper's choice, for a gift card or a configured bundle. */
+  order?: CartAddOrder;
+}
+
+/** The cart add for a product, by how the store sells it (`product.purchase`):
+ *
+ * - a product (or no descriptor) adds its default variation, exactly as
+ *   `buildStorefrontCartProduct`; a fixed bundle too, with its wines captioned;
+ * - a gift card needs a `gift-card` order: the amount must be one the card
+ *   sells, the recipient email present and well formed, the message within the
+ *   card's limit;
+ * - a configured bundle needs a `configured-bundle` order whose picks fit its
+ *   choice groups (`resolveBundleChoices`);
+ * - a product not sold here, or not read, has nothing to add. */
+export function planCartAdd(
+  input: CartAddPlanInput & { order: GiftCardOrder },
+): CartAddPlan<GiftCardAddInput>;
+export function planCartAdd(
+  input: CartAddPlanInput & { order: ConfiguredBundleOrder },
+): CartAddPlan<ConfiguredBundleAddInput>;
+export function planCartAdd(
+  input: CartAddPlanInput & { order?: undefined },
+): CartAddPlan<AddToCartInput>;
+export function planCartAdd(input: CartAddPlanInput): CartAddPlan;
+export function planCartAdd({ seed, product, order }: CartAddPlanInput): CartAddPlan {
+  if (!product) return refuse({ kind: 'product-unread', slug: seed.slug });
+  const { purchase } = product;
+  if (purchase?.kind === 'not-sold-here') {
+    return refuse({ kind: 'not-sold-here', cause: purchase.cause });
+  }
+
+  if (purchase?.kind === 'gift-card') {
+    if (!order) return refuse({ kind: 'needs-order', purchase: purchase.kind });
+    if (order.kind !== 'gift-card') return mismatch(order, purchase);
+    return planGiftCard(seed, product, purchase, order);
+  }
+  if (purchase?.kind === 'configured-bundle') {
+    if (!order) return refuse({ kind: 'needs-order', purchase: purchase.kind });
+    if (order.kind !== 'configured-bundle') return mismatch(order, purchase);
+    return planConfiguredBundle(seed, product, purchase, order);
+  }
+
+  if (order) return mismatch(order, purchase);
+  const productAdd = buildStorefrontCartProduct(seed, product);
+  return productAdd ? { ok: true, input: productAdd } : refuse({ kind: 'no-sellable-variation' });
+}
+
+/** What a product card's buy button does with a product: add it (a product, a
+ * fixed bundle), send the shopper to its page to choose (a gift card, a
+ * configured bundle), say it is not sold here, or show it unavailable. */
+export type CardPurchase =
+  | { kind: 'add'; input: AddToCartInput }
+  | { kind: 'open-product-page'; purchase: 'gift-card' | 'configured-bundle' }
+  | { kind: 'not-sold-here'; cause: 'reservation' | 'ticket' | 'on_premise_only' }
+  | { kind: 'unavailable'; problem: CartAddProblem };
+
+/** The card's action for a product read (`planCartAdd` with no order). */
+export function planCardPurchase(
+  seed: CartProductSeed,
+  product: StorefrontProduct | null,
+): CardPurchase {
+  const plan = planCartAdd({ seed, product });
+  if (plan.ok) return { kind: 'add', input: plan.input };
+  const { problem } = plan;
+  switch (problem.kind) {
+    case 'needs-order':
+      return { kind: 'open-product-page', purchase: problem.purchase };
+    case 'not-sold-here':
+      return { kind: 'not-sold-here', cause: problem.cause };
+    default:
+      return { kind: 'unavailable', problem };
+  }
+}
+
+/** The longest email address SMTP allows. */
+const EMAIL_MAX_LENGTH = 254;
+// One `@`, no whitespace, a dot in the domain. Syntax only: whether the
+// address takes mail is the mail server's business.
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function planGiftCard(
+  seed: CartProductSeed,
+  product: StorefrontProduct,
+  purchase: StorefrontGiftCardPurchase,
+  order: GiftCardOrder,
+): CartAddPlan<GiftCardAddInput> {
+  const issues: GiftCardOrderIssue[] = [];
+
+  const amount = checkGiftCardAmount(purchase, order.amountCents);
+  if (!amount.ok) {
+    issues.push({
+      field: 'amountCents',
+      reason: 'amount-not-offered',
+      amountCents: order.amountCents,
+      amountsCents: amount.refusal.amountsCents,
+    });
+  }
+
+  const recipientEmail = order.recipientEmail.trim();
+  if (recipientEmail === '') {
+    issues.push({ field: 'recipientEmail', reason: 'missing' });
+  } else if (recipientEmail.length > EMAIL_MAX_LENGTH || !EMAIL_PATTERN.test(recipientEmail)) {
+    issues.push({ field: 'recipientEmail', reason: 'invalid' });
+  }
+
+  const message = order.message?.trim() ?? '';
+  if (message.length > purchase.messageMaxLength) {
+    issues.push({
+      field: 'message',
+      reason: 'too-long',
+      length: message.length,
+      maxLength: purchase.messageMaxLength,
+    });
+  }
+
+  if (issues.length > 0) return refuse({ kind: 'gift-card-order-refused', issues });
+  const imageUrl = product.imageUrl ?? seed.imageUrl;
+  return {
+    ok: true,
+    input: {
+      kind: 'gift-card',
+      productId: product.id,
+      productSlug: product.slug,
+      amountCents: order.amountCents,
+      recipientEmail,
+      ...(message === '' ? {} : { message }),
+      display: { title: seed.title, ...(imageUrl ? { imageUrl } : {}) },
+    },
+  };
+}
+
+function planConfiguredBundle(
+  seed: CartProductSeed,
+  product: StorefrontProduct,
+  purchase: StorefrontConfiguredBundlePurchase,
+  order: ConfiguredBundleOrder,
+): CartAddPlan<ConfiguredBundleAddInput> {
+  const productVariationId = (product.defaultVariation ?? product.variations[0])?.id;
+  if (!productVariationId) return refuse({ kind: 'no-sellable-variation' });
+  const resolved = resolveBundleChoices(purchase, order.picks);
+  if (!resolved.ok) return refuse({ kind: 'bundle-choices-refused', refusal: resolved.refusal });
+
+  const unitPrice = order.expectedUnitPriceCents ?? resolved.expectedUnitPriceCents;
+  const components = chosenComponents(purchase, resolved.choices);
+  const imageUrl = product.imageUrl ?? seed.imageUrl;
+  return {
+    ok: true,
+    input: {
+      kind: 'configured-bundle',
+      productVariationId,
+      productSlug: product.slug,
+      choices: resolved.choices,
+      expectedUnitPriceCents: unitPrice,
+      quantity: 1,
+      display: {
+        title: seed.title,
+        unitPrice,
+        ...(imageUrl ? { imageUrl } : {}),
+        ...(components.length > 0 ? { components } : {}),
+      },
+    },
+  };
+}
+
+/** The chosen wines as the line's caption names them until the cart read has
+ * its own: each candidate's name and its bottles in ONE bundle (units × the
+ * candidate's bottles per unit), in pick order. All or nothing: a candidate
+ * without a name or a count leaves the line uncaptioned, never captioned short. */
+function chosenComponents(
+  purchase: StorefrontConfiguredBundlePurchase,
+  choices: readonly BundleChoice[],
+): CartLineComponent[] {
+  const candidates = purchase.choiceGroups.flatMap((group) => group.candidates);
+  const components = choices.map((choice) => {
+    const candidate = candidates.find(
+      (entry) => entry.candidateVariationId === choice.candidateVariationId,
+    );
+    return {
+      title: candidate?.name.trim() ?? '',
+      quantity: candidate ? choice.units * candidate.quantity : 0,
+    };
+  });
+  return components.every((component) => component.title !== '' && component.quantity >= 1)
+    ? components
+    : [];
+}
+
+function mismatch(order: CartAddOrder, purchase: StorefrontPurchase | undefined): CartAddPlan {
+  return refuse({
+    kind: 'order-mismatch',
+    order: order.kind,
+    ...(purchase ? { purchase: purchase.kind } : {}),
+  });
+}
+
+function refuse(problem: CartAddProblem): { ok: false; problem: CartAddProblem } {
+  return { ok: false, problem };
+}

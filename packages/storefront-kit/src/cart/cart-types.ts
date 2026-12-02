@@ -258,6 +258,9 @@ export interface AddToCartInput {
     title?: string;
     unitPrice?: number;
     imageUrl?: string;
+    /** A fixed bundle's wines, captioned on the line at once (before the
+     * platform's own list arrives). Omit for any other product. */
+    components?: CartLineComponent[];
   };
 }
 

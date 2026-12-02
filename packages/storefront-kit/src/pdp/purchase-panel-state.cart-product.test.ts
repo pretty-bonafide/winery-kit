@@ -180,3 +180,66 @@ describe('cart line title for a product with options', () => {
     );
   });
 });
+
+// How the read says the product is added (`purchase`). A product (or no
+// descriptor) is unchanged; a fixed bundle carries its wines; the kinds that
+// need the shopper's input, or are not sold here, get no plain add.
+describe('buildStorefrontCartProduct and resolveCartProduct by purchase kind', () => {
+  const PLAIN_ADD = buildStorefrontCartProduct(SEED, PRODUCT);
+
+  it('a product descriptor adds exactly what no descriptor does', () => {
+    const product: StorefrontProduct = { ...PRODUCT, purchase: { kind: 'product' } };
+    expect(JSON.stringify(buildStorefrontCartProduct(SEED, product))).toBe(
+      JSON.stringify(PLAIN_ADD),
+    );
+  });
+
+  it('a fixed bundle adds its default variation with its wines for the caption', () => {
+    const product: StorefrontProduct = {
+      ...PRODUCT,
+      purchase: {
+        kind: 'fixed-bundle',
+        components: [
+          {
+            componentVariationId: 'var_r',
+            componentProductId: 'prod_r',
+            productName: '2024 Roussanne',
+            variationTitle: null,
+            quantity: 3,
+          },
+        ],
+      },
+    };
+    expect(buildStorefrontCartProduct(SEED, product)).toEqual({
+      ...PLAIN_ADD,
+      display: { ...PLAIN_ADD?.display, components: [{ title: '2024 Roussanne', quantity: 3 }] },
+    });
+  });
+
+  it('a gift card, a configured bundle and a product not sold here get no plain add', () => {
+    const purchases: StorefrontProduct['purchase'][] = [
+      { kind: 'gift-card', amountsCents: [10000], messageMaxLength: 500 },
+      { kind: 'configured-bundle', basePriceCents: 13500, choiceGroups: [] },
+      { kind: 'not-sold-here', cause: 'reservation' },
+    ];
+    for (const purchase of purchases) {
+      expect(buildStorefrontCartProduct(SEED, { ...PRODUCT, purchase })).toBeNull();
+      const resolved = resolveCartProduct(SEED, { ...PRODUCT, purchase }, { configured: true });
+      expect(resolved.cartProduct).toBeNull();
+      expect(resolved.purchase).toEqual(purchase);
+    }
+  });
+
+  it('resolveCartProduct says how the product is added, and nothing when the read did not', () => {
+    const gift: StorefrontProduct['purchase'] = {
+      kind: 'gift-card',
+      amountsCents: [10000],
+      messageMaxLength: 500,
+    };
+    expect(
+      resolveCartProduct(SEED, { ...PRODUCT, purchase: gift }, { configured: true }).purchase,
+    ).toEqual(gift);
+    expect(resolveCartProduct(SEED, PRODUCT, { configured: true })).not.toHaveProperty('purchase');
+    expect(resolveCartProduct(SEED, null, { configured: false })).not.toHaveProperty('purchase');
+  });
+});
