@@ -56,6 +56,8 @@ import type {
   StorefrontProductVariation,
   StorefrontPurchase,
 } from '../storefront-api/products.js';
+import { bundleComponentTitle, cartLineTitle, variationLabel } from './line-names.js';
+import { type ViewedProduct, viewedProductOf } from './viewed-product.js';
 
 export type PurchaseLens = 'retail' | 'allocation';
 
@@ -458,6 +460,9 @@ export interface ResolvedCartProduct {
    * absent when the read carried none or it could not be read). A panel or card
    * branches on `purchase.kind`. */
   purchase?: StorefrontPurchase;
+  /** What `product_viewed` reports for the read product (live only, when it was
+   * read), so a product with no `cartProduct` still reports its views. */
+  viewedProduct?: ViewedProduct;
 }
 
 /** Base add-to-cart input for a resolved storefront product, merging the CMS
@@ -498,15 +503,16 @@ export function buildStorefrontCartProduct(
   };
 }
 
-/** A fixed bundle's wines as its cart line captions them: each wine's name and
- * how many ONE bundle holds. All or nothing, as the cart read's caption: a
+/** A fixed bundle's wines as its cart line captions them: each wine's name
+ * (with its variation's title, as the platform names the line) and how many ONE
+ * bundle holds. All or nothing, as the cart read's caption: a
  * component without a name or a count leaves the line uncaptioned until the
  * platform's own list arrives, never captioned short. */
 function fixedBundleLineComponents(
   components: readonly StorefrontFixedBundleComponent[],
 ): CartLineComponent[] {
   const lineComponents = components.map((component) => ({
-    title: component.productName.trim(),
+    title: bundleComponentTitle(component.productName, component.variationTitle),
     quantity: component.quantity,
   }));
   return lineComponents.every((component) => component.title !== '' && component.quantity >= 1)
@@ -570,6 +576,7 @@ export function resolveCartProduct(
     variations: resolveProductVariations(product),
     options: product?.options,
     ...(product?.purchase ? { purchase: product.purchase } : {}),
+    ...(product ? { viewedProduct: viewedProductOf(seed, product) } : {}),
   };
 }
 
@@ -616,36 +623,6 @@ function buildFormatView(
 
 function formatVariationName(variation: StorefrontProductVariation): string {
   return (variationLabel(variation) ?? '').toUpperCase();
-}
-
-function hasOptionValues(variation: StorefrontProductVariation): boolean {
-  return (variation.optionValues?.length ?? 0) > 0;
-}
-
-// Label precedence: unitName first — wines carry title "750" but unitName
-// "750 mL bottle". Only an option variation (non-empty optionValues) falls
-// back to the option-derived title ("Navy + Mesh"), then the explicit title;
-// every other variation keeps the unitName-only label.
-function variationLabel(variation: StorefrontProductVariation): string | undefined {
-  return hasOptionValues(variation)
-    ? (variation.unitName ?? variation.derivedTitle ?? variation.title)
-    : variation.unitName;
-}
-
-// The platform's separator between a product name and an option variation's
-// label in the composed line name (the platform's
-// LINE_NAME_SEPARATOR): an em dash with spaces.
-const LINE_NAME_SEPARATOR = ' \u2014 ';
-
-// Optimistic cart-line title. A product with options gets its variation label
-// appended ("Anniversary Logo Hat — Black"), byte for byte the
-// platform's storedName, so the line says which one was added and does not
-// change when the cart read returns; every other product keeps the bare
-// product title, exactly as before (docs/storefront-api-pdp-modifications.md §M1a).
-function cartLineTitle(productTitle: string, variation: StorefrontProductVariation): string {
-  if (!hasOptionValues(variation)) return productTitle;
-  const label = variationLabel(variation);
-  return label ? `${productTitle}${LINE_NAME_SEPARATOR}${label}` : productTitle;
 }
 
 // Option groups for products with options; undefined when there are none so

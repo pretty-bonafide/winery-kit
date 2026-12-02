@@ -528,6 +528,15 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
   // biome-ignore lint/correctness/useExhaustiveDependencies: storefrontApi/alternativeCandidates are page-render constants; the gate is `resolution`.
   useEffect(() => {
     if (resolution === null) return;
+    // A gift card or a configured bundle is sold, through the page's own form
+    // (`planCartAdd`), so it suggests no other wine and reads none. A product
+    // not sold here is unsellable on this site, and gets the verified
+    // suggestion like any other.
+    const purchaseKind = resolution.purchase?.kind;
+    if (purchaseKind === 'gift-card' || purchaseKind === 'configured-bundle') {
+      setAlternative(null);
+      return;
+    }
     const candidates = alternativeCandidates ?? EMPTY_CANDIDATES;
     const top = candidates[0];
     if (!top) {

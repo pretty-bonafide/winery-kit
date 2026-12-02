@@ -130,3 +130,52 @@ describe('cardProductView for gift cards and configured bundles', () => {
     ).toBeNull();
   });
 });
+
+describe('views of a product read with no cart input', () => {
+  it('a panel reports the read slug and its view price', () => {
+    expect(
+      panelProductView({
+        resolution: {
+          variations: [],
+          cartProduct: null,
+          viewedProduct: {
+            productSlug: '2026-holiday-pack',
+            productName: 'Pick a Pair',
+            priceCents: 13500,
+          },
+        },
+        slug: 'holiday-pack-cms',
+        cartSeed: SEED,
+      }),
+    ).toEqual({
+      type: 'product_viewed',
+      surface: 'page',
+      productSlug: '2026-holiday-pack',
+      productName: 'Cabernet 2022',
+      priceCents: 13500,
+    });
+  });
+
+  it("a panel's cart input still decides when there is one", () => {
+    const view = panelProductView({
+      resolution: {
+        variations: [],
+        cartProduct: { productId: 'cabernet-2022', display: { unitPrice: 5200 } },
+        viewedProduct: { productSlug: 'other', productName: 'Other', priceCents: 1 },
+      },
+      cartSeed: SEED,
+    });
+    expect(view).toMatchObject({ productSlug: 'cabernet-2022', priceCents: 5200 });
+  });
+
+  it('a card with no input reports its viewed product', () => {
+    expect(cardProductView(null, { productSlug: 'gift-card', productName: 'Gift Card' })).toEqual({
+      type: 'product_viewed',
+      surface: 'card',
+      productSlug: 'gift-card',
+      productName: 'Gift Card',
+      priceCents: undefined,
+    });
+    expect(cardProductView(null)).toBeNull();
+  });
+});

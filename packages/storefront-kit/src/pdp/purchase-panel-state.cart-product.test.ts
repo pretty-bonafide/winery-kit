@@ -243,3 +243,37 @@ describe('buildStorefrontCartProduct and resolveCartProduct by purchase kind', (
     expect(resolveCartProduct(SEED, null, { configured: false })).not.toHaveProperty('purchase');
   });
 });
+
+describe('resolveCartProduct viewedProduct', () => {
+  it('reports every read product, at the price its view reports', () => {
+    const viewed = (purchase?: StorefrontProduct['purchase']) =>
+      resolveCartProduct(
+        SEED,
+        { ...PRODUCT, ...(purchase ? { purchase } : {}) },
+        { configured: true },
+      ).viewedProduct;
+    const base = { productSlug: 'example-cabernet-2022', productName: 'Example Cabernet 2022' };
+    expect(viewed()).toEqual({ ...base, priceCents: 4800 });
+    expect(viewed({ kind: 'product' })).toEqual({ ...base, priceCents: 4800 });
+    expect(viewed({ kind: 'not-sold-here', cause: 'ticket' })).toEqual({
+      ...base,
+      priceCents: 4800,
+    });
+    expect(viewed({ kind: 'configured-bundle', basePriceCents: 13500, choiceGroups: [] })).toEqual({
+      ...base,
+      priceCents: 13500,
+    });
+    expect(viewed({ kind: 'gift-card', amountsCents: [10000], messageMaxLength: 500 })).toEqual(
+      base,
+    );
+  });
+
+  it('is absent without a read', () => {
+    expect(resolveCartProduct(SEED, null, { configured: true })).not.toHaveProperty(
+      'viewedProduct',
+    );
+    expect(resolveCartProduct(SEED, null, { configured: false })).not.toHaveProperty(
+      'viewedProduct',
+    );
+  });
+});

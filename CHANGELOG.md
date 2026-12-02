@@ -18,8 +18,9 @@ details. Nothing a site compiles against is removed.
   - Returns `{ ok: true, input }` or `{ ok: false, problem: CartAddProblem }`, typed by the order: a `GiftCardOrder` plans a `GiftCardAddInput`, a `ConfiguredBundleOrder` a `ConfiguredBundleAddInput`, no order an `AddToCartInput`.
   - A product (or no descriptor) is the add `buildStorefrontCartProduct` gives, unchanged.
   - A fixed bundle is that add with its wines in `display.components`.
-  - A configured bundle resolves the order's `picks` (`resolveBundleChoices`) at the order's `expectedUnitPriceCents`, else the kit's price, captioned with the chosen wines.
-  - A gift card checks the order's amount (`checkGiftCardAmount`), requires a well-formed recipient email and a message within `messageMaxLength`, and trims both.
+  - A configured bundle resolves the order's `picks` (`resolveBundleChoices`) at the order's `expectedUnitPriceCents`, else the kit's price, captioned with the chosen wines. It is added as the read's default variation; without one it is `no-sellable-variation`.
+  - A gift card checks the order's amount (`checkGiftCardAmount`), requires a recipient email that passes zod's `z.email()` (the platform's check) and a message within `messageMaxLength`, and trims both.
+  - Bundle captions name a wine `<product> — <variation title>` when the read gives a title, as the platform names such a line, else by the product name.
   - `CartAddProblem`:
     - `product-unread`
     - `not-sold-here`
@@ -31,8 +32,9 @@ details. Nothing a site compiles against is removed.
 
     It never substitutes an amount or a wine.
   - Types: `CartAddPlan`, `CartAddPlanInput`, `CartAddOrder`, `GiftCardOrder`, `ConfiguredBundleOrder`, `GiftCardOrderIssue`, `CartAddProblem`.
-- `/pdp`: `planCardPurchase(seed, product)`, what a product card's button does: `add`, `open-product-page` (a gift card, a configured bundle), `not-sold-here` or `unavailable`. Type `CardPurchase`.
-- `/pdp`: `ResolvedCartProduct.purchase`, the read's descriptor.
+- `/pdp`: `planCardPurchase(seed, product)`, what a product card's button does: `add`, `open-product-page` (a gift card, a configured bundle), `not-sold-here` or `unavailable`. Each arm for a read product carries `viewedProduct`. It needs the product detail read: the list read carries no `purchase`. Type `CardPurchase`.
+- `/pdp`: `ResolvedCartProduct.purchase`, the read's descriptor, and `ResolvedCartProduct.viewedProduct`, what `product_viewed` reports for it. Type `ViewedProduct`.
+- `/react`: `usePurchaseAction`'s `viewedProduct` option, reported as the card's `product_viewed` while it has no `input`.
 - `/react`: `usePurchasePanel().purchase`, the same.
 - `/cart`: picker rules for one choice group: `canAddBundleUnit`, `maxBundleUnitsFor`, `isBundlePickComplete` and `BundleGroupRules`.
 - `/cart`: `AddToCartInput.display.components`, a fixed bundle's wines for the optimistic line's caption.
@@ -46,14 +48,19 @@ details. Nothing a site compiles against is removed.
   - A configured bundle's `quantityInCart` counts the line with its choice.
   - A gift card is never in the cart.
   - `resolve-commerce` checks only a product add's variation.
-- **`cardProductView`** takes any `CartAddInput`: a gift card or a configured bundle reports its `productSlug`.
+- **`cardProductView`** takes any `CartAddInput`: a gift card or a configured bundle reports its `productSlug`. With no input it reports an optional `viewedProduct`.
+- **A panel with no add** (a gift card, a configured bundle, a product not sold here, no priced variation) reports `product_viewed` with the read's slug and price: a configured bundle's base price, the default variation's otherwise, none for a gift card.
+- **A gift-card or configured-bundle panel** suggests no alternative wine and reads none. A panel for a product not sold here verifies its suggestion, like any panel whose wine cannot be bought.
 
 ### Upgrading a site from 0.9.1
 
 - **must**, only if the site's code needs it: code that reads `UsePurchaseActionOptions.input` as an `AddToCartInput` narrows on `kind` first.
 - **notice**
   - A card or panel on a gift-card, configured-bundle or not-sold-here product now shows UNAVAILABLE (a card) or `degraded` (a panel) before any click, where its add used to fail at the platform. Use `planCardPurchase` to link the card to the product page, and `usePurchasePanel().purchase` to show the page's own form.
-  - A fixed bundle's cart line shows its `Includes:` caption at once. Its names are the product read's component names until the next cart read.
+  - A fixed bundle's cart line shows its `Includes:` caption at once. Its names are composed from the product read (`<product> — <variation title>`, else the product name). A wine the platform names by its unit (`<product> <unitName>`) reads differently until the next cart read, since the product read carries no unit.
+  - `product_viewed` on a gift-card panel reports no `price_cents` (it reported the default variation's price, e.g. maha's 2500).
+  - A product card on a gift card, a configured bundle or a product not sold here that builds its input with `buildStorefrontCartProduct` now gets `null` and reports no `product_viewed` (it reported one with the default variation's price). Pass `planCardPurchase(...).viewedProduct` to `usePurchaseAction` to keep it.
+  - A panel for a product not sold here shows `degraded` and may show a verified alternative wine (it was `purchasable`, with an add the platform refused).
 - **may**
   - Plan gift-card and pick-your-own adds with `planCartAdd`, and drive the button with `usePurchaseAction` (pass a `resolved` policy).
   - Replace a site's own picker limits with `canAddBundleUnit`, `maxBundleUnitsFor` and `isBundlePickComplete`.

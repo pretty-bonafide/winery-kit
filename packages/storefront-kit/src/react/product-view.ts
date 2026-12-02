@@ -3,12 +3,16 @@
 import type { ProductViewedInput } from '../analytics/core.js';
 import type { CartAddInput } from '../cart/cart-types.js';
 import type { CartProductSeed, ResolvedCartProduct } from '../pdp/purchase-panel-state.js';
+import type { ViewedProduct } from '../pdp/viewed-product.js';
 
 /**
  * The view a PDP purchase panel reports, or null while its product read is
  * pending (or when there is no slug to report). The resolved cart input's
- * productId is the storefront slug; an unsellable product has none, so it falls
- * back to the CMS join key.
+ * productId is the storefront slug, and its price the view's. A product read
+ * with no cart input (a gift card, a configured bundle, not sold here, no
+ * priced variation) reports the read's `viewedProduct`: its slug, and a
+ * configured bundle's base price or the default variation's (none for a gift
+ * card). With no read either, it falls back to the CMS join key.
  */
 export function panelProductView({
   resolution,
@@ -20,23 +24,32 @@ export function panelProductView({
   cartSeed: CartProductSeed;
 }): ProductViewedInput | null {
   if (resolution === null) return null;
-  const productSlug = resolution.cartProduct?.productId ?? slug ?? cartSeed.slug;
+  const { cartProduct, viewedProduct } = resolution;
+  const productSlug = cartProduct?.productId ?? viewedProduct?.productSlug ?? slug ?? cartSeed.slug;
   if (!productSlug) return null;
   return {
     type: 'product_viewed',
     surface: 'page',
     productSlug,
     productName: cartSeed.title,
-    priceCents: resolution.cartProduct?.display?.unitPrice,
+    priceCents: cartProduct ? cartProduct.display?.unitPrice : viewedProduct?.priceCents,
   };
 }
 
 /** The view a product card reports for its add-to-cart input, or null until
  * that input has resolved. Its product is the storefront slug: a product add's
  * `productId`, a gift card's or a configured bundle's `productSlug` (none, no
- * view), with the price `product_added_to_cart` would report. */
-export function cardProductView(input: CartAddInput | null | undefined): ProductViewedInput | null {
-  if (!input) return null;
+ * view), with the price `product_added_to_cart` would report. A card with no
+ * input reports `viewedProduct` when it has one (`planCardPurchase` gives it). */
+export function cardProductView(
+  input: CartAddInput | null | undefined,
+  viewedProduct?: ViewedProduct,
+): ProductViewedInput | null {
+  if (!input) {
+    return viewedProduct
+      ? cardView(viewedProduct.productSlug, viewedProduct.productName, viewedProduct.priceCents)
+      : null;
+  }
   switch (input.kind) {
     case 'gift-card':
       return input.productSlug

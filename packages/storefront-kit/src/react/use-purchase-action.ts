@@ -2,6 +2,7 @@ import type { ButtonHTMLAttributes, MouseEvent } from 'react';
 import { useEffect, useMemo, useState } from 'react';
 import type { AddToCartInput, CartAddInput, CartErrorPayload } from '../cart/cart-types.js';
 import { sameCartLineForAdd } from '../cart/optimistic.js';
+import type { ViewedProduct } from '../pdp/viewed-product.js';
 import { cardProductView } from './product-view.js';
 import { useAddToCart } from './use-add-to-cart.js';
 import { useCartLineQuantity } from './use-cart-line-quantity.js';
@@ -83,6 +84,11 @@ export interface UsePurchaseActionOptions {
    * product add's `input.purchaseOptionId ?? input.variantId` (none for other
    * kinds). */
   variationId?: string;
+  /** The product this card shows, for `product_viewed` while it has no `input`:
+   * a card whose product is added on its own page (a gift card, a configured
+   * bundle) or not sold here. `planCardPurchase` gives it. Ignored once there
+   * is an `input`, which reports itself. */
+  viewedProduct?: ViewedProduct;
   /** Customer-aware purchase policy. Defaults to `resolve-commerce`, which
    * makes this hook perform the same availability checks for simple buttons that
    * the PDP state machine performs before passing `resolved` policy here. */
@@ -150,7 +156,7 @@ export function usePurchaseAction(options: UsePurchaseActionOptions): PurchaseAc
     !identity && input?.kind === 'configured-bundle' ? input : null,
   );
   const quantityInCart = configuredQuantity ?? productQuantity;
-  const viewRef = useProductView(cardProductView(input));
+  const viewRef = useProductView(cardProductView(input, options.viewedProduct));
   const expectsCommerceCheck = Boolean(
     isHydrated && resolvesCommerce && variationId && commerce.variationIds.includes(variationId),
   );

@@ -114,6 +114,7 @@ const PACK: StorefrontProduct = {
   id: 'q5Ij5wquNLCWPpOka5J42',
   slug: '2026-holiday-pack',
   name: '2026 Holiday Pack',
+  defaultVariation: { id: 'VOWtRULCOoNGBE3s5rEWf', price: 13500 },
   variations: [{ id: 'VOWtRULCOoNGBE3s5rEWf', price: 13500 }],
   purchase: PACK_PURCHASE,
 };
@@ -245,6 +246,79 @@ describe('planCartAdd: a fixed bundle', () => {
   });
 });
 
+describe('bundle captions name a variation the way the platform does', () => {
+  it("a fixed bundle's 750 and magnum of one wine are told apart", () => {
+    const product: StorefrontProduct = {
+      ...SIXER,
+      purchase: {
+        kind: 'fixed-bundle',
+        components: [
+          {
+            componentVariationId: 'var_syrah',
+            componentProductId: 'prod_syrah',
+            productName: '2022 Syrah',
+            variationTitle: null,
+            quantity: 3,
+          },
+          {
+            componentVariationId: 'var_syrah_magnum',
+            componentProductId: 'prod_syrah',
+            productName: '2022 Syrah',
+            variationTitle: 'Magnum',
+            quantity: 1,
+          },
+        ],
+      },
+    };
+    const plan = planCartAdd({ seed: SIXER_SEED, product });
+    expect(plan.ok && plan.input.display?.components).toEqual([
+      { title: '2022 Syrah', quantity: 3 },
+      { title: '2022 Syrah \u2014 Magnum', quantity: 1 },
+    ]);
+  });
+
+  it("a configured bundle's caption is each candidate's units × its bottles, titled", () => {
+    const [group] = PACK_PURCHASE.choiceGroups;
+    if (!group) throw new Error('no group');
+    const purchase: Extract<StorefrontPurchase, { kind: 'configured-bundle' }> = {
+      ...PACK_PURCHASE,
+      choiceGroups: [
+        {
+          ...group,
+          maxUnits: 3,
+          candidates: [
+            ...group.candidates,
+            {
+              candidateVariationId: 'var_ranks_duo',
+              productId: 'prod_ranks',
+              productSlug: '2023-among-the-ranks-duo',
+              name: '2023 Among the Ranks',
+              variationTitle: 'Two-Pack',
+              quantity: 2,
+              upchargeCents: 0,
+            },
+          ],
+        },
+      ],
+    };
+    const plan = planCartAdd({
+      seed: PACK_SEED,
+      product: { ...PACK, purchase },
+      order: {
+        kind: 'configured-bundle',
+        picks: [
+          { productSlug: '2023-among-the-ranks-duo', units: 2 },
+          { productSlug: '2023-hermosillo', units: 1 },
+        ],
+      },
+    });
+    expect(plan.ok && plan.input.display?.components).toEqual([
+      { title: '2023 Among the Ranks \u2014 Two-Pack', quantity: 4 },
+      { title: '2023 Hermosillo', quantity: 1 },
+    ]);
+  });
+});
+
 describe('planCartAdd: a configured bundle', () => {
   const picks = [
     { productSlug: '2023-among-the-ranks', units: 1 },
@@ -339,10 +413,10 @@ describe('planCartAdd: a configured bundle', () => {
     });
   });
 
-  it('has nothing to add without a variation', () => {
+  it('has nothing to add without a default variation, never another variation', () => {
     const plan = planCartAdd({
       seed: PACK_SEED,
-      product: { ...PACK, variations: [] },
+      product: { ...PACK, defaultVariation: undefined },
       order: { kind: 'configured-bundle', picks },
     });
     expect(plan).toEqual({ ok: false, problem: { kind: 'no-sellable-variation' } });
@@ -432,6 +506,17 @@ describe('planCartAdd: a gift card', () => {
     });
   });
 
+  it('accepts the addresses the platform accepts', () => {
+    for (const recipientEmail of ['friend@example.com', 'a.b+gift@sub.example.co.uk']) {
+      const plan = planCartAdd({
+        seed: PACO_CARD_SEED,
+        product: PACO_CARD,
+        order: { ...order, recipientEmail },
+      });
+      expect(plan.ok && plan.input.recipientEmail).toBe(recipientEmail);
+    }
+  });
+
   it('requires a well-formed recipient email', () => {
     for (const [recipientEmail, reason] of [
       ['', 'missing'],
@@ -439,7 +524,10 @@ describe('planCartAdd: a gift card', () => {
       ['friend', 'invalid'],
       ['friend@example', 'invalid'],
       ['two words@example.com', 'invalid'],
-      [`${'a'.repeat(250)}@b.co`, 'invalid'],
+      // What the platform's `z.email()` refuses is a field issue here too.
+      ['jane@gmail.c', 'invalid'],
+      ['a@b.c.', 'invalid'],
+      ['jöse@example.com', 'invalid'],
     ] as const) {
       const plan = planCartAdd({
         seed: PACO_CARD_SEED,
@@ -531,6 +619,11 @@ describe('planCardPurchase', () => {
   it('adds a product and a fixed bundle', () => {
     const wine = planCardPurchase(WINE_SEED, WINE);
     expect(wine.kind === 'add' && JSON.stringify(wine.input)).toBe(WINE_ADD_JSON);
+    expect(wine.viewedProduct).toEqual({
+      productSlug: 'example-cabernet-2022',
+      productName: 'Example Cabernet 2022',
+      priceCents: 4800,
+    });
     expect(planCardPurchase(SIXER_SEED, SIXER)).toMatchObject({
       kind: 'add',
       input: { purchaseOptionId: 'var_sixer', display: { components: expect.any(Array) } },
@@ -541,19 +634,34 @@ describe('planCardPurchase', () => {
     expect(planCardPurchase(PACO_CARD_SEED, PACO_CARD)).toEqual({
       kind: 'open-product-page',
       purchase: 'gift-card',
+      viewedProduct: { productSlug: 'gift-card', productName: 'Paco Gift Card' },
     });
     expect(planCardPurchase(MAHA_CARD_SEED, MAHA_CARD)).toEqual({
       kind: 'open-product-page',
       purchase: 'gift-card',
+      viewedProduct: { productSlug: 'physical-gift-card', productName: 'Gift Card' },
     });
     expect(planCardPurchase(PACK_SEED, PACK)).toEqual({
       kind: 'open-product-page',
       purchase: 'configured-bundle',
+      viewedProduct: {
+        productSlug: '2026-holiday-pack',
+        productName: 'Pick a Pair',
+        priceCents: 13500,
+      },
     });
   });
 
   it('says a product is not sold here', () => {
-    expect(planCardPurchase(WINE_SEED, TICKET)).toEqual({ kind: 'not-sold-here', cause: 'ticket' });
+    expect(planCardPurchase(WINE_SEED, TICKET)).toEqual({
+      kind: 'not-sold-here',
+      cause: 'ticket',
+      viewedProduct: {
+        productSlug: 'harvest-dinner',
+        productName: 'Example Cabernet 2022',
+        priceCents: 4800,
+      },
+    });
   });
 
   it('is unavailable when the product was not read or has no price', () => {
@@ -564,6 +672,7 @@ describe('planCardPurchase', () => {
     expect(planCardPurchase(WINE_SEED, { ...WINE, defaultVariation: undefined })).toEqual({
       kind: 'unavailable',
       problem: { kind: 'no-sellable-variation' },
+      viewedProduct: { productSlug: 'example-cabernet-2022', productName: 'Example Cabernet 2022' },
     });
   });
 });

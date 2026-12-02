@@ -450,6 +450,8 @@ import { fetchStorefrontProductBySlug } from '@pretty-good/storefront-kit/storef
 
 const { addToCart, error } = useAddToCart();
 // `seed` is CMS content: the join key, the line's title and an image fallback.
+// The DETAIL read (by slug): only it carries `purchase`.
+// (No slug: no read, `product` is null and the plan says `product-unread`.)
 const product = await fetchStorefrontProductBySlug(seed.slug, storefrontApi);
 
 const card = planCartAdd({
@@ -489,15 +491,37 @@ const pair = planCartAdd({
   `invalid`, a `message` `too-long`) and `bundle-choices-refused` (the
   `BundleChoicesRefusal`). None carries shopper copy.
 - **A gift-card order** is trimmed: the recipient email is required (the card
-  is emailed to it) and must look like an address; a blank message is no message;
-  a message over `purchase.messageMaxLength` is refused.
+  is emailed to it) and must pass zod's `z.email()`, the platform's own check; a
+  blank message is no message; a message over `purchase.messageMaxLength` is
+  refused.
+- **A configured bundle** is added as its default variation; a read without one
+  is `no-sellable-variation`, never another variation.
+- **Bundle captions** name each wine as the platform names the line when it can:
+  `<product> — <variation title>` ("2022 Syrah — Magnum"), else the product
+  name, with a configured candidate's bottles as units × its bottles per unit.
+  The product read carries no unit, so a wine the platform names by its unit
+  (`<product> <unitName>`) is captioned by its title until the cart is read
+  again.
 - **The line's title is the seed's** (CMS) for every kind, and its image the
   store's, else the seed's.
 
 **A product card** asks `planCardPurchase(seed, product)` what its button does:
 `add` (a product, a fixed bundle: `input` is the add), `open-product-page` (a gift
 card or a configured bundle needs the shopper's input: link to its page),
-`not-sold-here` (`cause`) or `unavailable` (`problem`).
+`not-sold-here` (`cause`) or `unavailable` (`problem`). Give it the product
+DETAIL read (`fetchStorefrontProductBySlug`): the catalog list read carries no
+`purchase`, and a product without one plans as a plain product, so a gift card
+from the list read would plan `add`. Every arm for a read product carries
+`viewedProduct`; pass it to `usePurchaseAction` so a card with no add still
+reports `product_viewed`:
+
+```tsx
+const plan = planCardPurchase(seed, product);
+const action = usePurchaseAction({
+  input: plan.kind === 'add' ? plan.input : null,
+  viewedProduct: plan.viewedProduct,
+});
+```
 
 **`buildStorefrontCartProduct` and `resolveCartProduct`** return the same add as
 before for a product, the captioned add for a fixed bundle, and no `cartProduct`
@@ -518,8 +542,13 @@ picks)` from `/cart`. `rules` is the group's `{ minUnits, maxUnits, candidateCap
 from the product read or the CMS; `picks` are `BundlePick`s.
 
 **A page that adds through `cartStore` itself** (no React) reports the add with
-`track(productAddedToCartEvent(input))` from `/analytics`, the event
-`useAddToCart` sends (null for a gift card or a bundle without `productSlug`).
+`productAddedToCartEvent(input)` from `/analytics`, the event `useAddToCart`
+sends. It is null for a gift card or a bundle without `productSlug`:
+
+```ts
+const event = productAddedToCartEvent(input);
+if (event) track(event);
+```
 
 ### By hand
 

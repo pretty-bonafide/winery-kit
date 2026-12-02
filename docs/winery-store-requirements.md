@@ -279,13 +279,15 @@ test suites) and `winery-kit/packages/winery-ui` (PurchasePanel compound API);
   configured bundle needs `{ kind: 'configured-bundle', picks, expectedUnitPriceCents? }`
   (the CMS price shown, else the kit's); a gift card needs
   `{ kind: 'gift-card', amountCents, recipientEmail, message? }` (amount offered,
-  recipient email required and well formed, message within `messageMaxLength`). Anything
+  recipient email required and passing `z.email()`, the platform's check, message within
+  `messageMaxLength`). A configured bundle is added as its default variation. Anything
   else is a typed `problem` (`product-unread`, `not-sold-here`, `needs-order`,
   `order-mismatch`, `no-sellable-variation`, `gift-card-order-refused`,
   `bundle-choices-refused`), never a substitute. `buildStorefrontCartProduct` gives no add
   for a gift card, a configured bundle or a product not sold here; a list card asks
-  `planCardPurchase(seed, product)` whether to add, open the product page, or show it
-  not sold. A picker checks one choice group's `minUnits` / `maxUnits` / `candidateCap`
+  `planCardPurchase(seed, product)` (given the product DETAIL read, the only one with
+  `purchase`) whether to add, open the product page, or show it not sold, and passes its
+  `viewedProduct` to `usePurchaseAction` so the card still reports `product_viewed`. A picker checks one choice group's `minUnits` / `maxUnits` / `candidateCap`
   with `canAddBundleUnit`, `maxBundleUnitsFor` and `isBundlePickComplete` (`/cart`).
 - **Gift cards in the cart read.** Until the platform's typed `lines` ship, a gift card
   is an `items` entry with `issues: "gift_card"` (`kind: "catalog"`, or `"custom"` for a

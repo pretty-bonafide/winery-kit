@@ -330,3 +330,51 @@ describe('usePurchaseAction', () => {
     expect(mocks.track).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('usePurchaseAction with no input', () => {
+  it("reports the card's viewed product (a gift card linking to its page)", () => {
+    const hook = renderHook(() =>
+      usePurchaseAction({
+        input: null,
+        viewedProduct: { productSlug: 'gift-card', productName: 'Gift Card' },
+      }),
+    );
+    scrollPanel(hook.current, true);
+    expect(mocks.track).toHaveBeenCalledExactlyOnceWith({
+      type: 'product_viewed',
+      surface: 'card',
+      productSlug: 'gift-card',
+      productName: 'Gift Card',
+      priceCents: undefined,
+    });
+  });
+});
+
+describe('usePurchasePanel on a configured bundle', () => {
+  it('still reports its view, at the base price', async () => {
+    mocks.fetchProduct.mockResolvedValue({
+      id: 'p1',
+      slug: '2026-holiday-pack',
+      name: '2026 Holiday Pack',
+      defaultVariation: { id: 'var-pack', price: 13500 },
+      variations: [{ id: 'var-pack', price: 13500 }],
+      purchase: { kind: 'configured-bundle', basePriceCents: 13500, choiceGroups: [] },
+    });
+    const hook = renderHook(() =>
+      usePurchasePanel({
+        storefrontApi: { baseUrl: 'https://api.example.com', publishableKey: 'pk_test' },
+        slug: '2026-holiday-pack',
+        cartSeed: { slug: '2026-holiday-pack', title: 'Pick a Pair' },
+      }),
+    );
+    await act(async () => {});
+    scrollPanel(hook.current, true);
+    expect(mocks.track).toHaveBeenCalledExactlyOnceWith({
+      type: 'product_viewed',
+      surface: 'page',
+      productSlug: '2026-holiday-pack',
+      productName: 'Pick a Pair',
+      priceCents: 13500,
+    });
+  });
+});

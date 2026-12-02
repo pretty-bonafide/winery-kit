@@ -65,7 +65,11 @@ afterEach(() => {
   root = null;
 });
 
-async function renderPanel(product: StorefrontProduct) {
+async function renderPanel(
+  product: StorefrontProduct,
+  alternativeCandidates?: { slug: string; label: string; href: string }[],
+) {
+  mocks.fetchProduct.mockReset();
   mocks.fetchProduct.mockResolvedValue(product);
   const result = {} as { current: ReturnType<typeof usePurchasePanel> };
   function Probe() {
@@ -73,6 +77,7 @@ async function renderPanel(product: StorefrontProduct) {
       storefrontApi: { baseUrl: 'https://api.example.com', publishableKey: 'pk_test' },
       slug: product.slug,
       cartSeed: { slug: product.slug, title: 'Gift Card' },
+      ...(alternativeCandidates ? { alternativeCandidates } : {}),
     });
     return null;
   }
@@ -111,5 +116,50 @@ describe('usePurchasePanel purchase', () => {
     });
     expect(panel.current.purchase).toEqual({ kind: 'product' });
     expect(panel.current.addInput?.purchaseOptionId).toBe('var_1');
+  });
+
+  it('suggests no other wine for a gift card or a configured bundle, and reads none', async () => {
+    const candidates = [{ slug: 'other-wine', label: 'TRY OTHER', href: '/wines/other' }];
+    for (const purchase of [
+      { kind: 'gift-card', amountsCents: [10000], messageMaxLength: 500 },
+      { kind: 'configured-bundle', basePriceCents: 13500, choiceGroups: [] },
+    ] as const) {
+      const panel = await renderPanel(
+        {
+          id: 'prod',
+          slug: 'not-a-plain-add',
+          name: 'Not a plain add',
+          defaultVariation: VARIATION,
+          variations: [VARIATION],
+          purchase:
+            purchase.kind === 'gift-card'
+              ? { ...purchase, amountsCents: [...purchase.amountsCents] }
+              : { ...purchase, choiceGroups: [] },
+        },
+        candidates,
+      );
+      expect(panel.current.alternative).toBeNull();
+      expect(mocks.fetchProduct).toHaveBeenCalledTimes(1);
+      act(() => root?.unmount());
+      root = null;
+    }
+  });
+
+  it('still verifies a suggestion for a product not sold here', async () => {
+    const candidates = [{ slug: 'other-wine', label: 'TRY OTHER', href: '/wines/other' }];
+    const panel = await renderPanel(
+      {
+        id: 'prod',
+        slug: 'harvest-dinner',
+        name: 'Harvest Dinner',
+        defaultVariation: VARIATION,
+        variations: [VARIATION],
+        purchase: { kind: 'not-sold-here', cause: 'ticket' },
+      },
+      candidates,
+    );
+    await act(async () => {});
+    expect(mocks.fetchProduct).toHaveBeenCalledWith('other-wine', expect.anything());
+    expect(panel.current.alternative).toEqual({ label: 'TRY OTHER', href: '/wines/other' });
   });
 });
