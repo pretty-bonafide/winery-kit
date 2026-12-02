@@ -352,7 +352,9 @@ nowhere else: a page on a preview host on another domain, a `*.workers.dev` fall
   `503 { error: 'sign_out_unavailable' }` having changed nothing. On a 2xx the kit removes
   the cart token of the storefront it signed out of (the `tokenStorageKey` of the
   `storefrontApi` the session store was configured with, or the default key; every island
-  gets the same `storefrontApi`), the shared session becomes `anonymous`, and the page
+  gets the same `storefrontApi`) and the token in the storage of every cart adapter on the
+  page, a site-supplied `tokenStorage` included; the shared session becomes `anonymous`
+  (a subscriber that throws is rethrown asynchronously and stops nothing), and the page
   reloads, or `signOut({ redirectTo })` goes to that URL. `redirectTo` must be http(s) on
   the page's own origin (anything else is refused before the request is sent, and any
   username and password in it are dropped); one that is the current document, a fragment at
@@ -360,16 +362,18 @@ nowhere else: a page on a preview host on another domain, a `*.workers.dev` fall
   request in flight and every piece of in-memory state at once (cart, prices, the session
   read), so nothing is reconciled on the page. A document the navigation does not replace
   (the target answers `204`, or the visitor stops it) survives: its account link shows the
-  visitor signed out, a purchase panel keeps what it showed, its cart needs a reload to work
+  visitor signed out, a purchase panel keeps what it showed (a purchase-context answer still
+  in flight is discarded), its cart needs a reload to work
   again, and if it is restored from the back-forward cache it reloads. From the 2xx on, no
   cart token is written back to storage on that page (one in-memory flag on the page, set
-  once the store has ended the sign-in, checked at the cart adapter's token writes). On a
+  once the store has ended the sign-in, checked at every cart adapter's token writes). On a
   503, any other non-2xx, a redirect (reported with `code` `redirected` and no `status`), a
   network failure, or no answer within 6 s (`CUSTOMER_SESSION_DEADLINE_MS`; `code` `timeout`
   and no `status`), `signOut()` rejects with a `CustomerSignOutError` (`status`, `code`)
-  and changes nothing on the page, so the site shows that the sign-out failed. A timeout
-  means the store did not answer in time: it may or may not have ended the sign-in, and the
-  next session read says which.
+  and changes nothing on the page, so the site shows that the sign-out failed. For every
+  code except `timeout` the shopper is still signed in. A timeout means the store did not
+  answer in time: it may or may not have ended the sign-in, and the next session read says
+  which.
 - **A sign-in that ends anywhere else leaves the cart.** Until the platform owns it, a
   sign-in that ends other than through this page's sign-out (a sign-out on the store, an
   expiry, a sign-out in another tab) leaves the cart the browser already holds: its token
@@ -479,8 +483,10 @@ exports stay, each marked `@deprecated`. The 0.7.x flow, for those sites:
 - **Cart indicator:** hydrated island in the header showing item count badge (capped display
   at "99+"); subscribes to the cart store; click opens the sidebar.
 - A session read that fails (`unknown`) leaves the default anonymous header — no errors
-  surfaced. A sign-out that fails is different: the shopper is still signed in, so the
-  header says the sign-out did not go through (§7).
+  surfaced. A sign-out that fails is different: it changed nothing on the page, so the
+  header says the sign-out did not go through (§7). For every code except `timeout` the
+  shopper is still signed in; on `timeout` the store may or may not have ended the
+  sign-in, and the next session read says which.
 
 **Reference:** `src/components/NavBar.astro`, `src/components/cart/<Brand>HeaderCartIndicator.tsx`
 

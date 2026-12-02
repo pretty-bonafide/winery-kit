@@ -338,6 +338,39 @@ describe('a sign-out on this page', () => {
     expect(panels.a.view.state).toBe('purchasable');
     expect(error).not.toHaveBeenCalled();
   });
+
+  it('a purchase-context answer still in flight when it succeeds is discarded, in a document that stays', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    // The navigation does nothing (the target answered 204): the document stays.
+    const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => undefined);
+    let answer: (context: unknown) => void = () => undefined;
+    mocks.fetchContext.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    await renderPage(runtime(), panel('a'));
+    expect(mocks.fetchContext).toHaveBeenCalledWith(['var_1'], 'include');
+    const before = JSON.stringify(panels.a.view);
+    const addDisabledBefore = panels.a.addDisabled;
+
+    await act(async () => {
+      await customerSessionStore.signOut({ redirectTo: '/goodbye' });
+    });
+    expect(assign).toHaveBeenCalledTimes(1);
+    // The credentialed read answers for the member after the sign-out.
+    await act(async () => {
+      answer(MEMBER_PRICED_CONTEXT);
+    });
+    await settle();
+
+    expect(JSON.stringify(panels.a.view)).toBe(before);
+    expect(panels.a.view.memberBadge).toBeUndefined();
+    expect(before).not.toContain('You save');
+    expect(panels.a.addDisabled).toBe(addDisabledBefore);
+    expect(error).not.toHaveBeenCalled();
+  });
 });
 
 describe('cart requests carry the store’s sign-in and never wait for it', () => {

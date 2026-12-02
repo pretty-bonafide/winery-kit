@@ -99,8 +99,11 @@ export interface CustomerSessionStore {
   signIn(returnTo?: string): void;
   /** Ends the sign-in on the store (`POST /auth/logout`, one request,
    * redirects not followed, `CUSTOMER_SESSION_DEADLINE_MS` to answer). On the
-   * endpoint's own 2xx: removes this storefront's cart token from storage,
-   * publishes `anonymous`, then reloads the page (or goes to `redirectTo`), and
+   * endpoint's own 2xx: removes this storefront's cart token from storage
+   * (under `tokenStorageKey`, and from the `tokenStorage` of every cart
+   * adapter created on this page), publishes `anonymous` (a subscriber that
+   * throws is rethrown in a microtask and stops nothing), then reloads the
+   * page (or goes to `redirectTo`), and
    * resolves once that navigation has started: show nothing new. A document
    * the navigation does not replace (the target answers 204, or the visitor
    * stops it) keeps this session at `anonymous` (a purchase panel keeps what
@@ -318,7 +321,8 @@ export function createCustomerSessionStore(
         clearTimeout(deadline);
       }
       // The sign-in is over. From here until the page unloads no cart token is
-      // written; this storefront's token goes now, then the page reloads or
+      // written; this storefront's token goes now (under its key, and from the
+      // storage of every cart adapter on this page), then the page reloads or
       // navigates.
       // Where to is decided now, against the page's URL at this moment: the
       // current page is reloaded, and a target that is this document (only the
@@ -334,7 +338,19 @@ export function createCustomerSessionStore(
         });
       }
       generation += 1;
-      publish({ status: 'anonymous', customer: null });
+      // Every subscriber hears it, and none can stop the navigation: a
+      // subscriber that throws is reported to the page's error handling
+      // (rethrown in a microtask), and the page still reloads or navigates.
+      state = { status: 'anonymous', customer: null };
+      for (const listener of listeners) {
+        try {
+          listener();
+        } catch (error) {
+          queueMicrotask(() => {
+            throw error;
+          });
+        }
+      }
       if (target === null) {
         location.reload();
         return;

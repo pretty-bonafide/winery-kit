@@ -456,8 +456,10 @@ export function AccountLink({ storefrontApi }) {
   if (status === 'authenticated') {
     const signOut = () => {
       setSignOutFailed(false);
-      // On success the page reloads. It rejects (a CustomerSignOutError) when
-      // the store did not end the sign-in: the shopper is still signed in, so say so.
+      // On success the page reloads. A rejection (a CustomerSignOutError) changed
+      // nothing on the page, so say the sign-out failed. For every code but
+      // `timeout` the shopper is still signed in; on `timeout` the store may or
+      // may not have ended the sign-in, and the next session read says which.
       customerSessionStore.signOut().catch(() => setSignOutFailed(true));
     };
     return (
@@ -489,18 +491,22 @@ export function AccountLink({ storefrontApi }) {
 - **Sign out** (`signOut({ redirectTo? })`) sends one `POST /auth/logout`, redirects not
   followed, never renewed. On the endpoint's own 2xx it removes this storefront's cart
   token (under the `tokenStorageKey` of the `storefrontApi` the session was configured
-  with, or the default key), the session becomes `anonymous`, and the page reloads, or
+  with, or the default key, and from the storage of every cart adapter on the page, a
+  `tokenStorage` the site supplied included), the session becomes `anonymous` (a
+  subscriber that throws is rethrown asynchronously and stops nothing), and the page reloads, or
   goes to `redirectTo` (an http(s) URL on this site, username and password dropped; one
   that is this document, a fragment at most differing, is gone to and then reloaded).
   Nothing on that page writes a cart token back afterwards. A document the navigation does
   not replace (the target answers `204`, or the visitor stops it) shows the visitor signed
-  out in `useCustomerSession()`, keeps what its purchase panels showed, needs a reload for
+  out in `useCustomerSession()`, keeps what its purchase panels showed (a purchase-context
+  answer still in flight is discarded), needs a reload for
   its cart to work again, and reloads if it is restored from the back-forward cache.
   Otherwise (`503 sign_out_unavailable`, another refusal, a redirect, an unreachable store,
   or no answer within 6 s: `code` `timeout`) it rejects with a `CustomerSignOutError` and nothing
-  changes on the page: show the shopper the failure, as above. A timeout means the store
-  did not answer in time; it may or may not have ended the sign-in, and the next session
-  read says which. A `redirectTo` off this site is refused before anything is sent.
+  changes on the page: show the shopper the failure, as above. For every code but
+  `timeout` the shopper is still signed in. A timeout means the store did not answer in
+  time; it may or may not have ended the sign-in, and the next session read says which.
+  A `redirectTo` off this site is refused before anything is sent.
 - **Pass every island the same `storefrontApi`**, `tokenStorageKey` included, so the
   session store (configured by the first island that reads it) knows which cart token a
   sign-out removes.

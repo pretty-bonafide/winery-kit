@@ -160,15 +160,18 @@ RULES.md Rule 5 is the invariant; this is what the reference site does about it:
   - **Sign-out reloads or navigates**: it reloads the page, or goes to the
     on-site URL the site passes (and reloads if that is the same document),
     after removing the cart token under the `tokenStorageKey` of the
-    `storefrontApi` it was configured with. Pass every island the same
-    `storefrontApi`. A document the navigation does not replace (a `204`, or a
-    stopped navigation) shows the visitor signed out in its account link (its
-    purchase panels keep what they showed), needs a reload for its cart, and
+    `storefrontApi` it was configured with, and from the storage of every cart
+    adapter on the page (a site-supplied `tokenStorage` included). Pass every
+    island the same `storefrontApi`. A document the navigation does not replace
+    (a `204`, or a stopped navigation) shows the visitor signed out in its
+    account link (its purchase panels keep what they showed, discarding a
+    purchase-context answer still in flight), needs a reload for its cart, and
     reloads if restored from the back-forward cache. Only the logout
     endpoint's own 2xx counts (no redirect followed, no renewal, 6 s to answer);
     a failed sign-out changes nothing on the page and the site shows the
-    shopper that it failed (after a timeout the store may or may not have ended
-    the sign-in; the next session read says which).
+    shopper that it failed. For every code except `timeout` the shopper is
+    still signed in; after a timeout the store may or may not have ended the
+    sign-in, and the next session read says which.
   - **Until the platform owns it, a sign-in that ends anywhere other than this
     page's sign-out** (a sign-out on the store, an expiry, another tab) leaves
     the cart the browser already holds.

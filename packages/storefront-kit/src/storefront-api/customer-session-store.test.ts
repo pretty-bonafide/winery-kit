@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetCartTokenSignOutForTests } from '../cart/cart-token-sign-out.js';
-import { createStorefrontApiCartAdapter } from '../cart/storefront-api-cart-adapter.js';
+import {
+  type CartTokenStorage,
+  createStorefrontApiCartAdapter,
+} from '../cart/storefront-api-cart-adapter.js';
 import {
   CUSTOMER_SESSION_DEADLINE_MS,
   type CustomerSessionLocation,
@@ -548,6 +551,105 @@ describe('customerSessionStore: sign out, then reload', () => {
   });
 });
 
+describe('customerSessionStore: a cart adapter’s own tokenStorage', () => {
+  function memoryStorage(): CartTokenStorage {
+    let value: string | null = null;
+    return {
+      getCartToken: () => value,
+      setCartToken: (token) => {
+        value = token;
+      },
+      clearCartToken: () => {
+        value = null;
+      },
+    };
+  }
+
+  function sessionStorageBacked(key: string): CartTokenStorage {
+    return {
+      getCartToken: () => window.sessionStorage.getItem(key),
+      setCartToken: (token) => window.sessionStorage.setItem(key, token),
+      clearCartToken: () => window.sessionStorage.removeItem(key),
+    };
+  }
+
+  const kinds = [
+    ['in memory', () => [memoryStorage(), memoryStorage()]],
+    [
+      'backed by sessionStorage',
+      () => [sessionStorageBacked('example_cart_a'), sessionStorageBacked('example_cart_b')],
+    ],
+  ] as const;
+
+  beforeEach(() => {
+    window.sessionStorage.clear();
+  });
+
+  function signedInStore(logout: Route) {
+    const page = fakeLocation();
+    const store = createCustomerSessionStore({ location: () => page.location });
+    store.configure({
+      storefrontApi: STORE,
+      fetcher: fakeApi({ 'GET /auth/session': () => json(SIGNED_IN), 'POST /auth/logout': logout })
+        .fetcher,
+    });
+    return { page, store };
+  }
+
+  for (const [kind, make] of kinds) {
+    it(`a successful sign-out removes the token from a tokenStorage ${kind}, and a late write stays out`, async () => {
+      const [saved, empty] = make();
+      // A cart adapter whose storage holds the member's token.
+      saved.setCartToken('members-cart-token');
+      createStorefrontApiCartAdapter({
+        ...STORE,
+        tokenStorage: saved,
+        fetcher: fakeApi({}).fetcher,
+      });
+      // Another whose cart creation is in flight when the sign-out lands.
+      const createCart = deferred<Response>();
+      const cartApi = fakeApi({
+        'POST /carts': () => createCart.promise,
+        'POST /carts/current/items': () => json({}),
+        'GET /carts/current': () => json({ id: 'draft_1', items: [] }),
+      });
+      const adapter = createStorefrontApiCartAdapter({
+        ...STORE,
+        tokenStorage: empty,
+        fetcher: cartApi.fetcher,
+      });
+      const add = adapter.addItem({ productId: 'prod', purchaseOptionId: 'var_1' });
+      await vi.waitFor(() => expect(cartApi.count('POST /carts')).toBe(1));
+
+      const { page, store } = signedInStore(() => new Response(null, { status: 200 }));
+      await store.signOut();
+      expect(page.events.map((event) => event.action)).toEqual(['reload']);
+      expect(saved.getCartToken()).toBeNull();
+
+      createCart.resolve(json({ cartToken: 'late-cart-token', draftId: 'draft_1' }));
+      await add;
+      expect(empty.getCartToken()).toBeNull();
+      expect(saved.getCartToken()).toBeNull();
+    });
+
+    it(`a failed sign-out leaves the token in a tokenStorage ${kind}`, async () => {
+      const [saved] = make();
+      saved.setCartToken('members-cart-token');
+      createStorefrontApiCartAdapter({
+        ...STORE,
+        tokenStorage: saved,
+        fetcher: fakeApi({}).fetcher,
+      });
+
+      const { page, store } = signedInStore(() => json({ error: 'sign_out_unavailable' }, 503));
+      await expect(store.signOut()).rejects.toBeInstanceOf(CustomerSignOutError);
+
+      expect(saved.getCartToken()).toBe('members-cart-token');
+      expect(page.events).toEqual([]);
+    });
+  }
+});
+
 describe('customerSessionStore: a document that outlives its own sign-out', () => {
   function signedInStore(logout: Route = () => new Response(null, { status: 200 })) {
     const api = fakeApi({
@@ -612,6 +714,47 @@ describe('customerSessionStore: a document that outlives its own sign-out', () =
     expect(seen).toEqual([{ status: 'anonymous', navigatedYet: false }]);
     expect(store.getSnapshot()).toEqual({ status: 'anonymous', customer: null });
     expect(page.events.map((event) => event.action)).toEqual(['assign']);
+  });
+
+  it('a subscriber that throws on anonymous stops nothing: the page reloads or navigates, and the error is rethrown', async () => {
+    // Every microtask still runs; one that throws is caught here instead of
+    // reaching the test runner as an unhandled error.
+    const rethrown: unknown[] = [];
+    const queue = globalThis.queueMicrotask.bind(globalThis);
+    vi.spyOn(globalThis, 'queueMicrotask').mockImplementation((task) =>
+      queue(() => {
+        try {
+          task();
+        } catch (error) {
+          rethrown.push(error);
+        }
+      }),
+    );
+    for (const redirectTo of [undefined, '/goodbye']) {
+      rethrown.length = 0;
+      const { page, store } = signedInStore();
+      expect(await waitForStatus(store)).toBe('authenticated');
+      const failure = new Error('a subscriber failed');
+      store.subscribe(() => {
+        if (store.getSnapshot().status === 'anonymous') throw failure;
+      });
+      const later = vi.fn();
+      store.subscribe(later);
+
+      await expect(
+        store.signOut(redirectTo === undefined ? undefined : { redirectTo }),
+      ).resolves.toBeUndefined();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(
+        page.events.map((event) => event.action),
+        redirectTo,
+      ).toEqual(redirectTo === undefined ? ['reload'] : ['assign']);
+      if (redirectTo === undefined) expect(page.location.reload).toHaveBeenCalledTimes(1);
+      else expect(page.location.assign).toHaveBeenCalledWith('https://www.example.com/goodbye');
+      expect(later).toHaveBeenCalledTimes(1);
+      expect(rethrown).toEqual([failure]);
+    }
   });
 
   it('a session read still in flight when the sign-out succeeds publishes nothing', async () => {

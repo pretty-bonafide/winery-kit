@@ -462,6 +462,18 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
       );
       settle(null);
     }, PURCHASE_CONTEXT_DEADLINE_MS);
+    // On the shared session the read is discarded once the shared session has
+    // changed since it began (only this page's successful sign-out changes it
+    // after it settled): a document the navigation does not replace keeps what
+    // it showed, and never shows the member data a late answer carries.
+    const sharedAtStart = customerSessionStore.getSnapshot();
+    const unsubscribe = followsSharedSession
+      ? customerSessionStore.subscribe(() => {
+          if (customerSessionStore.getSnapshot() === sharedAtStart) return;
+          cancelled = true;
+          clearTimeout(deadline);
+        })
+      : undefined;
     readCustomerContext(
       { baseUrl: contextBaseUrl, publishableKey: contextPublishableKey },
       contextVariationIds,
@@ -485,6 +497,7 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
     return () => {
       cancelled = true;
       clearTimeout(deadline);
+      unsubscribe?.();
     };
   }, [
     hasSiteSession,

@@ -16,10 +16,15 @@
 import type { CartTokenStorage } from './storefront-api-cart-adapter.js';
 
 let signingOut = false;
+// The storage each cart adapter on this page actually uses (a caller-supplied
+// `tokenStorage` included): a sign-out removes the token from every one.
+const adapterStorages = new Set<CartTokenStorage>();
 
 /** Wraps an adapter's token storage: reads and clears pass through, a write
- * made after a sign-out was confirmed on this page is dropped. */
+ * made after a sign-out was confirmed on this page is dropped. The storage is
+ * remembered so a sign-out can remove its token. */
 export function guardCartTokenStorage(storage: CartTokenStorage): CartTokenStorage {
+  adapterStorages.add(storage);
   return {
     getCartToken: () => storage.getCartToken(),
     setCartToken(token: string) {
@@ -31,18 +36,24 @@ export function guardCartTokenStorage(storage: CartTokenStorage): CartTokenStora
 }
 
 /** The store confirmed a sign-out: from now until the page unloads no cart
- * token is written, and the signed-out storefront's token is removed. A
- * storage that throws is logged; the page still reloads or navigates. */
+ * token is written, and the signed-out storefront's token is removed from
+ * `storage` (the default storage under the storefront's key, which a page with
+ * no cart still holds) and from every cart adapter's storage on this page. A
+ * storage that throws is logged; the others are still cleared, and the page
+ * still reloads or navigates. */
 export function endCartTokensForSignOut(storage: CartTokenStorage): void {
   signingOut = true;
-  try {
-    storage.clearCartToken();
-  } catch (error) {
-    console.error('[storefront] sign-out could not remove the cart token from storage', error);
+  for (const each of [storage, ...adapterStorages]) {
+    try {
+      each.clearCartToken();
+    } catch (error) {
+      console.error('[storefront] sign-out could not remove the cart token from storage', error);
+    }
   }
 }
 
 /** Tests only: a fresh page. */
 export function resetCartTokenSignOutForTests(): void {
   signingOut = false;
+  adapterStorages.clear();
 }
