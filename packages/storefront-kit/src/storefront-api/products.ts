@@ -56,8 +56,75 @@ const storefrontProductSchema = z
     options: z.array(storefrontProductOptionSchema).nullable().optional(),
     defaultVariation: storefrontVariationSchema.nullable().optional(),
     variations: z.array(storefrontVariationSchema).nullable().optional(),
+    // How the product is added to a cart (product detail only). Read apart from
+    // the product (`storefrontPurchaseSchema`) so a descriptor the kit cannot
+    // read costs `purchase`, never the product.
+    purchase: z.unknown().optional(),
   })
   .passthrough();
+
+const storefrontFixedBundleComponentSchema = z
+  .object({
+    componentVariationId: z.string().min(1),
+    componentProductId: z.string().min(1),
+    productName: z.string(),
+    variationTitle: z.string().nullable(),
+    quantity: z.number().int(),
+  })
+  .passthrough();
+
+const storefrontChoiceCandidateSchema = z
+  .object({
+    candidateVariationId: z.string().min(1),
+    productId: z.string().min(1),
+    productSlug: z.string().min(1),
+    name: z.string(),
+    variationTitle: z.string().nullable(),
+    quantity: z.number().int(),
+    upchargeCents: z.number().int(),
+  })
+  .passthrough();
+
+const storefrontChoiceGroupSchema = z
+  .object({
+    id: z.string().min(1),
+    name: z.string(),
+    minUnits: z.number().int(),
+    maxUnits: z.number().int(),
+    candidateCap: z.number().int().nullable(),
+    candidates: z.array(storefrontChoiceCandidateSchema),
+  })
+  .passthrough();
+
+const storefrontPurchaseSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('product') }).passthrough(),
+  z
+    .object({
+      kind: z.literal('fixed_bundle'),
+      components: z.array(storefrontFixedBundleComponentSchema),
+    })
+    .passthrough(),
+  z
+    .object({
+      kind: z.literal('configured_bundle'),
+      basePriceCents: z.number().int(),
+      choiceGroups: z.array(storefrontChoiceGroupSchema),
+    })
+    .passthrough(),
+  z
+    .object({
+      kind: z.literal('gift_card'),
+      amountsCents: z.array(z.number().int()),
+      messageMaxLength: z.number().int(),
+    })
+    .passthrough(),
+  z
+    .object({
+      kind: z.literal('not_sold_here'),
+      cause: z.enum(['reservation', 'ticket', 'on_premise_only']),
+    })
+    .passthrough(),
+]);
 
 const storefrontProductsSchema = z.array(storefrontProductSchema);
 
@@ -102,6 +169,64 @@ export interface StorefrontProductOption {
   values: StorefrontProductOptionValue[];
 }
 
+/** One wine inside a fixed bundle, as the product read lists it. */
+export interface StorefrontFixedBundleComponent {
+  componentVariationId: string;
+  componentProductId: string;
+  productName: string;
+  variationTitle: string | null;
+  quantity: number;
+}
+
+/** One wine a configured bundle offers. `productSlug` is the join key a site
+ * matches its own CMS wines on (`resolveBundleChoices`). */
+export interface StorefrontChoiceCandidate {
+  candidateVariationId: string;
+  productId: string;
+  productSlug: string;
+  name: string;
+  variationTitle: string | null;
+  /** Bottles per unit of this candidate. */
+  quantity: number;
+  /** Added to the bundle's price per unit chosen. */
+  upchargeCents: number;
+}
+
+/** One choice a configured bundle asks for: between `minUnits` and `maxUnits`
+ * units in all, at most `candidateCap` of any one candidate (`null`: no cap). */
+export interface StorefrontChoiceGroup {
+  id: string;
+  name: string;
+  minUnits: number;
+  maxUnits: number;
+  candidateCap: number | null;
+  candidates: StorefrontChoiceCandidate[];
+}
+
+export interface StorefrontConfiguredBundlePurchase {
+  kind: 'configured-bundle';
+  basePriceCents: number;
+  choiceGroups: StorefrontChoiceGroup[];
+}
+
+export interface StorefrontGiftCardPurchase {
+  kind: 'gift-card';
+  /** The amounts a card may be bought for, in cents. */
+  amountsCents: number[];
+  messageMaxLength: number;
+}
+
+/** How a product is added to a cart (`GET /products/{slug}` `purchase`):
+ * an ordinary product add, a fixed bundle (a product add that brings its
+ * wines), a configured bundle (a product add with the shopper's choice), a
+ * gift card, or not sold on this storefront. */
+export type StorefrontPurchase =
+  | { kind: 'product' }
+  | { kind: 'fixed-bundle'; components: StorefrontFixedBundleComponent[] }
+  | StorefrontConfiguredBundlePurchase
+  | StorefrontGiftCardPurchase
+  | { kind: 'not-sold-here'; cause: 'reservation' | 'ticket' | 'on_premise_only' };
+
 export interface StorefrontProduct {
   id: string;
   slug: string;
@@ -112,6 +237,10 @@ export interface StorefrontProduct {
   defaultVariation?: StorefrontProductVariation;
   /** All sellable variations in server-sorted order — render as received. */
   variations: StorefrontProductVariation[];
+  /** How this product is added to a cart. Only the product detail read
+   * (`fetchStorefrontProductBySlug`) carries it; absent from the catalog list,
+   * from a server that predates it, or when it could not be read. */
+  purchase?: StorefrontPurchase;
 }
 
 // Config is injected by the site's imperative shell (its env-reading
@@ -301,7 +430,67 @@ function normalizeStorefrontProduct(product: StorefrontProductResponse): Storefr
       ? normalizeStorefrontVariation(product.defaultVariation)
       : undefined,
     variations: (product.variations ?? []).map(normalizeStorefrontVariation),
+    ...purchaseOf(product.purchase),
   };
+}
+
+/** `{ purchase }` from the read's descriptor (platform kinds in snake case,
+ * the kit's in kebab case), or nothing when it is absent or unreadable. */
+function purchaseOf(value: unknown): { purchase?: StorefrontPurchase } {
+  if (value === undefined) return {};
+  const parsed = storefrontPurchaseSchema.safeParse(value);
+  if (!parsed.success) return {};
+  const purchase = parsed.data;
+  switch (purchase.kind) {
+    case 'product':
+      return { purchase: { kind: 'product' } };
+    case 'fixed_bundle':
+      return {
+        purchase: {
+          kind: 'fixed-bundle',
+          components: purchase.components.map((component) => ({
+            componentVariationId: component.componentVariationId,
+            componentProductId: component.componentProductId,
+            productName: component.productName,
+            variationTitle: component.variationTitle,
+            quantity: component.quantity,
+          })),
+        },
+      };
+    case 'configured_bundle':
+      return {
+        purchase: {
+          kind: 'configured-bundle',
+          basePriceCents: purchase.basePriceCents,
+          choiceGroups: purchase.choiceGroups.map((group) => ({
+            id: group.id,
+            name: group.name,
+            minUnits: group.minUnits,
+            maxUnits: group.maxUnits,
+            candidateCap: group.candidateCap,
+            candidates: group.candidates.map((candidate) => ({
+              candidateVariationId: candidate.candidateVariationId,
+              productId: candidate.productId,
+              productSlug: candidate.productSlug,
+              name: candidate.name,
+              variationTitle: candidate.variationTitle,
+              quantity: candidate.quantity,
+              upchargeCents: candidate.upchargeCents,
+            })),
+          })),
+        },
+      };
+    case 'gift_card':
+      return {
+        purchase: {
+          kind: 'gift-card',
+          amountsCents: [...purchase.amountsCents],
+          messageMaxLength: purchase.messageMaxLength,
+        },
+      };
+    case 'not_sold_here':
+      return { purchase: { kind: 'not-sold-here', cause: purchase.cause } };
+  }
 }
 
 function normalizeStorefrontVariation(
