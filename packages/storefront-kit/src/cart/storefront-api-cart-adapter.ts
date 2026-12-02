@@ -1,5 +1,5 @@
 import type { z } from 'zod';
-import { guardCartTokenStorage } from './cart-token-sign-out.js';
+import { guardCartTokenStorage, refuseCartAfterSignOut } from './cart-token-sign-out.js';
 import type {
   AddToCartInput,
   CartAdapter,
@@ -81,6 +81,13 @@ export function createStorefrontApiCartAdapter(
 ): CartAdapter {
   const baseUrl = normalizeBaseUrl(options.baseUrl);
   const fetcher: typeof fetch = options.fetcher ?? ((input, init) => fetch(input, init));
+  // Every request goes out through here: once this page has signed out
+  // (storefront-api/page-sign-out.ts) nothing is sent, the renewal and the
+  // retry inside a request included; the call rejects with `signed_out`.
+  const send: typeof fetch = (input, init) => {
+    refuseCartAfterSignOut();
+    return fetcher(input, init);
+  };
   // Every token write goes through the sign-out guard: once the store confirmed
   // a sign-out on this page, a late write (a held `POST /carts`) is dropped.
   const tokenStorage = guardCartTokenStorage(
@@ -117,13 +124,13 @@ export function createStorefrontApiCartAdapter(
       init.body = JSON.stringify(requestOptions.body);
     }
 
-    const response = await fetcher(`${baseUrl}${path}`, init);
+    const response = await send(`${baseUrl}${path}`, init);
     // Today's platform can answer a request carrying an expired sign-in cookie
     // `401 token_expired`: renew once and retry once, then the answer stands.
     // Only when cookies are sent; nothing is shared with the session read.
     if (credentials !== 'include' || response.status !== 401) return response;
     if (getErrorReason(await readJsonBody(response.clone())) !== 'token_expired') return response;
-    const renewed = await fetcher(`${baseUrl}/auth/refresh`, {
+    const renewed = await send(`${baseUrl}/auth/refresh`, {
       credentials,
       headers: { Accept: 'application/json', 'X-Publishable-Key': options.publishableKey },
       method: 'POST',
@@ -132,7 +139,7 @@ export function createStorefrontApiCartAdapter(
     }).catch(() => null);
     // A caller that cancelled meanwhile gets its abort, and no retry is sent.
     requestOptions.signal?.throwIfAborted();
-    return renewed?.ok ? fetcher(`${baseUrl}${path}`, init) : response;
+    return renewed?.ok ? send(`${baseUrl}${path}`, init) : response;
   }
 
   async function createCartToken() {
@@ -328,13 +335,30 @@ export function createStorefrontApiCartAdapter(
     return cartToken;
   }
 
+  // Once this page has signed out, no call sends anything (`send`) and none is
+  // answered: whatever a call would have resolved or rejected with, it settles
+  // with `signed_out`, so nothing the store sends back reaches a caller.
+  function honoursSignOut<A extends unknown[], R>(run: (...args: A) => Promise<R>) {
+    return async (...args: A): Promise<R> => {
+      let result: R;
+      try {
+        result = await run(...args);
+      } catch (error) {
+        refuseCartAfterSignOut();
+        throw error;
+      }
+      refuseCartAfterSignOut();
+      return result;
+    };
+  }
+
   return {
-    getCart,
-    getPromotions,
-    addItem,
-    updateItem,
-    removeItem,
-    createCheckout,
+    getCart: honoursSignOut(getCart),
+    getPromotions: honoursSignOut(getPromotions),
+    addItem: honoursSignOut(addItem),
+    updateItem: honoursSignOut(updateItem),
+    removeItem: honoursSignOut(removeItem),
+    createCheckout: honoursSignOut(createCheckout),
   };
 }
 

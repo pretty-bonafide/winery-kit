@@ -1,4 +1,5 @@
 import type { StorefrontApiConfig } from './config.js';
+import { hasPageSignedOut } from './page-sign-out.js';
 
 export interface AnonymousCustomerSession {
   status: 'anonymous';
@@ -63,6 +64,11 @@ export function createStorefrontAuthClient(
   }
 
   async function request(path: string, init: RequestInit = {}) {
+    // A page that has signed out (page-sign-out.ts) sends nothing more, a
+    // renewal inside a read included.
+    if (hasPageSignedOut()) {
+      throw new StorefrontAuthError('This page has signed out; reload it.', { code: 'signed_out' });
+    }
     const headers = new Headers(init.headers);
     headers.set('Accept', 'application/json');
     headers.set('X-Publishable-Key', config.publishableKey);

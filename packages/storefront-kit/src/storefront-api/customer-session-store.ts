@@ -9,7 +9,10 @@
 //
 // It keeps no state across requests, page loads or tabs. The read happens once;
 // a sign-out reloads the page, which ends every request in flight and every
-// piece of in-memory state at once, so nothing has to be reconciled.
+// piece of in-memory state at once, so nothing has to be reconciled. A document
+// that outlives its own sign-out is ended in place: the sign-out marks the page
+// signed out (page-sign-out.ts), and from then on no kit store sends anything
+// or applies anything in flight.
 //
 // One limit: the browser attaches the store's cookies only where the page and
 // the store share a registrable domain (`www.example.com` and
@@ -20,6 +23,7 @@ import { createLocalStorageCartTokenStorage } from '../cart/storefront-api-cart-
 import { TOUCH_QUERY_PARAMS } from '../utm/core.js';
 import { type AuthenticatedCustomerSession, createStorefrontAuthClient } from './auth.js';
 import type { StorefrontApiConfig } from './config.js';
+import { hasPageSignedOut, markPageSignedOut } from './page-sign-out.js';
 
 /** How long the page's session read may take before it is `unknown`. Bounds
  * how long a buy button waits on the sign-in. A sign-out has the same
@@ -54,14 +58,15 @@ export interface CustomerSignOutOptions {
   redirectTo?: string;
 }
 
-/** Why `signOut()` rejected. Nothing changed on the page: the cart, session
- * and page are as they were, so show the shopper that the sign-out failed.
- * `status` is the store's HTTP status (`503` with `code`
- * `sign_out_unavailable` when the store could not end the sign-in); it is
- * absent when the store could not be reached, redirected the sign-out
- * (`code` `redirected`), or did not answer within
- * `CUSTOMER_SESSION_DEADLINE_MS` (`code` `timeout`: the store may or may not
- * have ended the sign-in; the next session read says which). */
+/** Why `signOut()` rejected. In every case nothing changed on the page: the
+ * cart, session and page are as they were, so show the shopper that the
+ * sign-out failed. With a `status` (the store's HTTP status; `503` with `code`
+ * `sign_out_unavailable` when the store could not end the sign-in) the store
+ * refused and the shopper is still signed in. Without one (the store could not
+ * be reached, redirected the sign-out: `code` `redirected`, or did not answer
+ * within `CUSTOMER_SESSION_DEADLINE_MS`: `code` `timeout`) the store's outcome
+ * is unknown: it may or may not have ended the sign-in, and the next session
+ * read says which. */
 export class CustomerSignOutError extends Error {
   readonly code?: string;
   readonly status?: number;
@@ -99,26 +104,29 @@ export interface CustomerSessionStore {
   signIn(returnTo?: string): void;
   /** Ends the sign-in on the store (`POST /auth/logout`, one request,
    * redirects not followed, `CUSTOMER_SESSION_DEADLINE_MS` to answer). On the
-   * endpoint's own 2xx: removes this storefront's cart token from storage
-   * (under `tokenStorageKey`, and from the `tokenStorage` of every cart
-   * adapter created on this page), publishes `anonymous` (a subscriber that
-   * throws is rethrown in a microtask and stops nothing), then reloads the
-   * page (or goes to `redirectTo`), and
-   * resolves once that navigation has started: show nothing new. A document
+   * endpoint's own 2xx the page has signed out: from that moment until it
+   * unloads it sends nothing further and applies nothing still in flight (no
+   * session, purchase-context, product-card or cart request; page-sign-out.ts).
+   * Then it removes this storefront's cart token from storage (under
+   * `tokenStorageKey`, and from the `tokenStorage` of every cart adapter
+   * created on this page), publishes `anonymous`, reloads the page (or goes to
+   * `redirectTo`), and resolves once that navigation has started. A document
    * the navigation does not replace (the target answers 204, or the visitor
-   * stops it) keeps this session at `anonymous` (a purchase panel keeps what
-   * it showed), and is reloaded if it is restored from the back-forward
-   * cache. On a 503, any other non-2xx, a redirect, a
+   * stops it) reads `anonymous` here, keeps everything else as it showed it,
+   * works again after a reload, and is reloaded if it is restored from the
+   * back-forward cache. Called again on such a page it sends nothing and
+   * reloads or navigates again. On a 503, any other non-2xx, a redirect, a
    * network failure or no answer in time: rejects with a
    * `CustomerSignOutError` and changes nothing. Throws, sending nothing, for a
    * `redirectTo` off this site. */
   signOut(options?: CustomerSignOutOptions): Promise<void>;
   /** Tests, or a host that must start over: forgets the configuration and the
-   * read. */
+   * read. A page that has signed out stays `anonymous` and reads nothing. */
   reset(): void;
 }
 
 const initialState: CustomerSessionState = { status: 'pending', customer: null };
+const signedOutState: CustomerSessionState = { status: 'anonymous', customer: null };
 
 /**
  * The URL a sign-in returns to: `returnTo` (default: the page itself)
@@ -183,20 +191,62 @@ function toSignOutError(error: unknown) {
   );
 }
 
+/** `POST /auth/logout`: resolves on the endpoint's own 2xx, otherwise rejects
+ * with a `CustomerSignOutError`. Its own client and its own deadline, covering
+ * the request and the read of an error body: nothing is shared with the
+ * session read. */
+async function endSignInOnStore(storefrontApi: StorefrontApiConfig, fetcher?: typeof fetch) {
+  const baseFetcher: typeof fetch = fetcher ?? ((input, init) => globalThis.fetch(input, init));
+  const controller = new AbortController();
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<never>((_, reject) => {
+    deadline = setTimeout(() => {
+      reject(
+        new CustomerSignOutError(
+          `Sign-out failed: the store did not answer within ${CUSTOMER_SESSION_DEADLINE_MS} ms.`,
+          { code: 'timeout' },
+        ),
+      );
+      controller.abort();
+    }, CUSTOMER_SESSION_DEADLINE_MS);
+  });
+  const client = createStorefrontAuthClient(storefrontApi, {
+    fetcher: (input, init) => baseFetcher(input, { ...init, signal: controller.signal }),
+  });
+  try {
+    await Promise.race([client.logout(), timedOut]);
+  } catch (error) {
+    throw error instanceof CustomerSignOutError ? error : toSignOutError(error);
+  } finally {
+    clearTimeout(deadline);
+  }
+}
+
 export function createCustomerSessionStore(
   options: CreateCustomerSessionStoreOptions = {},
 ): CustomerSessionStore {
   const getLocation = options.location ?? (() => window.location);
   let state = initialState;
   let config: ConfigureCustomerSessionOptions | null = null;
-  // Advances at reset() and at a successful sign-out, so a read begun before
-  // it publishes nothing.
+  // Advances at reset(), so a read begun before it publishes nothing. (A read
+  // still in flight at a sign-out is stopped by the page-wide fact instead.)
   let generation = 0;
   const listeners = new Set<() => void>();
 
+  // Every subscriber hears every publication: one that throws is reported to
+  // the page's error handling (rethrown in a microtask) and stops neither the
+  // others nor the caller (a sign-out still reloads or navigates).
   function publish(next: CustomerSessionState) {
     state = next;
-    for (const listener of listeners) listener();
+    for (const listener of listeners) {
+      try {
+        listener();
+      } catch (error) {
+        queueMicrotask(() => {
+          throw error;
+        });
+      }
+    }
   }
 
   function requireConfig(action: string) {
@@ -205,6 +255,11 @@ export function createCustomerSessionStore(
   }
 
   function read(active: ConfigureCustomerSessionOptions) {
+    // A page that has signed out reads nothing: its session is `anonymous`.
+    if (hasPageSignedOut()) {
+      if (state.status !== 'anonymous') publish(signedOutState);
+      return;
+    }
     const readGeneration = generation;
     const baseFetcher: typeof fetch =
       active.fetcher ?? ((input, init) => globalThis.fetch(input, init));
@@ -219,7 +274,8 @@ export function createCustomerSessionStore(
       if (settled) return;
       settled = true;
       clearTimeout(deadline);
-      if (readGeneration !== generation) return;
+      // Answered after a reset, or after this page signed out: not applied.
+      if (readGeneration !== generation || hasPageSignedOut()) return;
       if (next.status === 'unknown') {
         // Never silent: a signed-in customer shown as signed out needs the
         // breadcrumb.
@@ -294,63 +350,34 @@ export function createCustomerSessionStore(
         signOutOptions.redirectTo === undefined
           ? null
           : resolveOnPageOrigin(signOutOptions.redirectTo, location.href, 'Sign-out redirectTo');
-      // Its own client and its own deadline, covering the request and the read
-      // of an error body: nothing is shared with the session read.
-      const baseFetcher: typeof fetch = fetcher ?? ((input, init) => globalThis.fetch(input, init));
-      const controller = new AbortController();
-      let deadline: ReturnType<typeof setTimeout> | undefined;
-      const timedOut = new Promise<never>((_, reject) => {
-        deadline = setTimeout(() => {
-          reject(
-            new CustomerSignOutError(
-              `Sign-out failed: the store did not answer within ${CUSTOMER_SESSION_DEADLINE_MS} ms.`,
-              { code: 'timeout' },
-            ),
-          );
-          controller.abort();
-        }, CUSTOMER_SESSION_DEADLINE_MS);
-      });
-      const client = createStorefrontAuthClient(storefrontApi, {
-        fetcher: (input, init) => baseFetcher(input, { ...init, signal: controller.signal }),
-      });
-      try {
-        await Promise.race([client.logout(), timedOut]);
-      } catch (error) {
-        throw error instanceof CustomerSignOutError ? error : toSignOutError(error);
-      } finally {
-        clearTimeout(deadline);
+      // A page that has already signed out sends nothing: the sign-in is over,
+      // so it only does again what that sign-out did on this page.
+      if (!hasPageSignedOut()) {
+        await endSignInOnStore(storefrontApi, fetcher);
+        // The sign-in is over. From this moment until the document unloads,
+        // the page sends nothing further, applies nothing still in flight and
+        // writes no cart token (page-sign-out.ts).
+        markPageSignedOut();
       }
-      // The sign-in is over. From here until the page unloads no cart token is
-      // written; this storefront's token goes now (under its key, and from the
-      // storage of every cart adapter on this page), then the page reloads or
-      // navigates.
-      // Where to is decided now, against the page's URL at this moment: the
-      // current page is reloaded, and a target that is this document (only the
-      // fragment may differ) is gone to and then reloaded, never left standing.
+      // This storefront's token goes now (under its key, and from the storage
+      // of every cart adapter on this page), then the page reloads or
+      // navigates. Where to is decided now, against the page's URL at this
+      // moment: the current page is reloaded, and a target that is this
+      // document (only the fragment may differ) is gone to and then reloaded,
+      // never left standing.
       endCartTokensForSignOut(createLocalStorageCartTokenStorage(storefrontApi.tokenStorageKey));
       // A navigation may not replace this document (the target answers 204,
       // or the visitor stops it), and back can restore it from the
       // back-forward cache. Restored, it reloads; while it stands, its
-      // session reads signed out (a read still in flight publishes nothing).
+      // session reads signed out and the rest of it keeps what it showed.
       if (typeof window !== 'undefined') {
         window.addEventListener('pageshow', (event) => {
           if ((event as PageTransitionEvent).persisted) location.reload();
         });
       }
-      generation += 1;
-      // Every subscriber hears it, and none can stop the navigation: a
-      // subscriber that throws is reported to the page's error handling
-      // (rethrown in a microtask), and the page still reloads or navigates.
-      state = { status: 'anonymous', customer: null };
-      for (const listener of listeners) {
-        try {
-          listener();
-        } catch (error) {
-          queueMicrotask(() => {
-            throw error;
-          });
-        }
-      }
+      // A subscriber that throws stops nothing (`publish` isolates each one):
+      // the page still reloads or navigates.
+      publish(signedOutState);
       if (target === null) {
         location.reload();
         return;
@@ -363,7 +390,7 @@ export function createCustomerSessionStore(
     reset() {
       config = null;
       generation += 1;
-      publish(initialState);
+      publish(hasPageSignedOut() ? signedOutState : initialState);
     },
   };
 }

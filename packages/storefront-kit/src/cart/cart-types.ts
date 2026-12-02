@@ -10,7 +10,10 @@ export type CartErrorCode =
   | 'item_unavailable'
   | 'price_changed'
   | 'allocation_exceeded'
-  | 'authentication_required';
+  | 'authentication_required'
+  /** This page signed out (`customerSessionStore.signOut()` succeeded): the
+   * cart sends nothing more until the page reloads. */
+  | 'signed_out';
 
 /** Entitlement remaining-quantity block mirrored from the storefront API
  * (`data.quantityLimit` on `exceeds_limit` errors and the availability read —

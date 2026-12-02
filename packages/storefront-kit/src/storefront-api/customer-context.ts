@@ -10,6 +10,7 @@
 // lens's designed anonymous state and never block on these.
 import { z } from 'zod';
 import type { StorefrontApiConfig } from './config.js';
+import { hasPageSignedOut } from './page-sign-out.js';
 
 const savingsSchema = z.object({
   amount: z.number(),
@@ -148,6 +149,8 @@ export function createCustomerContextClient(
   const fetcher = options.fetcher ?? fetch;
 
   async function request(path: string, body?: unknown): Promise<unknown | null> {
+    // A page that has signed out (page-sign-out.ts) sends nothing more.
+    if (hasPageSignedOut()) return null;
     const headers = new Headers({
       Accept: 'application/json',
       'X-Publishable-Key': config.publishableKey,

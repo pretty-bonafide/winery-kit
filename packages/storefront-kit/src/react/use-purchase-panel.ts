@@ -56,6 +56,7 @@ import type {
 } from '../storefront-api/customer-context.js';
 import { createCustomerContextClient } from '../storefront-api/customer-context.js';
 import { customerSessionStore } from '../storefront-api/customer-session-store.js';
+import { hasPageSignedOut } from '../storefront-api/page-sign-out.js';
 import type { StorefrontProductVariation } from '../storefront-api/products.js';
 import { fetchStorefrontProductBySlug } from '../storefront-api/products.js';
 import { notePanelHasSiteSession } from './legacy-session-warning.js';
@@ -210,15 +211,17 @@ export interface UsePurchasePanelResult {
 export const PURCHASE_CONTEXT_DEADLINE_MS = 6000;
 
 // One purchase-context read: the failure policy lives here, the state setting
-// stays with the caller.
+// stays with the caller. Once this page has signed out (page-sign-out.ts) the
+// client sends nothing, and no answer is wanted.
 function readCustomerContext(
   config: StorefrontApiConfig,
   variationIds: string[],
   lens: PurchaseLens,
   apply: (context: CustomerPurchaseContext | null) => void,
   /** False once the caller no longer wants the answer (it settled another way,
-   * or unmounted); a late answer is then neither logged nor applied. */
-  isWanted: () => boolean = () => true,
+   * unmounted, or the page signed out); a late answer is then neither logged
+   * nor applied. */
+  isWanted: () => boolean = () => !hasPageSignedOut(),
   credentials: RequestCredentials = 'include',
 ): Promise<void> {
   return createCustomerContextClient(config, { credentials })
@@ -401,17 +404,20 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
         // The context read waits for the site's session (the effect below).
         setContextVariationIds(variationIds);
       } else if (lens === 'allocation') {
+        // Once this page has signed out the auth client sends nothing, and an
+        // answer or failure that lands after that moment is not applied.
         const auth = createStorefrontAuthClient(storefrontApi as StorefrontApiConfig);
         auth
           .getSession()
           .then((session) => {
-            if (cancelled || session.status !== 'authenticated') return;
+            if (cancelled || hasPageSignedOut() || session.status !== 'authenticated') return;
             setIsAuthenticated(true);
             // Customer context is only meaningful with a session — anonymous
             // credentialed reads would all come back null anyway.
             fetchCustomerContext(variationIds);
           })
           .catch((error) => {
+            if (hasPageSignedOut()) return;
             // Fail closed into the members-only state — but never silently.
             console.error('usePurchasePanel: session read failed — rendering members-only.', error);
           });
@@ -444,10 +450,15 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
     // deadline, whichever comes first. Each of the last two, and an answer with
     // no context, fails open (the platform still refuses the add) and is
     // logged, so the buy button is never left pending and never opens silently.
+    // Once this page has signed out it does not settle at all, whatever status
+    // this panel froze: the client sends nothing, and an answer, a rejection
+    // or the deadline arriving after that moment changes nothing, so the panel
+    // keeps what it showed until the page reloads.
     let cancelled = false;
     let settled = false;
+    const isWanted = () => !cancelled && !settled && !hasPageSignedOut();
     const settle = (context: CustomerPurchaseContext | null) => {
-      if (cancelled || settled) return;
+      if (!isWanted()) return;
       settled = true;
       clearTimeout(deadline);
       setPricing(context?.pricing ?? null);
@@ -456,24 +467,12 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
       setIsContextSettled(true);
     };
     const deadline = setTimeout(() => {
-      if (cancelled || settled) return;
+      if (!isWanted()) return;
       console.error(
         `usePurchasePanel: purchase context read exceeded ${PURCHASE_CONTEXT_DEADLINE_MS} ms — failing open.`,
       );
       settle(null);
     }, PURCHASE_CONTEXT_DEADLINE_MS);
-    // On the shared session the read is discarded once the shared session has
-    // changed since it began (only this page's successful sign-out changes it
-    // after it settled): a document the navigation does not replace keeps what
-    // it showed, and never shows the member data a late answer carries.
-    const sharedAtStart = customerSessionStore.getSnapshot();
-    const unsubscribe = followsSharedSession
-      ? customerSessionStore.subscribe(() => {
-          if (customerSessionStore.getSnapshot() === sharedAtStart) return;
-          cancelled = true;
-          clearTimeout(deadline);
-        })
-      : undefined;
     readCustomerContext(
       { baseUrl: contextBaseUrl, publishableKey: contextPublishableKey },
       contextVariationIds,
@@ -484,20 +483,19 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
         }
         settle(context);
       },
-      () => !cancelled && !settled,
+      isWanted,
       // A visitor the shared read did not find signed in (`anonymous`, or
       // `unknown` shown as signed out) is asked about without cookies, so the
       // answer cannot carry a customer's prices, memberships or badge.
       followsSharedSession && sessionStatus !== 'authenticated' ? 'omit' : 'include',
     ).catch((error) => {
-      if (cancelled || settled) return;
+      if (!isWanted()) return;
       console.error('usePurchasePanel: purchase context read rejected — failing open.', error);
       settle(null);
     });
     return () => {
       cancelled = true;
       clearTimeout(deadline);
-      unsubscribe?.();
     };
   }, [
     hasSiteSession,

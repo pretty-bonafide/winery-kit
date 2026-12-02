@@ -85,6 +85,50 @@ function waitForStatus(store: ReturnType<typeof createCustomerSessionStore>) {
   });
 }
 
+function memoryStorage(token: string | null = null): CartTokenStorage {
+  let value = token;
+  return {
+    getCartToken: () => value,
+    setCartToken: (next) => {
+      value = next;
+    },
+    clearCartToken: () => {
+      value = null;
+    },
+  };
+}
+
+/** Errors rethrown in a microtask, caught here instead of reaching the test
+ * runner as unhandled errors. Every microtask still runs. */
+function captureMicrotaskThrows() {
+  const rethrown: unknown[] = [];
+  const queue = globalThis.queueMicrotask.bind(globalThis);
+  vi.spyOn(globalThis, 'queueMicrotask').mockImplementation((task) =>
+    queue(() => {
+      try {
+        task();
+      } catch (error) {
+        rethrown.push(error);
+      }
+    }),
+  );
+  return rethrown;
+}
+
+/** A page signed in on the store whose sign-out has just succeeded; the
+ * navigation did nothing, so the document stays. */
+async function signedOutPage() {
+  const api = fakeApi({
+    'GET /auth/session': () => json(SIGNED_IN),
+    'POST /auth/logout': () => new Response(null, { status: 200 }),
+  });
+  const page = fakeLocation();
+  const store = createCustomerSessionStore({ location: () => page.location });
+  store.configure({ storefrontApi: STORE, fetcher: api.fetcher });
+  await store.signOut({ redirectTo: '/goodbye' });
+  return { api, page, store };
+}
+
 /** The `pageshow` listeners a sign-out registered on the test window. */
 let pageshowListeners: EventListenerOrEventListenerObject[] = [];
 
@@ -532,7 +576,8 @@ describe('customerSessionStore: sign out, then reload', () => {
     expect(page.events).toEqual([{ action: 'reload', tokenAtThatMoment: null }]);
 
     createCart.resolve(json({ cartToken: 'members-cart-token', draftId: 'draft_1' }));
-    await add;
+    // The page has signed out: the add settles without sending its next step.
+    await expect(add).rejects.toMatchObject({ code: 'signed_out' });
 
     expect(window.localStorage.getItem(TOKEN_KEY)).toBeNull();
   });
@@ -552,19 +597,6 @@ describe('customerSessionStore: sign out, then reload', () => {
 });
 
 describe('customerSessionStore: a cart adapter’s own tokenStorage', () => {
-  function memoryStorage(): CartTokenStorage {
-    let value: string | null = null;
-    return {
-      getCartToken: () => value,
-      setCartToken: (token) => {
-        value = token;
-      },
-      clearCartToken: () => {
-        value = null;
-      },
-    };
-  }
-
   function sessionStorageBacked(key: string): CartTokenStorage {
     return {
       getCartToken: () => window.sessionStorage.getItem(key),
@@ -627,7 +659,7 @@ describe('customerSessionStore: a cart adapter’s own tokenStorage', () => {
       expect(saved.getCartToken()).toBeNull();
 
       createCart.resolve(json({ cartToken: 'late-cart-token', draftId: 'draft_1' }));
-      await add;
+      await expect(add).rejects.toMatchObject({ code: 'signed_out' });
       expect(empty.getCartToken()).toBeNull();
       expect(saved.getCartToken()).toBeNull();
     });
@@ -648,6 +680,38 @@ describe('customerSessionStore: a cart adapter’s own tokenStorage', () => {
       expect(page.events).toEqual([]);
     });
   }
+
+  it('a tokenStorage that throws while clearing: the sign-out completes, the error is reported, the others are cleared', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    window.localStorage.setItem(TOKEN_KEY, 'members-cart-token');
+    const failure = new Error('storage unavailable');
+    const throwing: CartTokenStorage = {
+      getCartToken: () => 'members-cart-token',
+      setCartToken: () => undefined,
+      clearCartToken: () => {
+        throw failure;
+      },
+    };
+    // Registered after the throwing one, so it is cleared only if the
+    // sign-out carries on past the throw.
+    const after = memoryStorage('members-cart-token');
+    createStorefrontApiCartAdapter({
+      ...STORE,
+      tokenStorage: throwing,
+      fetcher: fakeApi({}).fetcher,
+    });
+    createStorefrontApiCartAdapter({ ...STORE, tokenStorage: after, fetcher: fakeApi({}).fetcher });
+
+    const { page, store } = signedInStore(() => new Response(null, { status: 200 }));
+    await expect(store.signOut()).resolves.toBeUndefined();
+
+    expect(page.events).toEqual([{ action: 'reload', tokenAtThatMoment: null }]);
+    expect(store.getSnapshot().status).toBe('anonymous');
+    expect(window.localStorage.getItem(TOKEN_KEY)).toBeNull();
+    expect(after.getCartToken()).toBeNull();
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('could not remove'), failure);
+  });
 });
 
 describe('customerSessionStore: a document that outlives its own sign-out', () => {
@@ -732,6 +796,8 @@ describe('customerSessionStore: a document that outlives its own sign-out', () =
     );
     for (const redirectTo of [undefined, '/goodbye']) {
       rethrown.length = 0;
+      // Each case is its own page: one that has signed out reads nothing more.
+      resetCartTokenSignOutForTests();
       const { page, store } = signedInStore();
       expect(await waitForStatus(store)).toBe('authenticated');
       const failure = new Error('a subscriber failed');
@@ -773,6 +839,155 @@ describe('customerSessionStore: a document that outlives its own sign-out', () =
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(store.getSnapshot().status).toBe('anonymous');
+  });
+});
+
+describe('customerSessionStore: every subscriber hears every publication', () => {
+  it('a subscriber that throws on the initial read stops no later one, and is rethrown once', async () => {
+    const rethrown = captureMicrotaskThrows();
+    const read = deferred<Response>();
+    const store = createCustomerSessionStore();
+    const failure = new Error('a subscriber failed');
+    store.subscribe(() => {
+      throw failure;
+    });
+    const seen: string[] = [];
+    store.subscribe(() => seen.push(store.getSnapshot().status));
+
+    store.configure({
+      storefrontApi: STORE,
+      fetcher: fakeApi({ 'GET /auth/session': () => read.promise }).fetcher,
+    });
+    read.resolve(json(SIGNED_IN));
+    expect(await waitForStatus(store)).toBe('authenticated');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(seen).toEqual(['authenticated']);
+    expect(rethrown).toEqual([failure]);
+  });
+});
+
+describe('customerSessionStore: a page that has signed out sends nothing and applies nothing', () => {
+  it('a session read started after the sign-out sends nothing and reads anonymous', async () => {
+    const { api, store } = await signedOutPage();
+    const seen: string[] = [];
+    store.subscribe(() => seen.push(store.getSnapshot().status));
+
+    // A host that starts over on this page, and another store on it.
+    store.reset();
+    store.configure({ storefrontApi: STORE, fetcher: api.fetcher });
+    const other = createCustomerSessionStore();
+    other.configure({ storefrontApi: STORE, fetcher: api.fetcher });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(api.count('GET /auth/session')).toBe(1);
+    expect(seen).not.toContain('pending');
+    expect(store.getSnapshot()).toEqual({ status: 'anonymous', customer: null });
+    expect(other.getSnapshot()).toEqual({ status: 'anonymous', customer: null });
+  });
+
+  it('a read in flight at the sign-out sends no renewal and publishes nothing', async () => {
+    const read = deferred<Response>();
+    const api = fakeApi({
+      'GET /auth/session': () => read.promise,
+      'POST /auth/refresh': () => json({}),
+      'POST /auth/logout': () => new Response(null, { status: 200 }),
+    });
+    const page = fakeLocation();
+    const store = createCustomerSessionStore({ location: () => page.location });
+    store.configure({ storefrontApi: STORE, fetcher: api.fetcher });
+    await store.signOut({ redirectTo: '/goodbye' });
+
+    // Today's platform would renew this and read again.
+    read.resolve(json({ error: 'token_expired' }, 401));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(api.count('POST /auth/refresh')).toBe(0);
+    expect(api.count('GET /auth/session')).toBe(1);
+    expect(store.getSnapshot().status).toBe('anonymous');
+  });
+
+  it('signOut() again sends nothing, and reloads or navigates again', async () => {
+    const { api, page, store } = await signedOutPage();
+
+    await expect(store.signOut()).resolves.toBeUndefined();
+
+    expect(api.count('POST /auth/logout')).toBe(1);
+    expect(page.events.map((event) => event.action)).toEqual(['assign', 'reload']);
+    expect(store.getSnapshot().status).toBe('anonymous');
+  });
+
+  it('every cart adapter call after the sign-out rejects with signed_out and sends nothing', async () => {
+    const cartApi = fakeApi({});
+    window.localStorage.setItem(TOKEN_KEY, 'members-cart-token');
+    const adapter = createStorefrontApiCartAdapter({ ...STORE, fetcher: cartApi.fetcher });
+    await signedOutPage();
+
+    for (const call of [
+      () => adapter.getCart(),
+      () => adapter.getPromotions?.() ?? Promise.resolve(),
+      () => adapter.addItem({ productId: 'prod', purchaseOptionId: 'var_1' }),
+      () => adapter.updateItem('item_1', 2),
+      () => adapter.removeItem('item_1'),
+      () => adapter.createCheckout(),
+    ]) {
+      await expect(call()).rejects.toMatchObject({ name: 'CartRequestError', code: 'signed_out' });
+    }
+    expect(cartApi.calls).toEqual([]);
+  });
+
+  it('a cart call in flight at the sign-out sends nothing further: no next step, renewal or retry', async () => {
+    const createCart = deferred<Response>();
+    const read = deferred<Response>();
+    const cartApi = fakeApi({
+      'POST /carts': () => createCart.promise,
+      'POST /carts/current/items': () => json({}),
+      'GET /carts/current': () => read.promise,
+      'POST /auth/refresh': () => json({}),
+    });
+    // An add with no saved token creates a cart first; a read with one.
+    const adder = createStorefrontApiCartAdapter({
+      ...STORE,
+      tokenStorage: memoryStorage(),
+      fetcher: cartApi.fetcher,
+    });
+    const reader = createStorefrontApiCartAdapter({
+      ...STORE,
+      tokenStorage: memoryStorage('members-cart-token'),
+      fetcher: cartApi.fetcher,
+    });
+    const add = adder.addItem({ productId: 'prod', purchaseOptionId: 'var_1' }).catch((e) => e);
+    const get = reader.getCart().catch((e) => e);
+    await vi.waitFor(() => expect(cartApi.calls).toHaveLength(2));
+
+    await signedOutPage();
+    createCart.resolve(json({ cartToken: 'late-cart-token', draftId: 'draft_1' }));
+    // Today's platform would renew this and retry it.
+    read.resolve(json({ error: 'token_expired' }, 401));
+
+    expect(await add).toMatchObject({ code: 'signed_out' });
+    expect(await get).toMatchObject({ code: 'signed_out' });
+    expect(cartApi.calls.map((call) => call.key).sort()).toEqual([
+      'GET /carts/current',
+      'POST /carts',
+    ]);
+  });
+
+  it('a cart answer that lands after the sign-out is not returned', async () => {
+    const read = deferred<Response>();
+    const cartApi = fakeApi({ 'GET /carts/current': () => read.promise });
+    const adapter = createStorefrontApiCartAdapter({
+      ...STORE,
+      tokenStorage: memoryStorage('members-cart-token'),
+      fetcher: cartApi.fetcher,
+    });
+    const get = adapter.getCart().catch((e) => e);
+    await vi.waitFor(() => expect(cartApi.count('GET /carts/current')).toBe(1));
+
+    await signedOutPage();
+    read.resolve(json({ id: 'draft_1', items: [] }));
+
+    expect(await get).toMatchObject({ code: 'signed_out' });
   });
 });
 

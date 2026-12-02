@@ -11,7 +11,11 @@ import { customerSessionStore } from '../storefront-api/customer-session-store.j
 import type { StorefrontProduct } from '../storefront-api/products.js';
 import CartRuntime from './CartRuntime.js';
 import { resetLegacySessionWarningForTests } from './legacy-session-warning.js';
-import { type UsePurchasePanelOptions, usePurchasePanel } from './use-purchase-panel.js';
+import {
+  PURCHASE_CONTEXT_DEADLINE_MS,
+  type UsePurchasePanelOptions,
+  usePurchasePanel,
+} from './use-purchase-panel.js';
 
 const mocks = vi.hoisted(() => ({
   fetchProduct: vi.fn(),
@@ -221,6 +225,7 @@ afterEach(() => {
   act(() => root?.unmount());
   root = null;
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 describe('one session read per page load, shared', () => {
@@ -369,6 +374,157 @@ describe('a sign-out on this page', () => {
     expect(panels.a.view.memberBadge).toBeUndefined();
     expect(before).not.toContain('You save');
     expect(panels.a.addDisabled).toBe(addDisabledBefore);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('a panel frozen signed in that gets its product after the sign-out shows nothing new, even at its deadline', async () => {
+    // The answer the store would give a credentialed read, and none at all
+    // (which leaves only the deadline to settle the read).
+    for (const context of ['member data', 'no answer'] as const) {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      resetCartTokenSignOutForTests();
+      customerSessionStore.reset();
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      vi.spyOn(window.location, 'assign').mockImplementation(() => undefined);
+      let release: (product: StorefrontProduct) => void = () => undefined;
+      mocks.fetchProduct.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            release = resolve;
+          }),
+      );
+      mocks.fetchContext.mockImplementation(() =>
+        context === 'member data'
+          ? Promise.resolve(MEMBER_PRICED_CONTEXT)
+          : new Promise(() => undefined),
+      );
+      await renderPage(runtime(), panel('a'));
+      expect(panels.a.isAuthenticated, context).toBe(true);
+      expect(panels.a.isProductPending, context).toBe(true);
+
+      await act(async () => {
+        await customerSessionStore.signOut({ redirectTo: '/goodbye' });
+      });
+      await act(async () => {
+        release(PRODUCT);
+      });
+      await settle();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(PURCHASE_CONTEXT_DEADLINE_MS + 1);
+      });
+      await settle();
+
+      // Still frozen signed in; the buy button never opened and no member
+      // data showed.
+      expect(panels.a.isAuthenticated, context).toBe(true);
+      expect(panels.a.addDisabled, context).toBe(true);
+      expect(panels.a.view.memberBadge, context).toBeUndefined();
+      expect(JSON.stringify(panels.a.view), context).not.toContain('You save');
+      expect(error, context).not.toHaveBeenCalled();
+
+      act(() => root?.unmount());
+      root = null;
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    }
+  });
+
+  it('the first cart read, in flight at the sign-out, never shows the signed-out shopper’s cart', async () => {
+    vi.spyOn(window.location, 'assign').mockImplementation(() => undefined);
+    window.localStorage.setItem(TOKEN_KEY, 'members-cart-token');
+    const firstRead = gate();
+    api.firstCartReadGate = firstRead.promise;
+    await renderPage(runtime(), panel('a'));
+    expect(api.count('GET /carts/current')).toBe(1);
+    expect(cartStore.getSnapshot().cart).toBeNull();
+
+    await act(async () => {
+      await customerSessionStore.signOut({ redirectTo: '/goodbye' });
+    });
+    firstRead.open();
+    await settle();
+
+    expect(cartStore.getSnapshot().cart).toBeNull();
+    expect(api.count('GET /carts/current')).toBe(1);
+  });
+
+  it('a 0.7.x retail panel’s purchase-context answer, in flight at the sign-out, is not applied', async () => {
+    vi.spyOn(window.location, 'assign').mockImplementation(() => undefined);
+    let answer: (context: unknown) => void = () => undefined;
+    mocks.fetchContext.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    await renderPage(
+      runtime({ customerContextApi: PROXY }),
+      panel('a', { customerContextApi: PROXY }),
+    );
+    expect(mocks.fetchContext).toHaveBeenCalledTimes(1);
+    const before = JSON.stringify(panels.a.view);
+
+    customerSessionStore.configure({ storefrontApi: STORE });
+    await act(async () => {
+      await customerSessionStore.signOut({ redirectTo: '/goodbye' });
+    });
+    await act(async () => {
+      answer(MEMBER_PRICED_CONTEXT);
+    });
+    await settle();
+
+    expect(JSON.stringify(panels.a.view)).toBe(before);
+  });
+
+  it('a 0.7.x allocation panel’s own session read, in flight at the sign-out, is not applied', async () => {
+    vi.spyOn(window.location, 'assign').mockImplementation(() => undefined);
+    const session = gate();
+    api.sessionGate = session.promise;
+    await renderPage(
+      runtime({ customerContextApi: PROXY }),
+      panel('a', { lens: 'allocation', customerContextApi: PROXY }),
+    );
+    expect(api.count('GET /auth/session')).toBe(1);
+
+    // The page's account link signs out.
+    customerSessionStore.configure({ storefrontApi: STORE });
+    await act(async () => {
+      await customerSessionStore.signOut({ redirectTo: '/goodbye' });
+    });
+    session.open();
+    await settle();
+
+    expect(panels.a.isAuthenticated).toBe(false);
+    expect(mocks.fetchContext).not.toHaveBeenCalled();
+  });
+
+  it('a 0.7.x allocation panel whose product lands after the sign-out sends no session read and logs nothing', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.spyOn(window.location, 'assign').mockImplementation(() => undefined);
+    let release: (product: StorefrontProduct) => void = () => undefined;
+    mocks.fetchProduct.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    );
+    await renderPage(
+      runtime({ customerContextApi: PROXY }),
+      panel('a', { lens: 'allocation', customerContextApi: PROXY }),
+    );
+    customerSessionStore.configure({ storefrontApi: STORE });
+    await act(async () => {
+      await customerSessionStore.signOut({ redirectTo: '/goodbye' });
+    });
+    const sessionReads = api.count('GET /auth/session');
+
+    await act(async () => {
+      release(PRODUCT);
+    });
+    await settle();
+
+    expect(api.count('GET /auth/session')).toBe(sessionReads);
+    expect(panels.a.isAuthenticated).toBe(false);
     expect(error).not.toHaveBeenCalled();
   });
 });
