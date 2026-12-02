@@ -5,6 +5,7 @@ import type {
   CartCurrency,
   CartLine,
   CartLineComponent,
+  CartLineGiftCard,
   CartLineView,
   CartPromotionView,
 } from '../cart/cart-types.js';
@@ -70,6 +71,10 @@ export interface CartSidebarProps {
   /** The caption beneath a bundle line naming what one bundle holds. Defaults
    * to `Includes: 2024 Roussanne × 3 · 2024 Garnacha × 3` (`bundleIncludesCaption`). */
   includesCaption?: (components: readonly CartLineComponent[]) => string;
+  /** The caption beneath a gift-card line naming who it is for. Defaults to
+   * `For jo@example.com` (`giftCardRecipientCaption`); not shown without a
+   * recipient. */
+  recipientCaption?: (giftCard: CartLineGiftCard) => string;
   /** Map a raw cart line into the presentation view-model. Defaults to a plain
    * purchase line (no wishlist / discount / stock) that carries the bundle's
    * `components`; a custom mapper sets `components` itself to caption a bundle. */
@@ -98,6 +103,8 @@ export interface CartSidebarViewProps {
   promotions?: CartPromotionView[];
   /** See `CartSidebarProps.includesCaption`. */
   includesCaption?: (components: readonly CartLineComponent[]) => string;
+  /** See `CartSidebarProps.recipientCaption`. */
+  recipientCaption?: (giftCard: CartLineGiftCard) => string;
   onClose: () => void;
   onRemove: (id: string) => void;
   onUpdateQuantity: (id: string, quantity: number) => void;
@@ -115,7 +122,14 @@ function defaultMapLine(line: CartLine): CartLineView {
     purchaseQty: line.quantity,
     mode: 'purchase',
     components: line.components,
+    ...(line.giftCard ? { giftCard: line.giftCard } : {}),
+    ...(line.quantityFixed ? { quantityFixed: true } : {}),
   };
+}
+
+/** The default caption beneath a gift-card line: who the card is sent to. */
+export function giftCardRecipientCaption(giftCard: CartLineGiftCard): string {
+  return giftCard.recipientEmail ? `For ${giftCard.recipientEmail}` : '';
 }
 
 function themeToVars(theme: CartSidebarTheme): CSSProperties {
@@ -278,6 +292,7 @@ interface LineItemProps {
   showImage: boolean;
   disabled: boolean;
   includesCaption: (components: readonly CartLineComponent[]) => string;
+  recipientCaption: (giftCard: CartLineGiftCard) => string;
   onRemove: () => void;
   onUpdateQuantity: (quantity: number) => void;
   onWishlistAdd?: () => void;
@@ -288,10 +303,14 @@ function LineItem({
   showImage,
   disabled,
   includesCaption,
+  recipientCaption,
   onRemove,
   onUpdateQuantity,
   onWishlistAdd,
 }: LineItemProps) {
+  // A gift card (or any line whose quantity is fixed) can only be removed.
+  const removeOnly = view.quantityFixed === true || view.giftCard !== undefined;
+  const recipient = view.giftCard ? recipientCaption(view.giftCard) : '';
   const hasDiscount = view.listPrice != null && view.listPrice > view.unitPrice;
   const wishlistQty = view.wishlistQty ?? 0;
   const purchaseTotal = view.unitPrice * view.purchaseQty;
@@ -320,6 +339,7 @@ function LineItem({
         {view.components && view.components.length > 0 ? (
           <p className="pgc-includes">{includesCaption(view.components)}</p>
         ) : null}
+        {recipient ? <p className="pgc-includes pgc-recipient">{recipient}</p> : null}
 
         <div className="pgc-price-row">
           <span className="pgc-price">{formatUsdCents(view.unitPrice)}</span>
@@ -334,6 +354,7 @@ function LineItem({
 
         <div className="pgc-bottom">
           <div className="pgc-control">
+            {removeOnly ? null : (
             <div className="pgc-stepper">
               <button
                 type="button"
@@ -369,6 +390,7 @@ function LineItem({
                 </button>
               )}
             </div>
+            )}
             {view.stockBadge ? (
               <span
                 className={`pgc-badge ${
@@ -387,7 +409,9 @@ function LineItem({
               >
                 {view.syncMessage ??
                   (view.syncStatus === 'failed'
-                    ? 'Could not save this change. Adjust the quantity or remove the item.'
+                    ? removeOnly
+                      ? 'Could not save this change. Remove the item and add it again.'
+                      : 'Could not save this change. Adjust the quantity or remove the item.'
                     : 'Saving...')}
               </span>
             ) : null}
@@ -434,6 +458,7 @@ export function CartSidebarView({
   lines,
   promotions = [],
   includesCaption = bundleIncludesCaption,
+  recipientCaption = giftCardRecipientCaption,
   onClose,
   onRemove,
   onUpdateQuantity,
@@ -558,6 +583,7 @@ export function CartSidebarView({
                     showImage={theme.showLineImages ?? true}
                     disabled={false}
                     includesCaption={includesCaption}
+                    recipientCaption={recipientCaption}
                     onRemove={() => onRemove(view.id)}
                     onUpdateQuantity={(quantity) => onUpdateQuantity(view.id, quantity)}
                     onWishlistAdd={onWishlistAdd ? () => onWishlistAdd(view) : undefined}
@@ -633,6 +659,7 @@ export function CartSidebar({
   browseLabel,
   promotions,
   includesCaption,
+  recipientCaption,
   mapLine,
   onWishlistAdd,
 }: CartSidebarProps) {
@@ -683,6 +710,7 @@ export function CartSidebar({
       lines={views}
       promotions={displayPromotions}
       includesCaption={includesCaption}
+      recipientCaption={recipientCaption}
       onClose={closeCart}
       onRemove={(id) => void removeItem(id)}
       onUpdateQuantity={(id, quantity) => void updateQuantity(id, quantity)}
