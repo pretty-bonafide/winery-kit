@@ -1,3 +1,7 @@
+// Deprecated: every export here is kept only for 0.7.x sites that hold their
+// own session. A site on the store's sign-in uses `customerSessionStore` /
+// `useCustomerSession` (docs/winery-store-requirements.md §7).
+//
 // Site-domain customer session (Shopify-headless-style code exchange).
 //
 // Server (Astro endpoints / Worker): createCustomerClient does the confidential

@@ -55,6 +55,15 @@ vi.mock('../storefront-api/products.js', () => ({
 vi.mock('../storefront-api/customer-context.js', () => ({
   createCustomerContextClient: () => ({ fetchPurchaseContext: () => Promise.resolve(null) }),
 }));
+// A panel with no site session reads the page's shared session; answer it here
+// so no test reaches the network.
+vi.mock('../storefront-api/auth.js', () => ({
+  createStorefrontAuthClient: () => ({
+    getSession: () => Promise.resolve({ status: 'anonymous' }),
+    createLoginUrl: (returnTo: string) =>
+      `https://api.example.com/auth/login?return_to=${encodeURIComponent(returnTo)}`,
+  }),
+}));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

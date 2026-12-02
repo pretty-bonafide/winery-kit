@@ -6,6 +6,7 @@ import {
   parsePricingPreviewResponse,
   parsePurchaseContextResponse,
 } from './customer-context';
+import { markPageSignedOut, resetPageSignOutForTests } from './page-sign-out';
 
 const CONFIG = { baseUrl: 'https://api.example.com/public/v1/', publishableKey: 'pk_test' };
 
@@ -322,6 +323,21 @@ describe('createCustomerContextClient', () => {
     expect(JSON.parse(init.body as string)).toEqual({ variationIds: ['var_bottle'] });
   });
 
+  it('asks as an anonymous visitor when told to: credentials omit reaches fetch', async () => {
+    const fetcher = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ pricing: [], availability: [], memberships: [] }), {
+          status: 200,
+        }),
+    ) as unknown as typeof fetch;
+    const client = createCustomerContextClient(CONFIG, { fetcher, credentials: 'omit' });
+
+    await client.fetchPurchaseContext(['var_bottle']);
+
+    const [, init] = (fetcher as ReturnType<typeof vi.fn>).mock.calls[0] as [string, RequestInit];
+    expect(init.credentials).toBe('omit');
+  });
+
   it('skips the request entirely for an empty id list', async () => {
     const fetcher = vi.fn() as unknown as typeof fetch;
     const client = createCustomerContextClient(CONFIG, { fetcher });
@@ -333,5 +349,20 @@ describe('createCustomerContextClient', () => {
       pricing: [],
     });
     expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('sends nothing once the page has signed out: every read is null', async () => {
+    const fetcher = vi.fn(async () => new Response('{}', { status: 200 }));
+    const client = createCustomerContextClient(CONFIG, { fetcher: fetcher as typeof fetch });
+    markPageSignedOut();
+    try {
+      expect(await client.fetchPurchaseContext(['var_a'])).toBeNull();
+      expect(await client.fetchPricingPreview(['var_a'])).toBeNull();
+      expect(await client.fetchEntitlementAvailability(['var_a'])).toBeNull();
+      expect(await client.fetchMemberships()).toBeNull();
+      expect(fetcher).not.toHaveBeenCalled();
+    } finally {
+      resetPageSignOutForTests();
+    }
   });
 });

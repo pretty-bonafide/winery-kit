@@ -5,6 +5,7 @@ import {
   type VariationAvailability,
   type VariationPricing,
 } from './customer-context.js';
+import { hasPageSignedOut } from './page-sign-out.js';
 
 export interface CustomerCommerceState {
   availability: VariationAvailability[] | null;
@@ -59,8 +60,12 @@ function keyFor(storefrontApi: StorefrontApiConfig | undefined, variationIds: st
   return `${storefrontApi.baseUrl}|${storefrontApi.publishableKey}|${variationIds.join(',')}`;
 }
 
+// Once this page has signed out (page-sign-out.ts) the store reads nothing more
+// and applies nothing in flight: the cards keep what they showed until the page
+// reloads.
 export const customerCommerceStore = {
   configure(options: ConfigureCustomerCommerceOptions) {
+    if (hasPageSignedOut()) return;
     const variationIds = normalizeVariationIds(options.variationIds);
     const nextKey = keyFor(options.storefrontApi, variationIds);
     if (state.isConfigured && nextKey === configKey) return;
@@ -106,7 +111,7 @@ export const customerCommerceStore = {
   },
 
   async refresh() {
-    if (!config) return state;
+    if (!config || hasPageSignedOut()) return state;
     if (state.variationIds.length === 0) return state;
     if (loadPromise) return loadPromise;
 
@@ -117,6 +122,7 @@ export const customerCommerceStore = {
     loadPromise = client
       .fetchPurchaseContext(state.variationIds)
       .then((context) => {
+        if (hasPageSignedOut()) return state;
         const nextState: CustomerCommerceState = {
           ...state,
           availability: context?.availability ?? null,

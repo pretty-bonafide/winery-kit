@@ -1,4 +1,5 @@
 import type { StorefrontApiConfig } from './config.js';
+import { hasPageSignedOut } from './page-sign-out.js';
 
 export interface AnonymousCustomerSession {
   status: 'anonymous';
@@ -58,11 +59,19 @@ export function createStorefrontAuthClient(
     return url.toString();
   }
 
+  // A navigation the visitor starts, not a background request: allowed on a
+  // page that has signed out (page-sign-out.ts), where it is how the page's
+  // account link recovers.
   function startLogin(returnTo: string) {
     window.location.assign(createLoginUrl(returnTo));
   }
 
   async function request(path: string, init: RequestInit = {}) {
+    // A page that has signed out (page-sign-out.ts) sends nothing more, a
+    // renewal inside a read included.
+    if (hasPageSignedOut()) {
+      throw new StorefrontAuthError('This page has signed out; reload it.', { code: 'signed_out' });
+    }
     const headers = new Headers(init.headers);
     headers.set('Accept', 'application/json');
     headers.set('X-Publishable-Key', config.publishableKey);
@@ -105,11 +114,19 @@ export function createStorefrontAuthClient(
     return true;
   }
 
-  async function logout() {
-    const response = await request('/logout', { method: 'POST' });
-    const body = await readJsonBody(response);
-    if (!response.ok) throw toAuthError(response, body, 'Sign out failed.');
-    return parseCustomerSessionView(body);
+  // One request. Only the endpoint's own 2xx means the sign-in is over (the
+  // body is not read; the contract promises none): a redirect is not
+  // followed, so it fails like any other non-2xx. No renewal: a failed
+  // sign-out changes nothing on the store.
+  async function logout(): Promise<CustomerSessionView> {
+    const response = await request('/logout', { method: 'POST', redirect: 'manual' });
+    if (response.ok) return { status: 'anonymous' };
+    // A browser shows a redirect it did not follow as an opaque response with
+    // status 0: no HTTP status to report.
+    if (response.type === 'opaqueredirect' || response.status === 0) {
+      throw new StorefrontAuthError('The store redirected the sign-out.', { code: 'redirected' });
+    }
+    throw toAuthError(response, await readJsonBody(response), 'Sign out failed.');
   }
 
   return {

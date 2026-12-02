@@ -1,6 +1,6 @@
 {
   "name": "@pretty-good/winery-ui",
-  "version": "0.7.2",
+  "version": "0.8.0",
   "type": "module",
   "license": "UNLICENSED",
   "description": "Presentational component library for Pretty Good winery sites. Behavior built on @pretty-good/storefront-kit's headless hooks; brands either use the pre-assembled PurchasePanel (class slots) or compose PurchasePanel.Root + compound parts for structural control.",
@@ -14,10 +14,10 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "build:watch": "tsc -p tsconfig.build.json --watch --preserveWatchOutput",
-    "test": "vitest run --passWithNoTests"
+    "test": "tsc -p tsconfig.json && vitest run --passWithNoTests"
   },
   "peerDependencies": {
-    "@pretty-good/storefront-kit": "^0.7.2",
+    "@pretty-good/storefront-kit": "^0.8.0",
     "react": "^19.0.0"
   },
   "devDependencies": {

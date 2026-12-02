@@ -18,6 +18,7 @@ import {
 } from './authorization.js';
 import type { TokenBundle } from './token-bundle.js';
 
+/** @deprecated Kept only for 0.7.x sites that hold their own session. */
 export interface CustomerClientConfig {
   /** Public storefront API base, e.g. https://host/api/public/v1 */
   baseUrl: string;
@@ -26,10 +27,12 @@ export interface CustomerClientConfig {
   secretKey: string;
 }
 
+/** @deprecated Kept only for 0.7.x sites that hold their own session. */
 export interface CustomerClientOptions {
   fetcher?: typeof fetch;
 }
 
+/** @deprecated Kept only for 0.7.x sites that hold their own session. */
 export interface CustomerClient {
   /** Normalized storefront API base (no trailing slash) — for the proxy target. */
   readonly storefrontBaseUrl: string;
@@ -51,6 +54,7 @@ export interface CustomerClient {
   ): Promise<CustomerPurchaseContext | null>;
 }
 
+/** @deprecated Kept only for 0.7.x sites that hold their own session. */
 export function createCustomerClient(
   config: CustomerClientConfig,
   options: CustomerClientOptions = {},

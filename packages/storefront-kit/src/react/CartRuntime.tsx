@@ -4,7 +4,7 @@ import { restCartAdapter } from '../cart/rest-cart-client.js';
 import { customerCommerceStore } from '../storefront-api/customer-commerce-store.js';
 import { createStorefrontApiCartAdapter } from '../cart/storefront-api-cart-adapter.js';
 import { configureUtmStorage } from '../utm/storage.js';
-
+import { noteCartSendsCookies } from './legacy-session-warning.js';
 interface StorefrontApiRuntimeConfig {
   baseUrl: string;
   publishableKey: string;
@@ -13,15 +13,21 @@ interface StorefrontApiRuntimeConfig {
 }
 
 interface CartRuntimeProps {
-  /** Absent (Storefront API unconfigured) the store keeps the default REST
+  /** The public storefront API on the store's host. Cart and checkout requests
+   * carry the store's sign-in cookies (`credentials: 'include'`), so the
+   * platform decides each one for the customer signed in on the store, or for
+   * an anonymous visitor. They never wait for a session read.
+   * Absent (Storefront API unconfigured) the store keeps the default REST
    * adapter, which the site points at its mock cart routes. */
   storefrontApi?: StorefrontApiRuntimeConfig;
-  /** Base the customer-context reads (member pricing, entitlement availability,
-   * memberships) go through, when it must differ from the cart adapter's base.
-   * In the site-domain session model these ride a same-origin `/api/store` proxy
-   * that attaches the customer token server-side, while the cart adapter keeps
-   * its direct (bearer-token) base. Absent, the cart's `storefrontApi` is reused
-   * — the direct model, unchanged. */
+  /** 0.7.x sites only: the site's same-origin `/api/store` proxy, which
+   * attaches the customer token the SITE holds to the customer-context reads
+   * (member pricing, entitlement availability, memberships). Supplying it says
+   * the site still holds its own session, so the runtime behaves exactly as
+   * 0.7.2 did: cart requests carry no cookies (`credentials: 'omit'`). This
+   * prop is the ONLY 0.7.x switch for the cart: the runtime cannot see a
+   * panel's `session`, so a 0.7.x site must pass it here (a page whose panel
+   * gets `session` without it logs one `console.warn`). */
   customerContextApi?: StorefrontApiRuntimeConfig;
   /** Override for sites that predate the kit and must keep their original
    * localStorage attribution key (e.g. `acme_utm_v1`). */
@@ -38,6 +44,8 @@ export default function CartRuntime({
   variationIds = [],
 }: CartRuntimeProps) {
   const customerContextConfig = customerContextApi ?? storefrontApi;
+  // A 0.7.x site holds its own session: its cart requests stay cookieless.
+  const siteHoldsSession = customerContextApi !== undefined;
 
   useEffect(() => {
     if (utmStorageKey) configureUtmStorage({ storageKey: utmStorageKey });
@@ -45,10 +53,15 @@ export default function CartRuntime({
 
   useEffect(() => {
     cartStore.configure({
-      adapter: storefrontApi ? createStorefrontApiCartAdapter(storefrontApi) : restCartAdapter,
+      adapter: storefrontApi
+        ? createStorefrontApiCartAdapter(
+            siteHoldsSession ? { ...storefrontApi, credentials: 'omit' } : storefrontApi,
+          )
+        : restCartAdapter,
     });
+    if (storefrontApi && !siteHoldsSession) noteCartSendsCookies();
     void cartStore.refresh();
-  }, [storefrontApi]);
+  }, [storefrontApi, siteHoldsSession]);
 
   useEffect(() => {
     customerCommerceStore.configure({

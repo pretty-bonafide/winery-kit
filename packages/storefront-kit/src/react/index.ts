@@ -13,6 +13,7 @@ export * from './use-cart-line-quantity.js';
 export * from './use-cart-sidebar.js';
 export * from './use-cart-store.js';
 export * from './use-customer-commerce.js';
+export * from './use-customer-session.js';
 export * from './use-purchase-action.js';
 export * from './use-purchase-panel.js';
 // Note: `exampleCartSidebarThemes` is intentionally NOT re-exported here — it is

@@ -17,6 +17,7 @@
 import { z } from 'zod';
 import { decodeCustomerFromJwt, type TokenBundle } from './token-bundle.js';
 
+/** @deprecated Kept only for 0.7.x sites that hold their own session. */
 export interface AuthorizationUrlInput {
   baseUrl: string;
   publishableKey: string;
@@ -28,6 +29,7 @@ export interface AuthorizationUrlInput {
   callbackUrl: string;
 }
 
+/** @deprecated Kept only for 0.7.x sites that hold their own session. */
 export function buildAuthorizationUrl(input: AuthorizationUrlInput): string {
   const url = new URL(`${normalizeBaseUrl(input.baseUrl)}/auth/login`);
   url.searchParams.set('return_to', input.callbackUrl);
@@ -36,10 +38,12 @@ export function buildAuthorizationUrl(input: AuthorizationUrlInput): string {
   return url.toString();
 }
 
+/** @deprecated Kept only for 0.7.x sites that hold their own session. */
 export function buildAuthorizationCodeBody(input: { code: string }): Record<string, string> {
   return { grantType: 'authorizationCode', code: input.code };
 }
 
+/** @deprecated Kept only for 0.7.x sites that hold their own session. */
 export function buildRefreshTokenBody(input: { refreshToken: string }): Record<string, string> {
   return { grantType: 'refreshToken', refreshToken: input.refreshToken };
 }
@@ -58,6 +62,8 @@ const tokenResponseSchema = z
  * from the access JWT (unverified — used only for the account UI, never authz).
  * Returns null on any shape mismatch or an undecodable token (fail closed →
  * anonymous).
+ *
+ * @deprecated Kept only for 0.7.x sites that hold their own session.
  */
 export function parseTokenResponse(body: unknown): TokenBundle | null {
   const parsed = tokenResponseSchema.safeParse(body);
@@ -74,7 +80,9 @@ export function parseTokenResponse(body: unknown): TokenBundle | null {
   };
 }
 
-/** Read a callback failure off the query: an `error`, or a non-success `status`. */
+/** Read a callback failure off the query: an `error`, or a non-success `status`.
+ *
+ * @deprecated Kept only for 0.7.x sites that hold their own session. */
 export function readCallbackError(params: URLSearchParams): string | null {
   const error = params.get('error');
   if (error) return params.get('error_description') || error;

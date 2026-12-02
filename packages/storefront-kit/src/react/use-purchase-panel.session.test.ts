@@ -147,13 +147,17 @@ afterEach(() => {
   root = null;
 });
 
-describe('usePurchasePanel without a site session (the 0.7.1 behaviour)', () => {
-  it('reads the purchase context from storefrontApi as soon as the product resolves (retail)', async () => {
-    const panel = mount({});
+// A panel given neither `session` nor `customerContextApi` now follows the
+// page's shared session read (use-purchase-panel.shared-session.test.ts). A
+// 0.7.x site that passes `customerContextApi` without `session` keeps 0.7.1's
+// behaviour, below.
+describe('usePurchasePanel with customerContextApi and no site session (the 0.7.1 behaviour)', () => {
+  it('reads the purchase context through the proxy as soon as the product resolves (retail)', async () => {
+    const panel = mount({ customerContextApi: PROXY });
     await panel.render();
 
     expect(mocks.fetchContext).toHaveBeenCalledTimes(1);
-    expect(mocks.contextConfigs).toEqual([DIRECT]);
+    expect(mocks.contextConfigs).toEqual([PROXY]);
     expect(mocks.directSession).not.toHaveBeenCalled();
     // Without a site session who is signed in is unknown: a denial is unavailable.
     expect(panel.result.current.view.state).toBe('unavailable');
@@ -163,7 +167,7 @@ describe('usePurchasePanel without a site session (the 0.7.1 behaviour)', () => 
 
   it('enables the buy button as soon as the product resolves when nothing denies it', async () => {
     mocks.fetchContext.mockReturnValue(new Promise(() => {}));
-    const panel = mount({ signInHref: '/api/auth/login' });
+    const panel = mount({ customerContextApi: PROXY, signInHref: '/api/auth/login' });
     await panel.render();
 
     expect(panel.result.current.addDisabled).toBe(false);
@@ -171,7 +175,7 @@ describe('usePurchasePanel without a site session (the 0.7.1 behaviour)', () => 
   });
 
   it('gates the allocation lens on its own direct session read', async () => {
-    const panel = mount({ lens: 'allocation' });
+    const panel = mount({ lens: 'allocation', customerContextApi: PROXY });
     await panel.render();
 
     expect(mocks.directSession).toHaveBeenCalledTimes(1);

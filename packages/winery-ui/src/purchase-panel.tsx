@@ -122,13 +122,17 @@ export interface PurchasePanelProps {
   unitNoun?: string;
   lens?: PurchaseLens;
   waitingListHref?: string;
-  /** Where the members-only state's SIGN IN action goes (the site's login
-   * start). Omitted → no sign-in action. */
+  /** Where the members-only state's SIGN IN action goes. Omitted → the store's
+   * sign-in, returning to this page (a 0.7.x panel, given `session` or
+   * `customerContextApi`, has no default and shows no sign-in action). */
   signInHref?: string;
-  /** The site's proxy base for the credentialed purchase-context read (see
-   * `UsePurchasePanelOptions.customerContextApi`). */
+  /** 0.7.x sites only: the site's proxy base for the credentialed
+   * purchase-context read. Supplying it keeps the panel on 0.7.2's behaviour
+   * (see `UsePurchasePanelOptions.customerContextApi`). */
   customerContextApi?: StorefrontApiConfig;
-  /** The visitor's session, from the site (see `UsePurchasePanelOptions.session`). */
+  /** 0.7.x sites only: the visitor's session, from a site that still holds its
+   * own. Omitted → the panel follows the page's shared read of the store's
+   * sign-in (see `UsePurchasePanelOptions.session`). */
   session?: PurchasePanelSession;
   /** Recovery suggestions when this wine can't be purchased. The island verifies
    * each is itself sellable before offering it (the rendered link is the

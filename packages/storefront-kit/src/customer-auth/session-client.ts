@@ -7,12 +7,14 @@
 // cross-site cookie, no CORS.
 import type { CustomerSessionView, StorefrontAuthClient } from '../storefront-api/auth.js';
 
+/** @deprecated Kept only for 0.7.x sites that hold their own session. */
 export interface SessionAuthClientOptions {
   /** Same-origin base for the session endpoints, e.g. '/api/auth'. */
   basePath?: string;
   fetcher?: typeof fetch;
 }
 
+/** @deprecated Kept only for 0.7.x sites that hold their own session. */
 export function createSessionAuthClient(
   options: SessionAuthClientOptions = {},
 ): StorefrontAuthClient {

@@ -10,7 +10,16 @@
 // same shape as the SSR/pre-hydration markup, so first paint never flips to
 // UNAVAILABLE before the product lands.
 //
-// Lens behavior:
+// Who is signed in comes from the page's ONE shared session read
+// (storefront-api/customer-session-store.ts): the store holds the sign-in in
+// HttpOnly cookies and the panel's requests carry them. A panel given neither
+// `session` nor `customerContextApi` follows that read exactly as it would a
+// site-supplied `session` (a failed read, `unknown`, counts as signed out). A
+// 0.7.x site that passes either prop still holds its own session: the panel
+// then behaves exactly as 0.7.2 did and never reads the store's session.
+//
+// 0.7.1's lens behavior, kept for a 0.7.x site that passes
+// `customerContextApi` without `session`:
 // - retail: purchase-context fetches fire immediately (anonymous credentialed
 //   reads degrade to null and the panel renders the public retail state).
 // - allocation: the storefront session is read first; purchase context is only
@@ -46,10 +55,14 @@ import type {
   VariationPricing,
 } from '../storefront-api/customer-context.js';
 import { createCustomerContextClient } from '../storefront-api/customer-context.js';
+import { customerSessionStore } from '../storefront-api/customer-session-store.js';
+import { hasPageSignedOut } from '../storefront-api/page-sign-out.js';
 import type { StorefrontProductVariation } from '../storefront-api/products.js';
 import { fetchStorefrontProductBySlug } from '../storefront-api/products.js';
+import { notePanelHasSiteSession } from './legacy-session-warning.js';
 import { panelProductView } from './product-view.js';
 import { useCartStore } from './use-cart-store.js';
+import { useCustomerSession } from './use-customer-session.js';
 import { useProductView } from './use-product-view.js';
 import { usePurchaseAction } from './use-purchase-action.js';
 
@@ -63,9 +76,11 @@ const DEFAULT_ADD_LABELS = {
 
 export type PurchasePanelAddLabels = typeof DEFAULT_ADD_LABELS;
 
-/** The visitor's session as the SITE knows it. Supplied by sites whose sign-in
- * is not visible to the platform's own session endpoint (a code-exchange
- * session held in the site's cookie). `pending` until the site's read ends.
+/** The visitor's session as the SITE knows it. 0.7.x sites only: supplied by a
+ * site that still holds its own session (a code-exchange session in the site's
+ * cookie), which the store's session endpoint cannot see. A site on the store's
+ * sign-in omits it and the panel follows the page's shared session read.
+ * `pending` until the site's read ends.
  *
  * The contract, three lines:
  *  1. it SETTLES: a status that goes `pending` -> `anonymous` | `authenticated`
@@ -98,17 +113,28 @@ export interface UsePurchasePanelOptions {
   /** Where the members-only / not-allocated CTA sends the visitor. The
    * allocation lens defaults it; the retail lens shows the CTA only when set. */
   waitingListHref?: string;
-  /** Where the members-only state's SIGN IN action goes — the site's login
-   * start. Offered only with `session`, and only once it is known `anonymous`
-   * (never while `pending`, never to a signed-in visitor). */
+  /** Where the members-only state's SIGN IN action goes. Offered only once the
+   * visitor is known `anonymous` (never while `pending`, never to a signed-in
+   * visitor). Omitted on a panel that follows the shared session read, it is
+   * the store's sign-in returning to the current page
+   * (`customerSessionStore.createSignInUrl()`). A 0.7.x panel (given `session`
+   * or `customerContextApi`) has no default: it offers SIGN IN only with
+   * `session` and this href, as 0.7.2 did. */
   signInHref?: string;
-  /** Base for the credentialed purchase-context read — the site's same-origin
-   * proxy, which attaches the signed-in customer's token server-side. Omitted
-   * → `storefrontApi`, as before. */
+  /** 0.7.x sites only. Base for the credentialed purchase-context read — the
+   * site's same-origin proxy, which attaches the customer token the site holds.
+   * Supplying it says the site holds its own session: the panel does not read
+   * the store's session and behaves exactly as 0.7.2 did. Omitted →
+   * `storefrontApi`: the read goes to the store, carrying its sign-in cookies. */
   customerContextApi?: StorefrontApiConfig;
-  /** The visitor's session, from the site. OPT-IN: when omitted the panel
-   * behaves exactly as before — a retail denial stays `unavailable`, no sign-in
-   * action, the allocation lens reads its own platform session. When PROVIDED
+  /** 0.7.x sites only: the visitor's session, from a site that still holds its
+   * own. OMITTED, with no `customerContextApi` either (every site on the
+   * store's sign-in), the panel follows the page's shared session read
+   * (`useCustomerSession`) on both lenses, exactly as if the site supplied it:
+   * `unknown` (a failed read) counts as `anonymous`. A 0.7.x site that passes
+   * `customerContextApi` without `session` keeps 0.7.1's behaviour: a retail
+   * denial stays `unavailable`, no sign-in action, the allocation lens reads
+   * its own platform session. When PROVIDED
    * (see `PurchasePanelSession` for the contract: it settles, from the first
    * render, once per mounted panel — remount with a React `key` on the visitor):
    *  - it is the only source of "signed in" on both lenses (the allocation
@@ -185,17 +211,20 @@ export interface UsePurchasePanelResult {
 export const PURCHASE_CONTEXT_DEADLINE_MS = 6000;
 
 // One purchase-context read: the failure policy lives here, the state setting
-// stays with the caller.
+// stays with the caller. Once this page has signed out (page-sign-out.ts) the
+// client sends nothing, and no answer is wanted.
 function readCustomerContext(
   config: StorefrontApiConfig,
   variationIds: string[],
   lens: PurchaseLens,
   apply: (context: CustomerPurchaseContext | null) => void,
   /** False once the caller no longer wants the answer (it settled another way,
-   * or unmounted); a late answer is then neither logged nor applied. */
-  isWanted: () => boolean = () => true,
+   * unmounted, or the page signed out); a late answer is then neither logged
+   * nor applied. */
+  isWanted: () => boolean = () => !hasPageSignedOut(),
+  credentials: RequestCredentials = 'include',
 ): Promise<void> {
-  return createCustomerContextClient(config)
+  return createCustomerContextClient(config, { credentials })
     .fetchPurchaseContext(variationIds)
     .then((context) => {
       if (!isWanted()) return;
@@ -208,6 +237,18 @@ function readCustomerContext(
       }
       apply(context);
     });
+}
+
+// The store's sign-in returning to the current page, or nothing when it cannot
+// be built (it runs during render, so it never throws; the panel then offers
+// no sign-in action, as it would without `signInHref`).
+function sharedSignInHref(): string | undefined {
+  try {
+    return customerSessionStore.createSignInUrl();
+  } catch (error) {
+    console.error('usePurchasePanel: the store sign-in URL could not be built.', error);
+    return undefined;
+  }
 }
 
 // Stable identity for the pending/empty case so the view useMemo doesn't churn
@@ -234,17 +275,35 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
     requestHref,
     alternativeCandidates,
   } = options;
-  const hasSiteSession = session !== undefined;
+  // A site that passes 0.7.x's `session` or `customerContextApi` holds its own
+  // session: the panel behaves exactly as 0.7.2 did. Otherwise it follows the
+  // page's one shared session read, which it starts if nothing else on the page
+  // has. Without a storefront API there is no session at all.
+  const followsSharedSession =
+    session === undefined && customerContextApi === undefined && Boolean(storefrontApi);
+  const sharedSession = useCustomerSession(followsSharedSession ? storefrontApi : undefined);
+  // The shared read stands in for a site `session`: it settles once per page
+  // load (a sign-out reloads the page), and a failed read counts as signed out.
+  const effectiveSession: PurchasePanelSession | undefined =
+    session ??
+    (followsSharedSession
+      ? { status: sharedSession.status === 'unknown' ? 'anonymous' : sharedSession.status }
+      : undefined);
+  const hasSiteSession = effectiveSession !== undefined;
   // The session settles ONCE per mounted panel: the first settled status is
   // frozen, so nothing below can ever see the visitor change (a site whose
   // visitor changes remounts the panel). A later change is a contract violation
   // that is logged once, never recovered from.
-  const suppliedStatus = session?.status;
+  const suppliedStatus = effectiveSession?.status;
   const [settledStatus, setSettledStatus] = useState<'anonymous' | 'authenticated' | undefined>(
     undefined,
   );
   const sessionStatus = settledStatus ?? suppliedStatus;
   const hasLoggedViolation = useRef(false);
+  const hasSuppliedSession = session !== undefined;
+  useEffect(() => {
+    if (hasSuppliedSession) notePanelHasSiteSession();
+  }, [hasSuppliedSession]);
   useEffect(() => {
     if (!hasSiteSession) return;
     if (settledStatus === undefined) {
@@ -253,13 +312,18 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
       }
       return;
     }
+    // The shared read changes after it settled only when this page's sign-out
+    // succeeded (it publishes `anonymous` before the page reloads or
+    // navigates): the kit's own doing, not a site breaking the contract. The
+    // panel keeps what it showed; the reload replaces it.
+    if (followsSharedSession) return;
     if (suppliedStatus !== settledStatus && !hasLoggedViolation.current) {
       hasLoggedViolation.current = true;
       console.error(
         `usePurchasePanel: the \`session\` prop changed from "${settledStatus}" to "${suppliedStatus}" after it settled. It must settle once per mounted panel; remount the panel (a React \`key\` on the visitor) when the visitor changes. The panel keeps showing "${settledStatus}".`,
       );
     }
-  }, [hasSiteSession, settledStatus, suppliedStatus]);
+  }, [followsSharedSession, hasSiteSession, settledStatus, suppliedStatus]);
   const labels = { ...DEFAULT_ADD_LABELS, ...options.labels };
 
   const { cart, isMutating } = useCartStore();
@@ -340,17 +404,20 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
         // The context read waits for the site's session (the effect below).
         setContextVariationIds(variationIds);
       } else if (lens === 'allocation') {
+        // Once this page has signed out the auth client sends nothing, and an
+        // answer or failure that lands after that moment is not applied.
         const auth = createStorefrontAuthClient(storefrontApi as StorefrontApiConfig);
         auth
           .getSession()
           .then((session) => {
-            if (cancelled || session.status !== 'authenticated') return;
+            if (cancelled || hasPageSignedOut() || session.status !== 'authenticated') return;
             setIsAuthenticated(true);
             // Customer context is only meaningful with a session — anonymous
             // credentialed reads would all come back null anyway.
             fetchCustomerContext(variationIds);
           })
           .catch((error) => {
+            if (hasPageSignedOut()) return;
             // Fail closed into the members-only state — but never silently.
             console.error('usePurchasePanel: session read failed — rendering members-only.', error);
           });
@@ -383,10 +450,15 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
     // deadline, whichever comes first. Each of the last two, and an answer with
     // no context, fails open (the platform still refuses the add) and is
     // logged, so the buy button is never left pending and never opens silently.
+    // Once this page has signed out it does not settle at all, whatever status
+    // this panel froze: the client sends nothing, and an answer, a rejection
+    // or the deadline arriving after that moment changes nothing, so the panel
+    // keeps what it showed until the page reloads.
     let cancelled = false;
     let settled = false;
+    const isWanted = () => !cancelled && !settled && !hasPageSignedOut();
     const settle = (context: CustomerPurchaseContext | null) => {
-      if (cancelled || settled) return;
+      if (!isWanted()) return;
       settled = true;
       clearTimeout(deadline);
       setPricing(context?.pricing ?? null);
@@ -395,7 +467,7 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
       setIsContextSettled(true);
     };
     const deadline = setTimeout(() => {
-      if (cancelled || settled) return;
+      if (!isWanted()) return;
       console.error(
         `usePurchasePanel: purchase context read exceeded ${PURCHASE_CONTEXT_DEADLINE_MS} ms — failing open.`,
       );
@@ -411,9 +483,13 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
         }
         settle(context);
       },
-      () => !cancelled && !settled,
+      isWanted,
+      // A visitor the shared read did not find signed in (`anonymous`, or
+      // `unknown` shown as signed out) is asked about without cookies, so the
+      // answer cannot carry a customer's prices, memberships or badge.
+      followsSharedSession && sessionStatus !== 'authenticated' ? 'omit' : 'include',
     ).catch((error) => {
-      if (cancelled || settled) return;
+      if (!isWanted()) return;
       console.error('usePurchasePanel: purchase context read rejected — failing open.', error);
       settle(null);
     });
@@ -423,6 +499,7 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
     };
   }, [
     hasSiteSession,
+    followsSharedSession,
     hasStorefrontApi,
     contextBaseUrl,
     contextPublishableKey,
@@ -486,6 +563,12 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
   // undefined (purchasable default, CMS price). Only an affirmative resolution
   // with no cart product asserts the degraded state.
   const hasCartProduct = isProductPending ? undefined : cartProduct != null;
+  // A panel on the shared session needs no sign-in link from the site: the
+  // store's sign-in, returning to this page. Built only for a visitor known to
+  // be signed out, so never during SSR or the hydration render.
+  const effectiveSignInHref =
+    signInHref ??
+    (followsSharedSession && sessionStatus === 'anonymous' ? sharedSignInHref() : undefined);
   const view = useMemo(
     () =>
       buildPurchasePanelView({
@@ -496,7 +579,7 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
         isAuthenticated,
         visitor,
         waitingListHref,
-        signInHref,
+        signInHref: effectiveSignInHref,
         pricing,
         availability,
         memberships,
@@ -528,7 +611,7 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
       requestHref,
       restricted,
       selectedId,
-      signInHref,
+      effectiveSignInHref,
       unitNoun,
       variations,
       visitor,

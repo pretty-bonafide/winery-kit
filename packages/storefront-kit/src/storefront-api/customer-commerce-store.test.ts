@@ -105,4 +105,34 @@ describe('customerCommerceStore', () => {
 
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
+
+  it('once the page has signed out: a read in flight is not applied, and nothing more is read', async () => {
+    let answer: (response: Response) => void = () => undefined;
+    const fetcher = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          answer = resolve;
+        }),
+    ) as unknown as typeof fetch;
+    vi.stubGlobal('fetch', fetcher);
+    const { customerCommerceStore } = await loadStore();
+    // The same module instance the freshly loaded store reads.
+    const { markPageSignedOut } = await import('./page-sign-out');
+
+    customerCommerceStore.configure({ storefrontApi: CONFIG, variationIds: ['var_a'] });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    const during = customerCommerceStore.getSnapshot();
+    markPageSignedOut();
+
+    answer(new Response(JSON.stringify(purchaseContextResponse()), { status: 200 }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(customerCommerceStore.getSnapshot()).toBe(during);
+
+    // New cards on the page, and an explicit refresh: nothing is asked.
+    customerCommerceStore.configure({ storefrontApi: CONFIG, variationIds: ['var_b'] });
+    await customerCommerceStore.refresh();
+
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(customerCommerceStore.getSnapshot()).toBe(during);
+  });
 });
