@@ -179,3 +179,46 @@ describe('views of a product read with no cart input', () => {
     expect(cardProductView(null)).toBeNull();
   });
 });
+
+describe('view names', () => {
+  it("a gift-card or configured-bundle panel reports the store's name, as its add does", () => {
+    const view = panelProductView({
+      resolution: {
+        variations: [],
+        cartProduct: null,
+        purchase: { kind: 'configured-bundle', basePriceCents: 13500, choiceGroups: [] },
+        viewedProduct: {
+          productSlug: '2026-holiday-pack',
+          productName: '2026 Holiday Pack',
+          priceCents: 13500,
+        },
+      },
+      cartSeed: { slug: '2026-holiday-pack', title: 'Pick a Pair' },
+    });
+    expect(view?.productName).toBe('2026 Holiday Pack');
+  });
+
+  it('a product not sold here keeps the CMS title', () => {
+    const view = panelProductView({
+      resolution: {
+        variations: [],
+        cartProduct: null,
+        purchase: { kind: 'not-sold-here', cause: 'ticket' },
+        viewedProduct: { productSlug: 'harvest-dinner', productName: 'Harvest Dinner' },
+      },
+      cartSeed: { slug: 'harvest-dinner', title: 'Harvest Dinner (CMS)' },
+    });
+    expect(view?.productName).toBe('Harvest Dinner (CMS)');
+  });
+
+  it('never reports a blank name', () => {
+    const panel = panelProductView({
+      resolution: { variations: [], cartProduct: { productId: 'cab', display: { title: '' } } },
+      cartSeed: { slug: 'cab', title: '' },
+    });
+    expect(panel).not.toHaveProperty('productName');
+    expect(cardProductView({ productId: 'cab', display: { title: ' ' } })).not.toHaveProperty(
+      'productName',
+    );
+  });
+});

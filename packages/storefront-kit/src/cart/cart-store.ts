@@ -345,9 +345,10 @@ function adoptServerLineId(optId: string, input: CartAddInput, serverCart: CartA
   // e.g. a wine named by its unit); a server line without components keeps the
   // displayed caption. A gift card's or a configured bundle's title is the
   // platform's too (the add titled it from the product read); a product line
-  // keeps its CMS title, as it always has. Only the line this add wrote, while
-  // it is still shown: an answer after a reset or a newer cart read changes
-  // nothing.
+  // keeps its CMS title, as it always has. Only an answer for the current
+  // adapter gets here (the drain drops one that lands after a
+  // `configure({ adapter })` or a sign-out), and it changes only the line this
+  // add wrote, while that line is still shown.
   const { cart } = state;
   const shown = cart?.lines.find((line) => line.id === optId);
   if (cart && shown) {
@@ -494,8 +495,12 @@ function drainLine(localId: string) {
   const existing = drainingLines.get(localId);
   if (existing) return existing;
 
-  const promise = drainLineQueue(localId).finally(() => {
-    drainingLines.delete(localId);
+  const version = adapterVersion;
+  const promise: Promise<void> = drainLineQueue(localId, version).finally(() => {
+    if (drainingLines.get(localId) === promise) drainingLines.delete(localId);
+    // Reconfigured meanwhile (`configure({ adapter })`): this drain belongs to
+    // the old adapter, whose adds were already rejected; it settles nothing.
+    if (version !== adapterVersion) return;
     if (hasPageSignedOut()) {
       rejectPendingAdds(localId, signedOutCartError());
       return;
@@ -535,11 +540,13 @@ function flushScheduledDrains() {
   }
 }
 
-async function drainLineQueue(localId: string) {
+async function drainLineQueue(localId: string, version: number) {
+  // A page that has signed out, or a store reconfigured with a new adapter,
+  // sends no further write for this drain and applies no answer in flight
+  // (each `await` below is followed by this check).
+  const isStale = () => hasPageSignedOut() || version !== adapterVersion;
   try {
-    // A page that has signed out sends no write, and applies none in flight
-    // (each `await` below is followed by this check).
-    while (pendingQuantity.has(localId) && !hasPageSignedOut()) {
+    while (pendingQuantity.has(localId) && !isStale()) {
       const target = pendingQuantity.get(localId) as number;
       pendingQuantity.delete(localId);
 
@@ -560,11 +567,11 @@ async function drainLineQueue(localId: string) {
 
         try {
           const serverCart = await adapter.addItem(withQuantity(input, target));
-          if (hasPageSignedOut()) return;
+          if (isStale()) return;
           mergeServerPromotions(serverCart);
           if (!adoptServerLineId(localId, input, serverCart)) throw missingServerLineError();
         } catch (error) {
-          if (hasPageSignedOut()) return;
+          if (isStale()) return;
           if (pendingQuantity.has(localId)) continue;
           if (rollBackRefusedAdd(localId, error)) break;
           markLineFailed(localId, error);
@@ -577,7 +584,7 @@ async function drainLineQueue(localId: string) {
       try {
         if (target <= 0) {
           const serverCart = await adapter.removeItem(serverId);
-          if (hasPageSignedOut()) return;
+          if (isStale()) return;
           mergeServerPromotions(serverCart);
           clearLineState(localId);
           serverLineIds.delete(localId);
@@ -585,12 +592,12 @@ async function drainLineQueue(localId: string) {
           removedLineSnapshots.delete(localId);
         } else {
           const serverCart = await adapter.updateItem(serverId, target);
-          if (hasPageSignedOut()) return;
+          if (isStale()) return;
           mergeServerPromotions(serverCart);
           clearLineState(localId);
         }
       } catch (error) {
-        if (hasPageSignedOut()) return;
+        if (isStale()) return;
         if (pendingQuantity.has(localId)) continue;
         if (target <= 0) restoreRemovedLine(localId);
         else if (rollBackRefusedAdd(localId, error)) break;
@@ -599,7 +606,7 @@ async function drainLineQueue(localId: string) {
       }
     }
   } catch (error) {
-    markLineFailed(localId, error);
+    if (!isStale()) markLineFailed(localId, error);
   }
 }
 

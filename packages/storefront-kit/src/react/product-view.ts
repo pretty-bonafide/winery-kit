@@ -24,16 +24,24 @@ export function panelProductView({
   cartSeed: CartProductSeed;
 }): ProductViewedInput | null {
   if (resolution === null) return null;
-  const { cartProduct, viewedProduct } = resolution;
+  const { cartProduct, viewedProduct, purchase } = resolution;
   const productSlug = cartProduct?.productId ?? viewedProduct?.productSlug ?? slug ?? cartSeed.slug;
   if (!productSlug) return null;
+  // A gift card or a configured bundle reports the name its add reports (the
+  // store's); every other product the CMS title, as before.
+  const namedByStore = purchase?.kind === 'gift-card' || purchase?.kind === 'configured-bundle';
   return {
     type: 'product_viewed',
     surface: 'page',
     productSlug,
-    productName: cartSeed.title,
+    ...nameOf(namedByStore ? viewedProduct?.productName : cartSeed.title),
     priceCents: cartProduct ? cartProduct.display?.unitPrice : viewedProduct?.priceCents,
   };
+}
+
+/** `{ productName }`, or nothing when it is blank: a view never reports `''`. */
+function nameOf(productName: string | undefined): { productName?: string } {
+  return productName && productName.trim() !== '' ? { productName } : {};
 }
 
 /** The view a product card reports for its add-to-cart input, or null until
@@ -75,7 +83,13 @@ function cardView(
   productName: string | undefined,
   priceCents: number | undefined,
 ): ProductViewedInput {
-  return { type: 'product_viewed', surface: 'card', productSlug, productName, priceCents };
+  return {
+    type: 'product_viewed',
+    surface: 'card',
+    productSlug,
+    ...nameOf(productName),
+    priceCents,
+  };
 }
 
 /** The view to emit now: one per mount, once the product is both seen and

@@ -4,7 +4,7 @@
 // and gift card.
 import { describe, expect, it } from 'vitest';
 import type { StorefrontProduct, StorefrontPurchase } from '../storefront-api/products';
-import { planCardPurchase, planCartAdd } from './cart-add-plan';
+import { checkGiftCardOrderFields, planCardPurchase, planCartAdd } from './cart-add-plan';
 import { buildStorefrontCartProduct, type CartProductSeed } from './purchase-panel-state';
 
 const WINE_SEED: CartProductSeed = {
@@ -645,19 +645,19 @@ describe('planCardPurchase', () => {
     expect(planCardPurchase(PACO_CARD_SEED, PACO_CARD)).toEqual({
       kind: 'open-product-page',
       purchase: 'gift-card',
-      viewedProduct: { productSlug: 'gift-card', productName: 'Paco Gift Card' },
+      viewedProduct: { productSlug: 'gift-card', productName: 'Gift Card' },
     });
     expect(planCardPurchase(MAHA_CARD_SEED, MAHA_CARD)).toEqual({
       kind: 'open-product-page',
       purchase: 'gift-card',
-      viewedProduct: { productSlug: 'physical-gift-card', productName: 'Gift Card' },
+      viewedProduct: { productSlug: 'physical-gift-card', productName: 'Physical Gift Card' },
     });
     expect(planCardPurchase(PACK_SEED, PACK)).toEqual({
       kind: 'open-product-page',
       purchase: 'configured-bundle',
       viewedProduct: {
         productSlug: '2026-holiday-pack',
-        productName: 'Pick a Pair',
+        productName: '2026 Holiday Pack',
         priceCents: 13500,
       },
     });
@@ -685,5 +685,57 @@ describe('planCardPurchase', () => {
       problem: { kind: 'no-sellable-variation' },
       viewedProduct: { productSlug: 'example-cabernet-2022', productName: 'Example Cabernet 2022' },
     });
+  });
+});
+
+describe('checkGiftCardOrderFields', () => {
+  it('is empty for fields the planner takes', () => {
+    expect(
+      checkGiftCardOrderFields(
+        { recipientEmail: ' friend@example.com ', message: 'Cheers' },
+        { messageMaxLength: 500 },
+      ),
+    ).toEqual([]);
+  });
+
+  it('reports what the planner refuses, in the same shapes', () => {
+    expect(
+      checkGiftCardOrderFields(
+        { recipientEmail: 'jane@gmail.c', message: 'x'.repeat(501) },
+        {
+          messageMaxLength: 500,
+        },
+      ),
+    ).toEqual([
+      { field: 'recipientEmail', reason: 'invalid' },
+      { field: 'message', reason: 'too-long', length: 501, maxLength: 500 },
+    ]);
+    expect(checkGiftCardOrderFields({ recipientEmail: '  ' })).toEqual([
+      { field: 'recipientEmail', reason: 'missing' },
+    ]);
+  });
+
+  it('checks no length without a limit', () => {
+    expect(
+      checkGiftCardOrderFields({ recipientEmail: 'a@example.com', message: 'x'.repeat(5000) }),
+    ).toEqual([]);
+  });
+
+  it('is the rule the planner applies', () => {
+    for (const recipientEmail of ['', 'a@b.c.', 'jöse@example.com', 'friend@example.com']) {
+      const plan = planCartAdd({
+        seed: PACO_CARD_SEED,
+        product: PACO_CARD,
+        order: { kind: 'gift-card', amountCents: 10000, recipientEmail },
+      });
+      const issues = plan.ok
+        ? []
+        : plan.problem.kind === 'gift-card-order-refused'
+          ? plan.problem.issues
+          : null;
+      expect(issues).toEqual(
+        checkGiftCardOrderFields({ recipientEmail }, { messageMaxLength: 500 }),
+      );
+    }
   });
 });

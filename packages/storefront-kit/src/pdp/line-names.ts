@@ -1,6 +1,7 @@
 // The platform's names for cart lines, as far as the product read lets the kit
 // compose them before the cart read returns. Internal to /pdp.
-import type { StorefrontProductVariation } from '../storefront-api/products.js';
+import type { StorefrontProduct, StorefrontProductVariation } from '../storefront-api/products.js';
+import type { CartProductSeed } from './purchase-panel-state.js';
 
 // The platform's separator between a product name and a variation's label in a
 // composed line name (its LINE_NAME_SEPARATOR): an em dash with spaces.
@@ -41,4 +42,12 @@ export function cartLineTitle(productTitle: string, variation: StorefrontProduct
   if (!hasOptionValues(variation)) return productTitle;
   const label = variationLabel(variation);
   return label ? `${productTitle}${LINE_NAME_SEPARATOR}${label}` : productTitle;
+}
+
+/** A gift card's or a configured bundle's line title: the platform names
+ * these lines by the product's own name (every cart read says so), so the add
+ * and its views do too; the seed's title only when the product has none. A
+ * product or fixed bundle keeps the CMS title (`buildStorefrontCartProduct`). */
+export function platformTitle(seed: CartProductSeed, product: StorefrontProduct): string {
+  return product.name.trim() === '' ? seed.title : product.name;
 }

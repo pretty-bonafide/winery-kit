@@ -32,6 +32,7 @@ details. Nothing a site compiles against is removed.
 
     It never substitutes an amount or a wine.
   - Types: `CartAddPlan`, `CartAddPlanInput`, `CartAddOrder`, `GiftCardOrder`, `ConfiguredBundleOrder`, `GiftCardOrderIssue`, `CartAddProblem`.
+- `/pdp`: `checkGiftCardOrderFields(order, { messageMaxLength? })`, the planner's recipient-email and message rule for a form to run before any store read. It returns the same `GiftCardOrderIssue`s.
 - `/pdp`: `planCardPurchase(seed, product)`, what a product card's button does: `add`, `open-product-page` (a gift card, a configured bundle), `not-sold-here` or `unavailable`. Each arm for a read product carries `viewedProduct`. It needs the product detail read: the list read carries no `purchase`. Type `CardPurchase`.
 - `/pdp`: `ResolvedCartProduct.purchase`, the read's descriptor, and `ResolvedCartProduct.viewedProduct`, what `product_viewed` reports for it. Type `ViewedProduct`.
 - `/react`: `usePurchaseAction`'s `viewedProduct` option, reported as the card's `product_viewed` while it has no `input`.
@@ -52,6 +53,8 @@ details. Nothing a site compiles against is removed.
   - `resolve-commerce` checks only a product add's variation.
 - **`cardProductView`** takes any `CartAddInput`: a gift card or a configured bundle reports its `productSlug`. With no input it reports an optional `viewedProduct`.
 - **A panel with no add** (a gift card, a configured bundle, a product not sold here, no priced variation) reports `product_viewed` with the read's slug and price: a configured bundle's base price, the default variation's otherwise, none for a gift card.
+- **A gift card's or configured bundle's `product_viewed`** (panel or card) reports the store's product name, the name its `product_added_to_cart` reports; every other product keeps the CMS title. No view reports a blank `product_name`; it is left out.
+- **A cart write answered after `cartStore.configure({ adapter })`** (as `CartRuntime` does on navigation) is dropped: it adopts no line id, changes no title or caption, and settles nothing.
 - **A gift-card or configured-bundle panel** suggests no alternative wine and reads none. A panel for a product not sold here verifies its suggestion, like any panel whose wine cannot be bought.
 
 ### Upgrading a site from 0.9.1
@@ -63,6 +66,7 @@ details. Nothing a site compiles against is removed.
   - A configured bundle's caption, including one a site passed in `display.components`, is replaced by the platform's when the add is answered.
   - A gift-card or configured-bundle add's line, and its `product_added_to_cart` `product_name`, use the store's product name (paco's pair reads "2026 Holiday Pack", not its CMS title), so it no longer changes on the next cart read.
   - `product_viewed` on a gift-card panel reports no `price_cents` (it reported the default variation's price, e.g. maha's 2500).
+  - `product_viewed` on a gift-card or configured-bundle panel reports the store's product name instead of the CMS title (paco's pair: "2026 Holiday Pack", not "Pick a Pair").
   - A product card on a gift card, a configured bundle or a product not sold here that builds its input with `buildStorefrontCartProduct` now gets `null` and reports no `product_viewed` (it reported one with the default variation's price). Pass `planCardPurchase(...).viewedProduct` to `usePurchaseAction` to keep it.
   - A panel for a product not sold here shows `degraded` and may show a verified alternative wine (it was `purchasable`, with an add the platform refused).
 - **may**

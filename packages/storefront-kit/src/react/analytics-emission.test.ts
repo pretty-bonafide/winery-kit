@@ -373,7 +373,8 @@ describe('usePurchasePanel on a configured bundle', () => {
       type: 'product_viewed',
       surface: 'page',
       productSlug: '2026-holiday-pack',
-      productName: 'Pick a Pair',
+      // The name its add reports: the store's, not the CMS title.
+      productName: '2026 Holiday Pack',
       priceCents: 13500,
     });
   });

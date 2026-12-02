@@ -259,13 +259,27 @@ describe('resolveCartProduct viewedProduct', () => {
       ...base,
       priceCents: 4800,
     });
+    // A gift card and a configured bundle report the store's name, as their adds do.
+    const storeNamed = { productSlug: 'example-cabernet-2022', productName: 'Example Cabernet' };
     expect(viewed({ kind: 'configured-bundle', basePriceCents: 13500, choiceGroups: [] })).toEqual({
-      ...base,
+      ...storeNamed,
       priceCents: 13500,
     });
     expect(viewed({ kind: 'gift-card', amountsCents: [10000], messageMaxLength: 500 })).toEqual(
-      base,
+      storeNamed,
     );
+  });
+
+  it('falls back to the seed title for a store product with no name, and never reports a blank one', () => {
+    const gift = { kind: 'gift-card', amountsCents: [10000], messageMaxLength: 500 } as const;
+    const unnamed = { ...PRODUCT, name: ' ', purchase: { ...gift, amountsCents: [10000] } };
+    expect(resolveCartProduct(SEED, unnamed, { configured: true }).viewedProduct?.productName).toBe(
+      'Example Cabernet 2022',
+    );
+    const blank = resolveCartProduct({ ...SEED, title: '  ' }, unnamed, { configured: true });
+    expect(blank.viewedProduct).not.toHaveProperty('productName');
+    const blankWine = resolveCartProduct({ ...SEED, title: '' }, PRODUCT, { configured: true });
+    expect(blankWine.viewedProduct).not.toHaveProperty('productName');
   });
 
   it('is absent without a read', () => {

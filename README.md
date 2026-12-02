@@ -493,7 +493,10 @@ const pair = planCartAdd({
 - **A gift-card order** is trimmed: the recipient email is required (the card
   is emailed to it) and must pass zod's `z.email()`, the platform's own check; a
   blank message is no message; a message over `purchase.messageMaxLength` is
-  refused.
+  refused. A form checks the same rule before any store read with
+  `checkGiftCardOrderFields({ recipientEmail, message }, { messageMaxLength? })`
+  from `/pdp`: the same `GiftCardOrderIssue`s for those two fields, `[]` when
+  they pass (no length check without `messageMaxLength`).
 - **A configured bundle** is added as its default variation; a read without one
   is `no-sellable-variation`, never another variation.
 - **Bundle captions** name each wine as the platform names the line when it can:

@@ -29,7 +29,7 @@ import type {
   StorefrontProduct,
   StorefrontPurchase,
 } from '../storefront-api/products.js';
-import { bundleComponentTitle } from './line-names.js';
+import { bundleComponentTitle, platformTitle } from './line-names.js';
 import { buildStorefrontCartProduct, type CartProductSeed } from './purchase-panel-state.js';
 import { type ViewedProduct, viewedProductOf } from './viewed-product.js';
 
@@ -193,6 +193,37 @@ export function planCardPurchase(
 // `invalid_input` refusal after the add.
 const RECIPIENT_EMAIL = z.email();
 
+/** A gift-card order's recipient email and message, checked before any store
+ * read (a site's form), by the rules `planCartAdd` applies: both trimmed, the
+ * email required and passing zod's `z.email()` (the platform's own check), the
+ * message no longer than `messageMaxLength` when given (the product read's
+ * `purchase.messageMaxLength`; without it the length is not checked). Every
+ * issue, in field order; none when the fields are fine. The amount is checked
+ * against the product (`checkGiftCardAmount`). */
+export function checkGiftCardOrderFields(
+  order: Pick<GiftCardOrder, 'recipientEmail' | 'message'>,
+  options: { messageMaxLength?: number } = {},
+): Extract<GiftCardOrderIssue, { field: 'recipientEmail' | 'message' }>[] {
+  const issues: Extract<GiftCardOrderIssue, { field: 'recipientEmail' | 'message' }>[] = [];
+  const recipientEmail = order.recipientEmail.trim();
+  if (recipientEmail === '') {
+    issues.push({ field: 'recipientEmail', reason: 'missing' });
+  } else if (!RECIPIENT_EMAIL.safeParse(recipientEmail).success) {
+    issues.push({ field: 'recipientEmail', reason: 'invalid' });
+  }
+  const message = order.message?.trim() ?? '';
+  const { messageMaxLength } = options;
+  if (messageMaxLength !== undefined && message.length > messageMaxLength) {
+    issues.push({
+      field: 'message',
+      reason: 'too-long',
+      length: message.length,
+      maxLength: messageMaxLength,
+    });
+  }
+  return issues;
+}
+
 function planGiftCard(
   seed: CartProductSeed,
   product: StorefrontProduct,
@@ -211,22 +242,9 @@ function planGiftCard(
     });
   }
 
+  issues.push(...checkGiftCardOrderFields(order, { messageMaxLength: purchase.messageMaxLength }));
   const recipientEmail = order.recipientEmail.trim();
-  if (recipientEmail === '') {
-    issues.push({ field: 'recipientEmail', reason: 'missing' });
-  } else if (!RECIPIENT_EMAIL.safeParse(recipientEmail).success) {
-    issues.push({ field: 'recipientEmail', reason: 'invalid' });
-  }
-
   const message = order.message?.trim() ?? '';
-  if (message.length > purchase.messageMaxLength) {
-    issues.push({
-      field: 'message',
-      reason: 'too-long',
-      length: message.length,
-      maxLength: purchase.messageMaxLength,
-    });
-  }
 
   if (issues.length > 0) return refuse({ kind: 'gift-card-order-refused', issues });
   const imageUrl = product.imageUrl ?? seed.imageUrl;
@@ -301,14 +319,6 @@ function chosenComponents(
   return components.every((component) => component.title !== '' && component.quantity >= 1)
     ? components
     : [];
-}
-
-/** A gift card's or a configured bundle's line title: the platform names
- * these lines by the product's own name (every cart read says so), so the add
- * does too; the seed's title only when the product has none. A product or
- * fixed bundle keeps the CMS title (`buildStorefrontCartProduct`). */
-function platformTitle(seed: CartProductSeed, product: StorefrontProduct): string {
-  return product.name.trim() === '' ? seed.title : product.name;
 }
 
 function mismatch(order: CartAddOrder, purchase: StorefrontPurchase | undefined): CartAddPlan {
