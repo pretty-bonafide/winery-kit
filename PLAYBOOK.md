@@ -168,12 +168,23 @@ RULES.md Rule 5 is the invariant; this is what the reference site does about it:
     redirect followed, no renewal, 6 s to answer).
   - **A page that has signed out sends nothing further and shows nothing new
     until it reloads**: no session, purchase-context, product-card or cart
-    request, no answer still in flight applied, no cart token written back (a
-    cart write rejects with code `signed_out`). Its account link shows the
-    visitor signed out and everything else keeps what it showed. That is what
-    a document the navigation does not replace (a `204`, or a stopped
-    navigation) looks like; it works after a reload, and reloads if restored
-    from the back-forward cache.
+    request, no answer to one still in flight applied, and cart token storage
+    left alone (no token written back, the exported local storage helper
+    included, and no late cart answer clearing a token another tab saved). A
+    cart write or checkout the visitor starts reloads the page for them, once,
+    and rejects with code `signed_out`; background calls never reload, and a
+    `CartRuntime` remount changes nothing. Every session store on the page
+    reads `anonymous`, so the account link shows the visitor signed out, and
+    everything else keeps what it showed. The one answer still applied is a
+    panel's public product read: no cart token, and none of the store's
+    cookies while the page and the store are different origins (it uses
+    fetch's default `same-origin` credentials). That is what a document the
+    navigation does not replace (a `204`, or a stopped navigation) looks like;
+    it works after a reload, and reloads if restored from the back-forward
+    cache. The rule covers the kit's background requests, applied answers and
+    token writes, not a navigation the visitor starts: signing in from the
+    account link still goes to the store's sign-in (how the page recovers),
+    and a cart action's reload is the other.
   - **A failed sign-out changes nothing on the page**, and the site shows the
     shopper that it failed. A rejection with an HTTP status means the store
     refused and the shopper is still signed in; one without (a network

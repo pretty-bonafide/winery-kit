@@ -768,14 +768,125 @@ describe('cartStore — a page that has signed out', () => {
     { id: 'L1', productId: 'p1', title: 'Wine', quantity: 1, unitPrice: 1000 },
   ]);
 
+  let reload: ReturnType<typeof vi.fn>;
+
   beforeEach(() => {
     resetPageSignOutForTests();
+    reload = vi.fn();
+    vi.spyOn(window.location, 'reload').mockImplementation(reload);
     cartStore.closeSidebar();
     cartStore.configure({ adapter: stubAdapter(), initialCart: null });
   });
 
   afterEach(() => {
     resetPageSignOutForTests();
+    vi.restoreAllMocks();
+  });
+
+  it('a reconfiguration after the sign-out changes nothing: promotions and the displayed cart stay, initialCart included', async () => {
+    const other = snapshot('other', [
+      { id: 'L9', productId: 'p9', title: 'Other', quantity: 4, unitPrice: 900 },
+    ]);
+    cartStore.configure({
+      adapter: stubAdapter({ getPromotions: async () => [FREE_SHIP] }),
+      initialCart: L1,
+    });
+    cartStore.openSidebar();
+    await flush();
+    expect(cartStore.getSnapshot().cart?.promotions).toEqual([FREE_SHIP]);
+    const before = cartStore.getSnapshot();
+    markPageSignedOut();
+
+    const later = stubAdapter({ getPromotions: vi.fn(async () => []) });
+    for (const options of [
+      { adapter: later },
+      { initialCart: other },
+      { initialCart: null },
+      { adapter: later, initialCart: other },
+    ]) {
+      cartStore.configure(options);
+      expect(cartStore.getSnapshot(), JSON.stringify(Object.keys(options))).toBe(before);
+    }
+    await flush();
+    expect(cartStore.getSnapshot()).toBe(before);
+    expect(later.getPromotions).not.toHaveBeenCalled();
+  });
+
+  it('a reconfiguration after the sign-out keeps a cart that is loading as loading', async () => {
+    const load = deferred<CartSnapshot>();
+    cartStore.configure({
+      adapter: stubAdapter({ getCart: () => load.promise }),
+      initialCart: null,
+    });
+    void cartStore.refresh();
+    expect(cartStore.getSnapshot().isLoading).toBe(true);
+    const before = cartStore.getSnapshot();
+    markPageSignedOut();
+
+    cartStore.configure({ adapter: stubAdapter(), initialCart: L1 });
+
+    expect(cartStore.getSnapshot()).toBe(before);
+    expect(cartStore.getSnapshot().isLoading).toBe(true);
+    load.resolve(L1);
+    await flush();
+    expect(cartStore.getSnapshot()).toBe(before);
+  });
+
+  it('a reconfiguration after the sign-out keeps a checkout under way as under way', async () => {
+    const write = deferred<CartSnapshot>();
+    cartStore.configure({
+      adapter: stubAdapter({ updateItem: () => write.promise }),
+      initialCart: L1,
+    });
+    void cartStore.updateItem('L1', 2);
+    const checkout = cartStore.checkout().catch((error: unknown) => error);
+    await flush();
+    expect(cartStore.getSnapshot().isMutating).toBe(true);
+    const before = cartStore.getSnapshot();
+    markPageSignedOut();
+
+    cartStore.configure({ adapter: stubAdapter() });
+
+    expect(cartStore.getSnapshot()).toBe(before);
+    expect(cartStore.getSnapshot().isMutating).toBe(true);
+    write.resolve(L1);
+    expect(await checkout).toMatchObject({ code: 'signed_out' });
+  });
+
+  it('each cart action the visitor starts after the sign-out reloads the page once, however often, and still rejects', async () => {
+    const actions = {
+      addItem: () => cartStore.addItem(cab),
+      updateItem: () => cartStore.updateItem('L1', 3),
+      removeItem: () => cartStore.removeItem('L1'),
+      checkout: () => cartStore.checkout(),
+    };
+    for (const [name, act] of Object.entries(actions)) {
+      // Each action on its own fresh page.
+      resetPageSignOutForTests();
+      reload.mockClear();
+      cartStore.configure({ adapter: stubAdapter(), initialCart: L1 });
+      markPageSignedOut();
+
+      for (let click = 0; click < 3; click += 1) {
+        await expect(act(), name).rejects.toMatchObject({ code: 'signed_out' });
+      }
+      expect(reload, name).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('a refresh, an opened sheet or a pg:cart-refresh after the sign-out does not reload', async () => {
+    cartStore.configure({
+      adapter: stubAdapter({ getCart: async () => L1, getPromotions: async () => [] }),
+      initialCart: null,
+    });
+    markPageSignedOut();
+
+    await cartStore.refresh();
+    cartStore.openSidebar();
+    window.dispatchEvent(new Event('pg:cart-refresh'));
+    await flushDebouncedCartWork();
+
+    expect(reload).not.toHaveBeenCalled();
   });
 
   it('a refresh after the sign-out reads nothing and keeps the displayed cart', async () => {

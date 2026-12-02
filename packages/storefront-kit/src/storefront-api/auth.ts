@@ -59,6 +59,9 @@ export function createStorefrontAuthClient(
     return url.toString();
   }
 
+  // A navigation the visitor starts, not a background request: allowed on a
+  // page that has signed out (page-sign-out.ts), where it is how the page's
+  // account link recovers.
   function startLogin(returnTo: string) {
     window.location.assign(createLoginUrl(returnTo));
   }

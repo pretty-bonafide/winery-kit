@@ -23,7 +23,7 @@ import { createLocalStorageCartTokenStorage } from '../cart/storefront-api-cart-
 import { TOUCH_QUERY_PARAMS } from '../utm/core.js';
 import { type AuthenticatedCustomerSession, createStorefrontAuthClient } from './auth.js';
 import type { StorefrontApiConfig } from './config.js';
-import { hasPageSignedOut, markPageSignedOut } from './page-sign-out.js';
+import { hasPageSignedOut, markPageSignedOut, onPageSignedOut } from './page-sign-out.js';
 
 /** How long the page's session read may take before it is `unknown`. Bounds
  * how long a buy button waits on the sign-in. A sign-out has the same
@@ -100,16 +100,20 @@ export interface CustomerSessionStore {
    * http(s) URL on the page's own origin. */
   createSignInUrl(returnTo?: string): string;
   /** Visits the store's sign-in, returning to `returnTo` (default: the
-   * current page). Throws, and visits nothing, as `createSignInUrl` does. */
+   * current page). Throws, and visits nothing, as `createSignInUrl` does.
+   * Allowed on a page that has signed out: it is the visitor leaving the page,
+   * not a background request, and it is how the page's account link recovers. */
   signIn(returnTo?: string): void;
   /** Ends the sign-in on the store (`POST /auth/logout`, one request,
    * redirects not followed, `CUSTOMER_SESSION_DEADLINE_MS` to answer). On the
    * endpoint's own 2xx the page has signed out: from that moment until it
    * unloads it sends nothing further and applies nothing still in flight (no
-   * session, purchase-context, product-card or cart request; page-sign-out.ts).
-   * Then it removes this storefront's cart token from storage (under
-   * `tokenStorageKey`, and from the `tokenStorage` of every cart adapter
-   * created on this page), publishes `anonymous`, reloads the page (or goes to
+   * session, purchase-context, product-card or cart request; page-sign-out.ts),
+   * and every session store on the page, this one and any other created with
+   * `createCustomerSessionStore()`, publishes `anonymous`. Then it removes this
+   * storefront's cart token from storage (under `tokenStorageKey`, and from the
+   * `tokenStorage` of every cart adapter created on this page), reloads the
+   * page (or goes to
    * `redirectTo`), and resolves once that navigation has started. A document
    * the navigation does not replace (the target answers 204, or the visitor
    * stops it) reads `anonymous` here, keeps everything else as it showed it,
@@ -249,6 +253,13 @@ export function createCustomerSessionStore(
     }
   }
 
+  // A sign-out through any session store on this page, this one or another,
+  // signs the page out for all of them: each publishes `anonymous` at that
+  // moment (page-sign-out.ts tells every instance).
+  onPageSignedOut(() => {
+    if (state !== signedOutState) publish(signedOutState);
+  });
+
   function requireConfig(action: string) {
     if (!config) throw new Error(`customerSessionStore: configure() must run before ${action}.`);
     return config;
@@ -356,7 +367,8 @@ export function createCustomerSessionStore(
         await endSignInOnStore(storefrontApi, fetcher);
         // The sign-in is over. From this moment until the document unloads,
         // the page sends nothing further, applies nothing still in flight and
-        // writes no cart token (page-sign-out.ts).
+        // writes no cart token (page-sign-out.ts). Every session store on the
+        // page, this one included, publishes `anonymous` now.
         markPageSignedOut();
       }
       // This storefront's token goes now (under its key, and from the storage
@@ -376,8 +388,9 @@ export function createCustomerSessionStore(
         });
       }
       // A subscriber that throws stops nothing (`publish` isolates each one):
-      // the page still reloads or navigates.
-      publish(signedOutState);
+      // the page still reloads or navigates. Usually already published at the
+      // moment the page signed out (above).
+      if (state !== signedOutState) publish(signedOutState);
       if (target === null) {
         location.reload();
         return;

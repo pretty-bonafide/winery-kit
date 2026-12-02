@@ -364,15 +364,30 @@ nowhere else: a page on a preview host on another domain, a `*.workers.dev` fall
 - **A page that has signed out sends nothing further and shows nothing new until it
   reloads.** From the store's 2xx until the document unloads, the kit sends no request
   that carries the store's cookies or the cart token (no session read, purchase-context
-  read, product-card read or cart request), no answer still in flight changes anything,
-  and no cart token is written back to storage. A cart write or checkout rejects with
-  `CartRequestError` code `signed_out`; a read keeps what is shown. The account link shows
-  the visitor signed out; everything else keeps what it showed. This matters for a
-  document the navigation does not replace (the target answers `204`, or the visitor stops
-  it): it works again after a reload, and it reloads if it is restored from the
-  back-forward cache. Calling `signOut()` again on it sends nothing and reloads or
-  navigates again. It is one in-memory fact on the page, set at the 2xx and never cleared,
-  that every kit store honours; it tracks nothing across page loads or tabs.
+  read, product-card read or cart request), no answer to one of those still in flight
+  changes anything, and the kit leaves cart token storage alone: no token is written back
+  (the exported `createLocalStorageCartTokenStorage()` drops its writes too), and a late
+  `404` or rejected-token `401` to a cart request clears nothing, since another tab may
+  have saved a new cart's token under the same key. A cart write or checkout the visitor
+  starts (an add, a quantity change, a removal, checkout) reloads the page for them, once,
+  and rejects with `CartRequestError` code `signed_out`; a refresh, a quote or any other
+  background call keeps what is shown and does not reload, and a `CartRuntime` remount or
+  configuration change changes nothing. Every session store on the page, the shared one
+  and any made with `createCustomerSessionStore()`, reads `anonymous` from that moment,
+  so the account link shows the visitor signed out; everything else keeps what it showed.
+  The one answer still applied is the public product read a panel makes on mount: it
+  carries no cart token and, when the page and the store are different origins (the
+  documented setup), none of the store's cookies (it uses fetch's default
+  `credentials: 'same-origin'`, so a page served from the store's own origin would send
+  them). This matters for a document the navigation does not replace (the target answers
+  `204`, or the visitor stops it): it works again after a reload, and it reloads if it is
+  restored from the back-forward cache. Calling `signOut()` again on it sends nothing and
+  reloads or navigates again. It is one in-memory fact on the page, set at the 2xx and
+  never cleared, that every kit store honours; it tracks nothing across page loads or
+  tabs. Its scope is the kit's background requests, applied answers and token writes. A
+  navigation the visitor starts is not one of them: signing in from the account link
+  (`signIn()`, or the auth client's `startLogin()`) goes to the store's sign-in as usual,
+  and is how the page recovers; the reload a cart action starts is the other.
 - **A site-supplied `tokenStorage` must not throw from its clear.** If one does, the
   sign-out still completes and the error is reported (`console.error`), but that storage
   may keep the token, and the next page load can read the cart it names.
@@ -401,7 +416,9 @@ own HttpOnly cookie, with `/api/auth/*` and `/api/store/*` routes and the store'
 as `PRIVATE_PG_SECRET`. That is not how a site is built any more; it is documented here only
 because those sites still run it. Their props keep 0.7.2's behaviour exactly: `CartRuntime`
 given `customerContextApi` sends cart requests with `credentials: 'omit'`; a panel given
-`session` or `customerContextApi` never reads the store's session. `customerContextApi` on
+`session` never reads the store's session, and a panel given `customerContextApi` without
+`session` reads none on the retail lens but, on the allocation lens, still reads its own
+platform session from the store (as 0.7.1 did; below). `customerContextApi` on
 `CartRuntime` is the only switch for the cart: the runtime cannot see a panel's props, so
 a site that passes only `session` to its panels sends cart requests with the store's
 cookies, and the page logs one `console.warn` naming the fix. The kit's `customer-auth`

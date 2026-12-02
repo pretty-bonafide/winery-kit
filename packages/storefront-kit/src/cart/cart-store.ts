@@ -1,7 +1,7 @@
 import { hasPageSignedOut } from '../storefront-api/page-sign-out.js';
 import { appendUtmToUrl } from '../utm/core.js';
 import { readStoredUtm } from '../utm/storage.js';
-import { refuseCartAfterSignOut, signedOutCartError } from './cart-token-sign-out.js';
+import { refuseCartAfterSignOut, signedOutCartAction } from './cart-token-sign-out.js';
 import type {
   AddToCartInput,
   CartAdapter,
@@ -123,9 +123,11 @@ const removedLineSnapshots = new Map<string, CartLine>();
 // --- A page that has signed out -----------------------------------------------
 // Once this page has signed out (storefront-api/page-sign-out.ts) the store
 // asks the adapter nothing and applies nothing an adapter answers: a refresh
-// keeps the displayed cart, a write or checkout rejects with `signed_out` and
-// changes nothing, and a write, read or quote still in flight is dropped where
-// it lands. The displayed cart stays as it was until the page reloads.
+// keeps the displayed cart, a reconfiguration changes nothing, a write or
+// checkout the visitor starts reloads the page (once per document) and rejects
+// with `signed_out`, changing nothing, and a write, read or quote still in
+// flight is dropped where it lands. A refresh, a quote or any background call
+// never reloads. The displayed cart stays as it was until the page reloads.
 
 // --- Lazy promotion quote -----------------------------------------------------
 // Order promotions come from a separate quote read that only the open cart
@@ -473,6 +475,10 @@ async function waitForWritableCart() {
 
 export const cartStore = {
   configure(options: ConfigureCartStoreOptions) {
+    // A page that has signed out keeps what it shows: a `CartRuntime` remount
+    // or a config change after the sign-out changes nothing (no new adapter,
+    // no reset of promotions, loading or mutation state, no `initialCart`).
+    if (hasPageSignedOut()) return;
     if (options.adapter) {
       adapter = options.adapter;
       adapterVersion += 1;
@@ -566,8 +572,8 @@ export const cartStore = {
   },
 
   addItem(input: AddToCartInput) {
+    if (hasPageSignedOut()) return Promise.reject(signedOutCartAction());
     if (!state.isConfigured) return Promise.reject(cartNotReadyError());
-    if (hasPageSignedOut()) return Promise.reject(signedOutCartError());
     seeded = true;
     bumpCartGeneration();
     setState({ cart: applyAddItem(currentCart(), input), error: null, isSidebarOpen: true });
@@ -586,8 +592,8 @@ export const cartStore = {
   },
 
   updateItem(lineId: string, quantity: number) {
+    if (hasPageSignedOut()) return Promise.reject(signedOutCartAction());
     if (!state.isConfigured) return Promise.reject(cartNotReadyError());
-    if (hasPageSignedOut()) return Promise.reject(signedOutCartError());
     seeded = true;
     failedLineErrors.delete(lineId);
     bumpCartGeneration();
@@ -599,8 +605,8 @@ export const cartStore = {
   },
 
   removeItem(lineId: string) {
+    if (hasPageSignedOut()) return Promise.reject(signedOutCartAction());
     if (!state.isConfigured) return Promise.reject(cartNotReadyError());
-    if (hasPageSignedOut()) return Promise.reject(signedOutCartError());
     seeded = true;
     const line = currentCart().lines.find((cartLine) => cartLine.id === lineId);
     if (line) removedLineSnapshots.set(lineId, line);
@@ -617,8 +623,8 @@ export const cartStore = {
   },
 
   async checkout() {
+    if (hasPageSignedOut()) throw signedOutCartAction();
     if (!state.isConfigured) throw cartNotReadyError();
-    refuseCartAfterSignOut();
     beginCheckout();
     try {
       await waitForWritableCart();

@@ -502,13 +502,24 @@ export function AccountLink({ storefrontApi }) {
 - **A page that has signed out sends nothing further and shows nothing new until it
   reloads.** From the 2xx until the document unloads, no kit request carrying the store's
   cookies or the cart token is sent (session, purchase context, product cards, cart), no
-  answer still in flight changes anything, and no cart token is written back. A cart
-  write or checkout rejects with `CartRequestError` code `signed_out`; a read keeps what
-  is shown. `useCustomerSession()` reads `anonymous`; everything else keeps what it showed.
-  That is what a document the navigation does not replace (the target answers `204`, or
-  the visitor stops it) looks like: it works again after a reload, and reloads if it is
+  answer to one still in flight changes anything, and the kit leaves cart token storage
+  alone: nothing is written back (`createLocalStorageCartTokenStorage()` drops its writes
+  too), and a late `404` or rejected-token `401` clears nothing another tab has saved. A
+  cart write or checkout the visitor starts reloads the page for them, once, and rejects
+  with `CartRequestError` code `signed_out`; a refresh, a quote or any other background
+  call keeps what is shown without reloading, and a `CartRuntime` remount changes
+  nothing. Every session store on the page (`useCustomerSession()`, and any made with
+  `createCustomerSessionStore()`) reads `anonymous`; everything else keeps what it
+  showed. The one answer still applied is a panel's public product read, which carries
+  no cart token and, with the page and the store on different origins as documented,
+  none of the store's cookies (it uses fetch's default `same-origin` credentials). That
+  is what a document the navigation does not replace (the target answers `204`, or the
+  visitor stops it) looks like: it works again after a reload, and reloads if it is
   restored from the back-forward cache. `signOut()` again on it sends nothing and reloads
-  or navigates again.
+  or navigates again. The rule covers the kit's background requests, applied answers and
+  token writes; a navigation the visitor starts is not one, so `signIn()` (and
+  `startLogin()`) still goes to the store's sign-in, which is how the account link
+  recovers, and a cart action's reload is the other.
 - **A `tokenStorage` the site supplies must not throw from `clearCartToken()`.** If it
   does, the sign-out still completes and the error is logged, but that storage may keep
   the token.
@@ -536,7 +547,10 @@ export function AccountLink({ storefrontApi }) {
 - **0.7.x sites** (own `/api/auth/*` and `/api/store/*`, `PRIVATE_PG_SECRET`) keep
   working: `customerContextApi` on `CartRuntime` keeps cart requests at
   `credentials: 'omit'`, and `session` / `customerContextApi` on a panel keep 0.7.2's
-  behaviour; neither reads the store's session. **`customerContextApi` on `CartRuntime` is
+  behaviour: a panel given `session` reads no store session, and one given
+  `customerContextApi` without `session` reads none on the retail lens but still reads
+  its own platform session from the store on the allocation lens, as 0.7.1 did.
+  **`customerContextApi` on `CartRuntime` is
   the only switch for the cart**: the runtime cannot see a panel's props, so a 0.7.x site
   that passes only `session` to its panels sends cart requests with cookies, and the page
   logs one `console.warn` naming the fix. The `customer-auth` exports are deprecated.

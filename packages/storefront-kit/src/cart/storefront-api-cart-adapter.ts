@@ -1,4 +1,5 @@
 import type { z } from 'zod';
+import { hasPageSignedOut } from '../storefront-api/page-sign-out.js';
 import { guardCartTokenStorage, refuseCartAfterSignOut } from './cart-token-sign-out.js';
 import type {
   AddToCartInput,
@@ -45,6 +46,10 @@ interface StorefrontRequestOptions {
   signal?: AbortSignal;
 }
 
+/** The cart token in local storage under `key`. Once this page has signed out
+ * (storefront-api/page-sign-out.ts) `setCartToken` writes nothing: a token
+ * written then would name the signed-out customer's cart on the next page
+ * load. Reads and clears are unchanged (the sign-out clears through it). */
 export function createLocalStorageCartTokenStorage(
   key = DEFAULT_CART_TOKEN_STORAGE_KEY,
 ): CartTokenStorage {
@@ -54,7 +59,7 @@ export function createLocalStorageCartTokenStorage(
       return window.localStorage.getItem(key);
     },
     setCartToken(token: string) {
-      if (typeof window === 'undefined') return;
+      if (typeof window === 'undefined' || hasPageSignedOut()) return;
       window.localStorage.setItem(key, token);
     },
     clearCartToken() {
@@ -88,8 +93,11 @@ export function createStorefrontApiCartAdapter(
     refuseCartAfterSignOut();
     return fetcher(input, init);
   };
-  // Every token write goes through the sign-out guard: once the store confirmed
-  // a sign-out on this page, a late write (a held `POST /carts`) is dropped.
+  // Every token read, write and clear goes through the sign-out guard: once the
+  // store confirmed a sign-out on this page, the adapter leaves the storage
+  // alone. A late write (a held `POST /carts`) is dropped, and so is a late
+  // clear (the 404 and rejected-token recoveries below), which could otherwise
+  // remove a token another tab has since saved under the same key.
   const tokenStorage = guardCartTokenStorage(
     options.tokenStorage ?? createLocalStorageCartTokenStorage(options.tokenStorageKey),
   );
