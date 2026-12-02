@@ -500,8 +500,9 @@ const pair = planCartAdd({
   `<product> — <variation title>` ("2022 Syrah — Magnum"), else the product
   name, with a configured candidate's bottles as units × its bottles per unit.
   The product read carries no unit, so a wine the platform names by its unit
-  (`<product> <unitName>`) is captioned by its title until the cart is read
-  again.
+  (`<product> <unitName>`) is captioned by its title until the add is answered:
+  the platform's caption then replaces the kit's (since 0.10.0; one the
+  platform's line lacks keeps the kit's).
 - **The line's title is the seed's** (CMS) for every kind, and its image the
   store's, else the seed's.
 

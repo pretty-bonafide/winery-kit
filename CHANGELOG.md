@@ -44,6 +44,7 @@ details. Nothing a site compiles against is removed.
 
 - **`buildStorefrontCartProduct` and `resolveCartProduct`** give no add (`null`) for a gift card, a configured bundle or a product not sold here. Before, they gave a plain variation add, which the platform refuses (`gift_card_requires_gift_line`, `configuration_required`).
 - **A fixed bundle's add** carries its wines, so its line is captioned as soon as it is added, not when the platform answers.
+- **The platform owns a bundle line's caption once the add is answered.** The cart store replaces the caption an add showed with the components of the line the platform wrote (before, it only filled a line that had none). A platform line without components keeps the add's caption.
 - **`usePurchaseAction` takes any `CartAddInput`.** A product add behaves as before.
   - A configured bundle's `quantityInCart` counts the line with its choice.
   - A gift card is never in the cart.
@@ -57,7 +58,8 @@ details. Nothing a site compiles against is removed.
 - **must**, only if the site's code needs it: code that reads `UsePurchaseActionOptions.input` as an `AddToCartInput` narrows on `kind` first.
 - **notice**
   - A card or panel on a gift-card, configured-bundle or not-sold-here product now shows UNAVAILABLE (a card) or `degraded` (a panel) before any click, where its add used to fail at the platform. Use `planCardPurchase` to link the card to the product page, and `usePurchasePanel().purchase` to show the page's own form.
-  - A fixed bundle's cart line shows its `Includes:` caption at once. Its names are composed from the product read (`<product> — <variation title>`, else the product name). A wine the platform names by its unit (`<product> <unitName>`) reads differently until the next cart read, since the product read carries no unit.
+  - A fixed bundle's cart line shows its `Includes:` caption at once. Its names are composed from the product read (`<product> — <variation title>`, else the product name). A wine the platform names by its unit (`<product> <unitName>`) reads differently for a moment, since the product read carries no unit, and takes the platform's name when the add is answered.
+  - A configured bundle's caption, including one a site passed in `display.components`, is replaced by the platform's when the add is answered.
   - `product_viewed` on a gift-card panel reports no `price_cents` (it reported the default variation's price, e.g. maha's 2500).
   - A product card on a gift card, a configured bundle or a product not sold here that builds its input with `buildStorefrontCartProduct` now gets `null` and reports no `product_viewed` (it reported one with the default variation's price). Pass `planCardPurchase(...).viewedProduct` to `usePurchaseAction` to keep it.
   - A panel for a product not sold here shows `degraded` and may show a verified alternative wine (it was `purchasable`, with an add the platform refused).

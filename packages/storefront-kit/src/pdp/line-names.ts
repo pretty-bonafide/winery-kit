@@ -10,8 +10,8 @@ export const LINE_NAME_SEPARATOR = ' — ';
  * variation's title: `<product> — <title>` ("Syrah — Magnum"), or the product
  * name alone when the variation has no title. The product read does not carry
  * a variation's unit, so a row the platform names by its unit
- * (`<product> <unitName>`) is captioned by its title until the cart read
- * returns. */
+ * (`<product> <unitName>`) is captioned by its title until the add is
+ * answered and the cart store takes the platform's caption. */
 export function bundleComponentTitle(productName: string, variationTitle: string | null): string {
   const name = productName.trim();
   const title = variationTitle?.trim() ?? '';

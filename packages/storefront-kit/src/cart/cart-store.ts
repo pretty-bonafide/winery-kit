@@ -12,6 +12,7 @@ import type {
   CartAddResult,
   CartErrorPayload,
   CartLine,
+  CartLineComponent,
   CartPromotionView,
   CartSnapshot,
 } from './cart-types.js';
@@ -332,18 +333,24 @@ function serverIdFor(localId: string): string | null {
 
 /** Learn the real server id for a just-added line from the add response, so
  * later edits (and checkout) target the right line. The displayed line keeps
- * its local quantity and price and gains only what the add could not know:
- * what a bundle holds. */
+ * its local quantity and price and takes only what the platform owns: what a
+ * bundle holds, as the platform names it. */
 function adoptServerLineId(optId: string, input: CartAddInput, serverCart: CartAddResult) {
   const serverLine = findAddedServerLine(input, serverCart);
   if (!serverLine) return false;
   serverLineIds.set(optId, serverLine.id);
   optimisticInputs.delete(optId);
-  // Fills a displayed line that has no caption yet and never replaces one, so
-  // a response that arrives late cannot change what the cart already shows.
+  // The platform owns the caption once it answers: its components replace the
+  // ones the add guessed from the product read (whose names can differ, e.g. a
+  // wine named by its unit). A server line without components keeps the
+  // displayed caption. Only the line this add wrote, while it is still shown:
+  // an answer after a reset or a newer cart read changes nothing.
   const { components } = serverLine;
   const { cart } = state;
-  if (components && cart?.lines.some((line) => line.id === optId && !line.components)) {
+  if (
+    components &&
+    cart?.lines.some((line) => line.id === optId && !sameComponents(line.components, components))
+  ) {
     setState({
       cart: {
         ...cart,
@@ -354,6 +361,19 @@ function adoptServerLineId(optId: string, input: CartAddInput, serverCart: CartA
   // Flush edits that were queued against the not-yet-acknowledged line.
   if (pendingQuantity.has(optId)) void drainLine(optId);
   return true;
+}
+
+function sameComponents(
+  a: readonly CartLineComponent[] | undefined,
+  b: readonly CartLineComponent[],
+): boolean {
+  return (
+    a !== undefined &&
+    a.length === b.length &&
+    a.every(
+      (entry, index) => entry.title === b[index]?.title && entry.quantity === b[index]?.quantity,
+    )
+  );
 }
 
 /** The server line an add wrote. A product add finds its variation's line, as

@@ -319,7 +319,9 @@ test suites) and `winery-kit/packages/winery-ui` (PurchasePanel compound API);
 - Quantity update and line removal mutate via the adapter and re-render from the returned snapshot.
 - A bundle line shows `Includes: <wine> × <count per bundle> · …` under its name
   (`CartLine.components`, `bundleIncludesCaption`); a site rewords it with the sidebar's
-  `includesCaption` prop. Its stepper and Remove act on the bundle line like any other.
+  `includesCaption` prop. An add may caption it at once from the product read; once the
+  add is answered the platform's caption replaces it (one the platform's line lacks keeps
+  the add's). Its stepper and Remove act on the bundle line like any other.
   A configured bundle is captioned the same way, with the chosen wines.
 - A gift-card line (`giftCard`, `quantityFixed`) has Remove and no quantity stepper, and
   shows `For <recipient email>` under its name when the card has one (`recipientCaption`
