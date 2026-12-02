@@ -5,6 +5,13 @@
 take it: **must** (it will not compile, or it breaks), **notice** (it behaves
 differently with no code change) and **may** (opt-in).
 
+## 0.9.1
+
+- **notice:** the cart sidebar's footer labels the amount "Subtotal" instead of
+  counting "N bottles". The count summed line quantities, so a two-bottle bundle
+  counted as 1 and a gift card counted as a bottle. The wishlist split row still
+  counts requested bottles. No code change needed.
+
 ## 0.9.0
 
 Gift cards and configured (pick-your-own) bundles can be added to the cart,

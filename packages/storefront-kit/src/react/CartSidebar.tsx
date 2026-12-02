@@ -277,8 +277,8 @@ const STYLES = `
 .pgc-footer{padding:20px 24px;border-top:1px solid var(--pgc-border);background:var(--pgc-surface);display:flex;flex-direction:column;gap:16px;}
 .pgc-totals{display:flex;flex-direction:column;gap:8px;}
 .pgc-total-purchase{display:flex;align-items:center;gap:10px;}
-.pgc-total-count{font-size:13px;font-weight:600;color:var(--pgc-text-primary);}
-.pgc-total-count.is-empty,.pgc-total-sub.is-empty{color:var(--pgc-text-faint);}
+.pgc-total-sub-label{font-size:13px;font-weight:600;color:var(--pgc-text-primary);}
+.pgc-total-sub-label.is-empty,.pgc-total-sub.is-empty{color:var(--pgc-text-faint);}
 .pgc-total-sub{font-family:var(--pgc-font-display);font-size:20px;color:var(--pgc-text-primary);}
 .pgc-total-wishlist{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--pgc-text-muted);}
 .pgc-primary{width:100%;padding:16px 0;border:0;border-radius:var(--pgc-radius);background:var(--pgc-accent);color:var(--pgc-accent-text);font-family:var(--pgc-font-body);font-size:12px;font-weight:500;letter-spacing:3px;text-transform:uppercase;cursor:pointer;transition:opacity .15s;}
@@ -599,9 +599,9 @@ export function CartSidebarView({
         <footer className="pgc-footer">
           <div className="pgc-totals">
             <div className="pgc-total-purchase">
-              <span className={`pgc-total-count${isEmpty ? ' is-empty' : ''}`}>
-                {bottlesLabel(purchaseCount)}
-              </span>
+              {/* No count: a bundle or a gift card is one line but not one bottle, and the
+                  lines above already show what's in the cart. */}
+              <span className={`pgc-total-sub-label${isEmpty ? ' is-empty' : ''}`}>Subtotal</span>
               <span className={`pgc-total-sub${isEmpty ? ' is-empty' : ''}`}>
                 {formatUsdCents(purchaseSubtotal)}
               </span>
