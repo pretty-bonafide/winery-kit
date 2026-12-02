@@ -258,7 +258,34 @@ test suites) and `winery-kit/packages/winery-ui` (PurchasePanel compound API);
 
 **Cart contract** (normalized across adapters)
 - `CartSnapshot`: `{ id, currency: 'USD', itemCount, subtotal (cents), checkoutUrl, lines, updatedAt }`
-- `CartLine`: `{ id, productId, purchaseOptionId?, variantId?, sku?, title, quantity, unitPrice (cents), imageUrl?, components? }`
+- `CartLine`: `{ id, productId, purchaseOptionId?, variantId?, sku?, title, quantity, unitPrice (cents), imageUrl?, components?, giftCard?, configuration?, quantityFixed? }`
+- **Adds** (`CartAddInput`, tagged by `kind`): a product `{ kind?: 'product', productId, purchaseOptionId, quantity?, display? }`
+  (unchanged; `kind` may be left out), a gift card `{ kind: 'gift-card', productId, amountCents, recipientEmail, message?, productSlug?, display? }`,
+  and a configured bundle `{ kind: 'configured-bundle', productVariationId, choices, modifierIds?, expectedUnitPriceCents?, quantity?, productSlug?, display? }`.
+  Only send a gift-card or configured add for a product whose `GET /products/{slug}`
+  `purchase.kind` is `gift_card` or `configured_bundle` (the kit's `purchase.kind`
+  `gift-card` / `configured-bundle`). A configured bundle's `choices` come from
+  `resolveBundleChoices(purchase, picks)`, which matches the site's CMS picks to
+  candidates by product slug and refuses (never substitutes) a slug not offered or
+  offered twice, a group's units outside `minUnits`..`maxUnits`, or a candidate over
+  `candidateCap`; it also gives `expectedUnitPriceCents`. A gift card's amount is
+  checked with `checkGiftCardAmount(purchase, amountCents)`: an amount not in
+  `purchase.amountsCents` is refused, never swapped. The adapter mints a gift card's
+  `idempotencyKey` (a UUID) once per add and reuses it on every retry of that add.
+- **Gift cards in the cart read.** Until the platform's typed `lines` ship, a gift card
+  is an `items` entry with `issues: "gift_card"` (`kind: "catalog"`, or `"custom"` for a
+  card stored before amounts were variations), its recipient in `giftRecipientEmail`
+  and message in `giftMessage`, and `traits.quantityFixed: true`. The kit reads it as
+  `giftCard: { amountCents (its price), recipientEmail?, message? }` and
+  `quantityFixed: true`. The platform refuses any `PATCH` on it, `quantity: 0`
+  included (`quantity_fixed`): the line is removed with `DELETE`, and
+  `cartStore.updateItem(id, 0)` does that.
+- **Configured bundles in the cart read.** A configured bundle is a bundle item whose
+  `configurationKey` is not empty; its wines are component items whose `choice` holds
+  `chosenUnits`. The kit reads it as one captioned line, like a fixed bundle, with
+  `configuration: { choices: [{ candidateVariationId, units }], modifierIds }` rebuilt
+  from its components (empty `choices` when they cannot be read, which no add equals).
+  The same choice added again joins its line; a different choice is a new line.
 - **Bundles.** `GET /carts/current` returns a flat `items` list. A fixed bundle (a box of
   wines sold as one product) is ONE item with `parentItemId: null`, the bundle's own name,
   price and quantity, and a `components` array; each wine inside it also appears in `items`
@@ -276,6 +303,13 @@ test suites) and `winery-kit/packages/winery-ui` (PurchasePanel compound API);
 - A bundle line shows `Includes: <wine> × <count per bundle> · …` under its name
   (`CartLine.components`, `bundleIncludesCaption`); a site rewords it with the sidebar's
   `includesCaption` prop. Its stepper and Remove act on the bundle line like any other.
+  A configured bundle is captioned the same way, with the chosen wines.
+- A gift-card line (`giftCard`, `quantityFixed`) has Remove and no quantity stepper, and
+  shows `For <recipient email>` under its name when the card has one (`recipientCaption`
+  rewords it).
+- A gift-card or configured-bundle add shows its line at once and settles when the
+  platform answers. A refused one is taken back off the cart (the line goes, or returns to
+  its quantity before the add) and the platform's message shows as the cart error.
 - Errors render inline in the sidebar (typed error payload, see §9); recoverable errors keep
   buttons enabled for retry.
 
@@ -528,7 +562,10 @@ exports stay, each marked `@deprecated`. The 0.7.x flow, for those sites:
 POST   /carts                        create anonymous cart → { cartToken, draftId }
 GET    /carts/current                read cart (X-Cart-Token); flat `items`, bundle wines are
                                      `kind: "component"` items under their bundle (see §5)
-POST   /carts/current/items          add { productVariationId, quantity }
+POST   /carts/current/items          add { productVariationId, quantity }; a configured bundle adds
+                                     configuration { choices, modifierIds } + expectedUnitPriceCents;
+                                     a gift card is { kind: "gift_card", productId, amountCents,
+                                     recipientEmail, message?, idempotencyKey } → { itemId, … }
 PATCH  /carts/current/items/:id      update { quantity }
 DELETE /carts/current/items/:id      remove line (a component item answers 400
                                      `component_line_fixed`; the kit never targets one)
@@ -564,9 +601,20 @@ POST   /auth/token                   0.7.x sites: code exchange + refresh (site 
 | `data.reason: exceeds_limit` (carries `data.quantityLimit`) | `allocation_exceeded` |
 | `data.reason: insufficient_stock` or `out_of_stock` | `item_unavailable` |
 | `data.reason: invalid_request` | `invalid_quantity` |
-| `data.reason: component_line_fixed` (PATCH/DELETE on a bundle's component item) | not mapped: the kit only holds the bundle line, so it never sends this; if it arrives, the platform's message ("Change or remove the bundle instead.") shows verbatim |
+| `data.reason: invalid_input` (carries `data.issues`) | `invalid_input` |
+| `data.reason: not_offered` (carries `data.cause`) | `item_unavailable` |
+| `data.reason: price_changed` (carries `data.unitPriceCents`) | `price_changed` |
+| `data.reason: configuration_required` or `configuration_refused` (carries `data.refusal`) | `configuration_refused` |
+| `data.reason: gift_card_not_found`, `gift_card_amount_not_offered`, `gift_card_requires_gift_line` or `idempotency_key_reused` | `gift_card_refused` |
+| `data.reason: quantity_fixed` (a gift card) | `quantity_fixed` |
+| `data.reason: component_line_fixed` (PATCH/DELETE on a bundle's component item) | `quantity_fixed`: the kit only holds the bundle line, so it never sends this; if it arrives, the platform's message ("Change or remove the bundle instead.") shows verbatim |
 | checkout 4xx / validation failure | `checkout_unavailable` |
 | network/other | `cart_request_failed` |
+
+Every refused cart write (400, the 403 `restricted`, the 409 checkout lock) also carries
+`refusal` on the error payload: a `CartRefusal` tagged by the platform's `data.reason`
+with that reason's data (`unrecognized` for one the kit does not know, never a guess).
+The message shown is always the platform's `message`, as given.
 
 4xx bodies carry a machine-readable `data.reason` — map it exactly (table above); a
 message-substring fallback (stock/quantity/limit keywords) is retained only for

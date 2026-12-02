@@ -87,6 +87,7 @@ The documentation model is layered:
 - `docs/winery-store-requirements.md` — canonical commerce contract.
 - `docs/documentation-strategy.md` — docs lifecycle and ownership rules.
 - `docs/releasing.md` — cutting releases and installing them in a site.
+- `CHANGELOG.md` — what each release changes, and what a site must do to take it.
 
 ## Storybook
 
@@ -103,7 +104,7 @@ pnpm build-storybook  # static build → storybook-static/ (gitignored)
 
 Stories live outside `src/` (in `stories/`) so they're never compiled into
 `dist`. `CartSidebar.stories.tsx` covers every state (empty, discounted,
-wishlist mix, wishlist-only, bundle, processing, error) and renders the pure
+wishlist mix, wishlist-only, bundle, gift card and configured bundle, processing, error) and renders the pure
 `CartSidebarView`, so no cart store is needed. Flip the `themeName` control — or
 open a `Theme…` story — to preview any state across the reference themes in
 `src/react/cart-sidebar-example-themes.ts` (`noir`, `cellar`, `terracotta`,
@@ -414,6 +415,83 @@ What changes in the data (check charts and filters):
   and nothing new is forwarded to the store.
 - `checkout_started` is now sent at once (with `store_link_clicked`) instead of
   in the next batch, so fewer are lost to the checkout navigation.
+
+## Gift cards and configured bundles
+
+Since 0.9.0 the cart takes three kinds of add, tagged by `kind`
+(`CartAddInput`): a product (`kind` may be left out, so every 0.8 add is
+unchanged), a gift card, and a configured (pick-your-own) bundle. The product
+detail read says which a product takes: `fetchStorefrontProductBySlug` returns
+`purchase`, one of `product`, `fixed-bundle`, `configured-bundle`, `gift-card`
+or `not-sold-here`. Send a gift-card or configured add only for a product whose
+`purchase.kind` says so.
+
+```tsx
+import { checkGiftCardAmount, resolveBundleChoices } from '@pretty-good/storefront-kit/cart';
+import { useAddToCart } from '@pretty-good/storefront-kit/react';
+import { fetchStorefrontProductBySlug } from '@pretty-good/storefront-kit/storefront-api';
+
+const { addToCart, error, status } = useAddToCart();
+
+// A configured bundle. `picks` come from the CMS: each wine's storefront slug
+// (the join key) and how many units. Matched by slug, never substituted.
+const pack = await fetchStorefrontProductBySlug('2026-holiday-pack', storefrontApi);
+if (pack?.purchase?.kind === 'configured-bundle') {
+  const result = resolveBundleChoices(pack.purchase, [
+    { productSlug: '2023-among-the-ranks', units: 1 },
+    { productSlug: '2023-hermosillo', units: 1 },
+  ]);
+  if (!result.ok) showPickProblem(result.refusal); // the site's own message
+  else
+    await addToCart({
+      kind: 'configured-bundle',
+      productVariationId: pack.variations[0].id,
+      productSlug: pack.slug,
+      choices: result.choices,
+      expectedUnitPriceCents: result.expectedUnitPriceCents,
+      display: { title: pack.name, unitPrice: result.expectedUnitPriceCents },
+    });
+}
+
+// A gift card. The amount is CMS content, checked against what the product sells.
+const card = await fetchStorefrontProductBySlug('gift-card', storefrontApi);
+if (card?.purchase?.kind === 'gift-card') {
+  const amount = checkGiftCardAmount(card.purchase, 10000);
+  if (amount.ok)
+    await addToCart({
+      kind: 'gift-card',
+      productId: card.id, // the platform id, not the slug
+      productSlug: card.slug,
+      amountCents: amount.amountCents,
+      recipientEmail,
+      message, // optional, 1 to purchase.messageMaxLength characters
+    });
+}
+// `error` (a CartErrorPayload) carries `refusal` and the platform's `message`.
+```
+
+- **Refusals are typed and the message is the platform's.** A refused add
+  rejects with a `CartRequestError` whose `refusal` is a `CartRefusal` tagged by
+  the platform's `data.reason` (`configuration_refused` carries the group and
+  candidate, `price_changed` the price the line would be charged now,
+  `invalid_input` the field issues, and so on; `unrecognized` for a reason the kit
+  does not know yet). Show `message` as given: it is written for the shopper.
+- **A gift-card or configured add settles when the platform answers.** The line
+  appears at once; the promise (and `useAddToCart`'s `status`) waits for the
+  write, and a refused add is taken back off the cart before it rejects. A
+  product add still resolves at once, as before.
+- **Gift cards.** Each add is one new card on its own line. The adapter mints the
+  platform's `idempotencyKey` once per add and sends it unchanged on every retry
+  of that add, so a retried add answers the same card. A gift-card line has
+  `giftCard: { amountCents, recipientEmail?, message? }` and `quantityFixed: true`;
+  the sidebar draws it remove-only, with `For <recipient>` under its name
+  (`recipientCaption` rewords it). `cartStore.updateItem` refuses any quantity but 0
+  (`quantity_fixed`) and turns 0 into a removal, because the platform refuses even
+  a `PATCH 0` on a card.
+- **Configured bundles** are one line captioned with the chosen wines, like a
+  fixed bundle, with `configuration: { choices, modifierIds }`. The same choice
+  added again joins its line, as on the platform; a different choice is its own
+  line.
 
 ## Standard cross-site conventions
 
