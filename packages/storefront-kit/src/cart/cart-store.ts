@@ -333,30 +333,47 @@ function serverIdFor(localId: string): string | null {
 
 /** Learn the real server id for a just-added line from the add response, so
  * later edits (and checkout) target the right line. The displayed line keeps
- * its local quantity and price and takes only what the platform owns: what a
- * bundle holds, as the platform names it. */
+ * its local quantity and price and takes only what the platform names: what a
+ * bundle holds, and a gift card's or configured bundle's title. */
 function adoptServerLineId(optId: string, input: CartAddInput, serverCart: CartAddResult) {
   const serverLine = findAddedServerLine(input, serverCart);
   if (!serverLine) return false;
   serverLineIds.set(optId, serverLine.id);
   optimisticInputs.delete(optId);
-  // The platform owns the caption once it answers: its components replace the
-  // ones the add guessed from the product read (whose names can differ, e.g. a
-  // wine named by its unit). A server line without components keeps the
-  // displayed caption. Only the line this add wrote, while it is still shown:
-  // an answer after a reset or a newer cart read changes nothing.
-  const { components } = serverLine;
+  // The platform owns what it names once it answers. Its components replace
+  // the caption the add guessed from the product read (whose names can differ,
+  // e.g. a wine named by its unit); a server line without components keeps the
+  // displayed caption. A gift card's or a configured bundle's title is the
+  // platform's too (the add titled it from the product read); a product line
+  // keeps its CMS title, as it always has. Only the line this add wrote, while
+  // it is still shown: an answer after a reset or a newer cart read changes
+  // nothing.
   const { cart } = state;
-  if (
-    components &&
-    cart?.lines.some((line) => line.id === optId && !sameComponents(line.components, components))
-  ) {
-    setState({
-      cart: {
-        ...cart,
-        lines: cart.lines.map((line) => (line.id === optId ? { ...line, components } : line)),
-      },
-    });
+  const shown = cart?.lines.find((line) => line.id === optId);
+  if (cart && shown) {
+    const { components } = serverLine;
+    const takesTitle =
+      (input.kind === 'gift-card' || input.kind === 'configured-bundle') &&
+      serverLine.title.trim() !== '' &&
+      serverLine.title !== shown.title;
+    const takesComponents =
+      components !== undefined && !sameComponents(shown.components, components);
+    if (takesTitle || takesComponents) {
+      setState({
+        cart: {
+          ...cart,
+          lines: cart.lines.map((line) =>
+            line.id === optId
+              ? {
+                  ...line,
+                  ...(takesTitle ? { title: serverLine.title } : {}),
+                  ...(takesComponents ? { components } : {}),
+                }
+              : line,
+          ),
+        },
+      });
+    }
   }
   // Flush edits that were queued against the not-yet-acknowledged line.
   if (pendingQuantity.has(optId)) void drainLine(optId);

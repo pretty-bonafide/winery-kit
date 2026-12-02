@@ -351,7 +351,7 @@ describe('planCartAdd: a configured bundle', () => {
         expectedUnitPriceCents: 12000,
         quantity: 1,
         display: {
-          title: 'Pick a Pair',
+          title: '2026 Holiday Pack',
           unitPrice: 12000,
           components: [
             { title: '2023 Among the Ranks', quantity: 1 },
@@ -460,7 +460,7 @@ describe('planCartAdd: a gift card', () => {
         amountCents: 20000,
         recipientEmail: 'friend@example.com',
         message: 'Happy holidays!',
-        display: { title: 'Paco Gift Card', imageUrl: 'https://cms.example/card.jpg' },
+        display: { title: 'Gift Card', imageUrl: 'https://cms.example/card.jpg' },
       },
     });
   });
@@ -479,9 +479,20 @@ describe('planCartAdd: a gift card', () => {
         productSlug: 'physical-gift-card',
         amountCents: 2500,
         recipientEmail: 'a@b.co',
-        display: { title: 'Gift Card', imageUrl: 'https://store.example/maha-card.jpg' },
+        display: { title: 'Physical Gift Card', imageUrl: 'https://store.example/maha-card.jpg' },
       },
     });
+  });
+
+  it("titles the line with the store's product name, as every cart read does", () => {
+    const named = planCartAdd({ seed: PACO_CARD_SEED, product: PACO_CARD, order });
+    expect(named.ok && named.input.display?.title).toBe('Gift Card');
+    const unnamed = planCartAdd({
+      seed: PACO_CARD_SEED,
+      product: { ...PACO_CARD, name: ' ' },
+      order,
+    });
+    expect(unnamed.ok && unnamed.input.display?.title).toBe('Paco Gift Card');
   });
 
   it('refuses an amount the card does not sell, never a near one', () => {

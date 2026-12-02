@@ -239,7 +239,7 @@ function planGiftCard(
       amountCents: order.amountCents,
       recipientEmail,
       ...(message === '' ? {} : { message }),
-      display: { title: seed.title, ...(imageUrl ? { imageUrl } : {}) },
+      display: { title: platformTitle(seed, product), ...(imageUrl ? { imageUrl } : {}) },
     },
   };
 }
@@ -270,7 +270,7 @@ function planConfiguredBundle(
       expectedUnitPriceCents: unitPrice,
       quantity: 1,
       display: {
-        title: seed.title,
+        title: platformTitle(seed, product),
         unitPrice,
         ...(imageUrl ? { imageUrl } : {}),
         ...(components.length > 0 ? { components } : {}),
@@ -301,6 +301,14 @@ function chosenComponents(
   return components.every((component) => component.title !== '' && component.quantity >= 1)
     ? components
     : [];
+}
+
+/** A gift card's or a configured bundle's line title: the platform names
+ * these lines by the product's own name (every cart read says so), so the add
+ * does too; the seed's title only when the product has none. A product or
+ * fixed bundle keeps the CMS title (`buildStorefrontCartProduct`). */
+function platformTitle(seed: CartProductSeed, product: StorefrontProduct): string {
+  return product.name.trim() === '' ? seed.title : product.name;
 }
 
 function mismatch(order: CartAddOrder, purchase: StorefrontPurchase | undefined): CartAddPlan {

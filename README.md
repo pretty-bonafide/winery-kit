@@ -503,8 +503,11 @@ const pair = planCartAdd({
   (`<product> <unitName>`) is captioned by its title until the add is answered:
   the platform's caption then replaces the kit's (since 0.10.0; one the
   platform's line lacks keeps the kit's).
-- **The line's title is the seed's** (CMS) for every kind, and its image the
-  store's, else the seed's.
+- **The line's title.** A product or fixed bundle keeps the seed's (CMS) title,
+  as before. A gift card or configured bundle is titled with the store's product
+  name (the seed's only when the product has none), because the platform names
+  those lines by it on every cart read; once the add is answered the line takes
+  the platform's title. The image is the store's, else the seed's.
 
 **A product card** asks `planCardPurchase(seed, product)` what its button does:
 `add` (a product, a fixed bundle: `input` is the add), `open-product-page` (a gift

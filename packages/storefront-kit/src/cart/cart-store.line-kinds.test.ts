@@ -140,6 +140,11 @@ describe('cartStore: gift cards', () => {
     await expect(second).resolves.toBeDefined();
     expect(addItem).toHaveBeenCalledTimes(2);
     expect(addItem.mock.calls[0]?.[0]).toEqual(GIFT);
+    // Settled, each line takes the title the platform gave it.
+    expect(cartStore.getSnapshot().cart?.lines.map((line) => line.title)).toEqual([
+      'Gift card — $50',
+      'Gift card — $50',
+    ]);
   });
 
   it('takes a refused card back off the cart and rejects with the platform refusal', async () => {

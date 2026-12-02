@@ -289,6 +289,9 @@ test suites) and `winery-kit/packages/winery-ui` (PurchasePanel compound API);
   `purchase`) whether to add, open the product page, or show it not sold, and passes its
   `viewedProduct` to `usePurchaseAction` so the card still reports `product_viewed`. A picker checks one choice group's `minUnits` / `maxUnits` / `candidateCap`
   with `canAddBundleUnit`, `maxBundleUnitsFor` and `isBundlePickComplete` (`/cart`).
+  A gift-card or configured-bundle line is titled with the store's product name (the
+  platform names it so on every cart read) and takes the platform's title once the add is
+  answered; product lines keep their CMS title.
 - **Gift cards in the cart read.** Until the platform's typed `lines` ship, a gift card
   is an `items` entry with `issues: "gift_card"` (`kind: "catalog"`, or `"custom"` for a
   card stored before amounts were variations), its recipient in `giftRecipientEmail`

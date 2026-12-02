@@ -191,6 +191,21 @@ describe('cartStore — local-first', () => {
     expect(line?.components).toEqual(serverComponents);
   });
 
+  it("keeps a product line's CMS title when the platform names it otherwise", async () => {
+    cartStore.configure({
+      adapter: stubAdapter({
+        addItem: async () =>
+          snapshot('cart', [{ ...serverCabCart.lines[0], title: '2022 Cabernet 750 mL bottle' }]),
+      }),
+      initialCart: EMPTY,
+    });
+
+    await cartStore.addItem(cab);
+    await flushDebouncedCartWork();
+
+    expect(cartStore.getSnapshot().cart?.lines[0]?.title).toBe('2022 Cabernet');
+  });
+
   it("keeps the add's caption when the platform's line has none", async () => {
     cartStore.configure({
       adapter: stubAdapter({ addItem: async () => serverCabCart }),
