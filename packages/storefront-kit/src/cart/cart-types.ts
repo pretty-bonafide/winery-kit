@@ -11,6 +11,17 @@ export type CartErrorCode =
   | 'price_changed'
   | 'allocation_exceeded'
   | 'authentication_required'
+  /** The platform refused a configured bundle's choice (`configuration_refused`)
+   * or a bundle added without one (`configuration_required`). */
+  | 'configuration_refused'
+  /** The platform refused a gift-card add (`gift_card_*`, `idempotency_key_reused`). */
+  | 'gift_card_refused'
+  /** The line's quantity cannot change (a gift card, or a wine inside a bundle):
+   * remove it instead. */
+  | 'quantity_fixed'
+  /** The request failed the platform's input schema (`invalid_input`); the
+   * refusal carries its `issues`. */
+  | 'invalid_input'
   /** This page signed out (`customerSessionStore.signOut()` succeeded): the
    * cart sends nothing more until the page reloads. */
   | 'signed_out';
@@ -36,7 +47,66 @@ export interface CartErrorPayload {
    * one — distinguishes 401 variants (`token_expired` refresh contract vs a
    * rejected cart token) that map to the same CartErrorCode. */
   reason?: string;
+  /** What the platform refused, typed, when it answered a cart write with a
+   * refusal (400/403/409). Its `message` is `CartErrorPayload.message`, shown
+   * as given. */
+  refusal?: CartRefusal;
 }
+
+/** Why the platform refused a configured bundle's choice (`data.refusal` on
+ * `configuration_refused`). The group and candidate names are the platform's. */
+export type CartConfigurationRefusal =
+  | {
+      reason: 'group_unsatisfied' | 'modifier_group_unsatisfied';
+      groupId: string;
+      groupName: string;
+    }
+  | {
+      reason: 'candidate_withdrawn' | 'candidate_out_of_stock';
+      groupId: string;
+      groupName: string;
+      candidateVariationId: string;
+      candidateName: string;
+    }
+  | { reason: 'stale_configuration'; groupId: string | null; groupName: string | null }
+  | { reason: 'modifier_not_offered'; modifierId: string };
+
+/** Why `not_offered` refused an add (`data.cause`). */
+export type CartNotOfferedCause = 'not_offered' | 'on_premise_only' | 'reservation' | 'ticket';
+
+/** One field the platform's input schema refused (`data.issues` on `invalid_input`). */
+export interface CartInputIssue {
+  message: string;
+  path: (string | number)[];
+}
+
+/** A cart write the platform refused, by its `data.reason`, with the data that
+ * reason carries. The platform's message for the shopper travels beside it
+ * (`CartErrorPayload.message`). `unrecognized` is a reason this kit does not
+ * know yet (the platform adds reasons): show its message. */
+export type CartRefusal =
+  | { reason: 'configuration_required' }
+  | { reason: 'configuration_refused'; refusal: CartConfigurationRefusal | null }
+  | { reason: 'price_changed'; unitPriceCents: number | null }
+  | {
+      reason:
+        | 'gift_card_not_found'
+        | 'gift_card_amount_not_offered'
+        | 'gift_card_requires_gift_line'
+        | 'idempotency_key_reused';
+    }
+  | { reason: 'quantity_fixed' }
+  | { reason: 'component_line_fixed' }
+  | { reason: 'not_offered'; cause: CartNotOfferedCause | null }
+  | { reason: 'out_of_stock' | 'insufficient_stock'; available: number | null }
+  | { reason: 'exceeds_limit'; quantityLimit: CartQuantityLimit | null }
+  | { reason: 'invalid_input'; issues: CartInputIssue[] }
+  | { reason: 'invalid_request' }
+  /** 403: not purchasable for this shopper (entitlement-gated). */
+  | { reason: 'restricted' }
+  /** 409: the cart is locked by a checkout in progress. */
+  | { reason: 'cart_locked' }
+  | { reason: 'unrecognized'; platformReason: string | null };
 
 /** One wine inside a bundle line: its display name and how many ONE bundle
  * holds (the platform's component quantity ÷ the bundle line's quantity, so it
@@ -44,6 +114,20 @@ export interface CartErrorPayload {
 export interface CartLineComponent {
   title: string;
   quantity: number;
+}
+
+/** A gift card in the cart: one card per line, its quantity fixed at 1. */
+export interface CartLineGiftCard {
+  amountCents: number;
+  /** Who the card is sent to; absent on a card the platform stored without one. */
+  recipientEmail?: string;
+  message?: string;
+}
+
+/** What the shopper chose for a configured (pick-your-own) bundle. */
+export interface CartLineConfiguration {
+  choices: BundleChoice[];
+  modifierIds: string[];
 }
 
 export interface CartLine {
@@ -59,6 +143,14 @@ export interface CartLine {
   /** What a bundle line holds; absent on every other line. The bundle is ONE
    * line at the bundle's own price — its wines never appear as lines. */
   components?: CartLineComponent[];
+  /** Present on a gift-card line, and only there. */
+  giftCard?: CartLineGiftCard;
+  /** Present on a configured-bundle line, and only there. Its `components`
+   * name the chosen wines. An equal configuration added again joins the line. */
+  configuration?: CartLineConfiguration;
+  /** The line's quantity cannot change (every gift card): it can only be
+   * removed. */
+  quantityFixed?: boolean;
 }
 
 export interface CartSnapshot {
@@ -121,6 +213,10 @@ export interface CartLineView {
   stockBadge?: CartLineStockBadge;
   /** What a bundle line holds, captioned beneath it. Omit for an ordinary line. */
   components?: CartLineComponent[];
+  /** A gift card: the sidebar shows its recipient and no quantity stepper. */
+  giftCard?: CartLineGiftCard;
+  /** No quantity stepper: the line can only be removed. */
+  quantityFixed?: boolean;
   /** Local persistence state for fast cart UIs. The shared cart store only emits
    * failed states for actionable recovery; host apps may pass pending when they
    * intentionally want to surface background persistence. */
@@ -148,7 +244,10 @@ export interface CartPromotionView {
   savings?: number;
 }
 
+/** Add a product: a wine, a merch variation or a fixed bundle. A quantity
+ * delta: an equal add joins the line. `kind` may be left out. */
 export interface AddToCartInput {
+  kind?: 'product';
   productId: string;
   /** Canonical purchasable unit id. Required by the public storefront API adapter. */
   purchaseOptionId?: string;
@@ -160,6 +259,67 @@ export interface AddToCartInput {
     unitPrice?: number;
     imageUrl?: string;
   };
+}
+
+/** One candidate of a configured bundle and how many units of it, as the
+ * platform takes it (`resolveBundleChoices` builds these from a site's picks). */
+export interface BundleChoice {
+  candidateVariationId: string;
+  units: number;
+}
+
+/** Add one gift card. Every add is a new card on its own line (never merged),
+ * its quantity fixed at 1. The adapter mints the platform's `idempotencyKey`
+ * once per add, so a retry of that add answers the same card. */
+export interface GiftCardAddInput {
+  kind: 'gift-card';
+  /** The gift-card product's platform id (`StorefrontProduct.id`), not its slug. */
+  productId: string;
+  /** One of the product's `purchase.amountsCents` (`checkGiftCardAmount`). */
+  amountCents: number;
+  recipientEmail: string;
+  /** 1 to `purchase.messageMaxLength` (500) characters. */
+  message?: string;
+  /** The product's slug, for the cart line and the add-to-cart event. */
+  productSlug?: string;
+  display?: {
+    title?: string;
+    imageUrl?: string;
+  };
+}
+
+/** Add a configured (pick-your-own) bundle with the shopper's choice. A
+ * quantity delta: the same choice added again joins its line. */
+export interface ConfiguredBundleAddInput {
+  kind: 'configured-bundle';
+  /** The bundle's own variation id. */
+  productVariationId: string;
+  /** From `resolveBundleChoices`. */
+  choices: BundleChoice[];
+  /** Always empty today: the public API offers no modifiers. */
+  modifierIds?: string[];
+  /** The unit price the shopper was shown. If the line would be charged
+   * another, the platform refuses with `price_changed` and writes nothing. */
+  expectedUnitPriceCents?: number;
+  quantity?: number;
+  /** The bundle's slug, for the cart line and the add-to-cart event. */
+  productSlug?: string;
+  display?: {
+    title?: string;
+    unitPrice?: number;
+    imageUrl?: string;
+    /** The chosen wines, captioned on the line until the platform's own list arrives. */
+    components?: CartLineComponent[];
+  };
+}
+
+/** Every cart add, tagged by `kind`. A product add may leave `kind` out. */
+export type CartAddInput = AddToCartInput | GiftCardAddInput | ConfiguredBundleAddInput;
+
+/** An add's answer: the cart after it, and the platform's id for the line the
+ * add wrote (gift-card and configured-bundle adds). */
+export interface CartAddResult extends CartSnapshot {
+  addedLineId?: string;
 }
 
 export interface CreateCheckoutInput {
@@ -174,7 +334,7 @@ export interface CartAdapter {
    * while the cart sheet is open and the cart has lines). Optional: an adapter
    * without it may still carry `promotions` on the snapshots it returns. */
   getPromotions?(signal?: AbortSignal): Promise<CartPromotionView[]>;
-  addItem(input: AddToCartInput): Promise<CartSnapshot>;
+  addItem(input: CartAddInput): Promise<CartAddResult>;
   updateItem(lineId: string, quantity: number): Promise<CartSnapshot>;
   removeItem(lineId: string): Promise<CartSnapshot>;
   createCheckout(input?: CreateCheckoutInput): Promise<{ url: string }>;
@@ -186,6 +346,7 @@ export class CartRequestError extends Error {
   readonly recoverable: boolean;
   readonly quantityLimit?: CartQuantityLimit;
   readonly reason?: string;
+  readonly refusal?: CartRefusal;
 
   constructor(payload: CartErrorPayload) {
     super(payload.message);
@@ -195,6 +356,7 @@ export class CartRequestError extends Error {
     this.recoverable = payload.recoverable ?? true;
     this.quantityLimit = payload.quantityLimit;
     this.reason = payload.reason;
+    this.refusal = payload.refusal;
   }
 }
 
@@ -206,6 +368,8 @@ export function toCartErrorPayload(error: unknown): CartErrorPayload {
       status: error.status,
       recoverable: error.recoverable,
       quantityLimit: error.quantityLimit,
+      ...(error.reason === undefined ? {} : { reason: error.reason }),
+      ...(error.refusal === undefined ? {} : { refusal: error.refusal }),
     };
   }
 

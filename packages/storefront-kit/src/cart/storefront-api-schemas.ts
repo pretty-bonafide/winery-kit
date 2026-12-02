@@ -1,5 +1,13 @@
 import { z } from 'zod';
-import type { CartLine, CartLineComponent, CartPromotionView, CartSnapshot } from './cart-types.js';
+import type {
+  BundleChoice,
+  CartLine,
+  CartLineComponent,
+  CartLineConfiguration,
+  CartLineGiftCard,
+  CartPromotionView,
+  CartSnapshot,
+} from './cart-types.js';
 
 export const storefrontCartCreateResponseSchema = z.object({
   cartToken: z.string().min(1),
@@ -38,6 +46,42 @@ const storefrontBundleComponentsSchema = z.array(
     })
     .passthrough(),
 );
+
+// What a configured bundle's components say was chosen: each chosen candidate's
+// variation and its units (`choice.chosenUnits`; the platform's planned typed
+// read names it `units`). Read apart from the cart schema, like the caption.
+const storefrontChosenComponentsSchema = z.array(
+  z
+    .object({
+      productVariationId: z.string().min(1),
+      choice: z
+        .object({
+          chosenUnits: z.number().int().positive().optional(),
+          units: z.number().int().positive().optional(),
+        })
+        .passthrough()
+        .nullable()
+        .optional(),
+    })
+    .passthrough(),
+);
+
+// The line's own facts the kit reads to tell a gift card or a configured
+// bundle from an ordinary line. Each is optional: a server that predates one
+// leaves it out, and a malformed one costs only that reading.
+const storefrontLineKindFactsSchema = z
+  .object({
+    issues: z.string().nullable().optional(),
+    giftRecipientEmail: z.string().nullable().optional(),
+    giftMessage: z.string().nullable().optional(),
+    configurationKey: z.string().nullable().optional(),
+    modifiers: z
+      .array(z.object({ id: z.string().min(1) }).passthrough())
+      .nullable()
+      .optional(),
+    traits: z.object({ quantityFixed: z.boolean().optional() }).passthrough().nullable().optional(),
+  })
+  .passthrough();
 
 export const storefrontCartResponseSchema = z
   .object({
@@ -136,6 +180,12 @@ export function normalizeStorefrontCartResponse(
 }
 
 function normalizeCartLine(item: StorefrontCartResponse['items'][number]): CartLine {
+  const facts = storefrontLineKindFactsSchema.safeParse(item);
+  const kindFacts = facts.success ? facts.data : {};
+  const unitPrice = item.price ?? item.basePrice ?? item.listPrice ?? 0;
+  const giftCard = giftCardOf(kindFacts, unitPrice);
+  const configuration = giftCard ? undefined : configurationOf(item, kindFacts);
+  const quantityFixed = giftCard !== undefined || kindFacts.traits?.quantityFixed === true;
   return {
     id: item.id,
     productId: item.productSlug ?? item.productVariationId ?? item.id,
@@ -144,10 +194,52 @@ function normalizeCartLine(item: StorefrontCartResponse['items'][number]): CartL
     sku: item.sku ?? undefined,
     title: cartLineTitle(item),
     quantity: item.quantity,
-    unitPrice: item.price ?? item.basePrice ?? item.listPrice ?? 0,
+    unitPrice,
     imageUrl: item.imageUrl ?? undefined,
     components: bundleComponentsOf(item),
+    ...(giftCard ? { giftCard } : {}),
+    ...(configuration ? { configuration } : {}),
+    ...(quantityFixed ? { quantityFixed } : {}),
   };
+}
+
+type LineKindFacts = z.output<typeof storefrontLineKindFactsSchema>;
+
+// A gift card is a line whose `issues` is `gift_card` (the platform's
+// issuance: the line sells stored value, not goods). Its amount is its price.
+function giftCardOf(
+  facts: Partial<LineKindFacts>,
+  unitPrice: number,
+): CartLineGiftCard | undefined {
+  if (facts.issues !== 'gift_card') return undefined;
+  const recipientEmail = facts.giftRecipientEmail?.trim();
+  const message = facts.giftMessage?.trim();
+  return {
+    amountCents: unitPrice,
+    ...(recipientEmail ? { recipientEmail } : {}),
+    ...(message ? { message } : {}),
+  };
+}
+
+// A configured bundle is a line with a non-empty `configurationKey`. What was
+// chosen is rebuilt from its components (variation + units each); one that
+// cannot be read leaves `choices` empty, which no add ever equals, so a new add
+// starts its own line rather than joining the wrong one.
+function configurationOf(
+  item: StorefrontCartResponse['items'][number],
+  facts: Partial<LineKindFacts>,
+): CartLineConfiguration | undefined {
+  if (!facts.configurationKey) return undefined;
+  const modifierIds = (facts.modifiers ?? []).map((modifier) => modifier.id);
+  const parsed = storefrontChosenComponentsSchema.safeParse(item.components ?? []);
+  if (!parsed.success || item.quantity === 0) return { choices: [], modifierIds };
+  const choices: BundleChoice[] = [];
+  for (const component of parsed.data) {
+    const units = component.choice?.chosenUnits ?? component.choice?.units;
+    if (units === undefined) return { choices: [], modifierIds };
+    choices.push({ candidateVariationId: component.productVariationId, units });
+  }
+  return { choices, modifierIds };
 }
 
 // What ONE bundle holds, from the bundle item's own `components`. Each component

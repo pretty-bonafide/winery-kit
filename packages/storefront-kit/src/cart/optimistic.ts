@@ -3,7 +3,14 @@
 // update immediately and reconcile with the authoritative server snapshot when
 // it arrives. The imperative shell (`cart-store`) owns the side effects; this
 // module owns the math and is exhaustively unit-tested.
-import type { AddToCartInput, CartLine, CartSnapshot } from './cart-types.js';
+import type {
+  AddToCartInput,
+  BundleChoice,
+  CartAddInput,
+  CartLine,
+  CartLineConfiguration,
+  CartSnapshot,
+} from './cart-types.js';
 
 /** Identity used to merge a re-add into an existing line. Mirrors the mock
  * cart store's keying so optimistic merges match what the server would do. */
@@ -41,6 +48,63 @@ export function sameCartLine(a: CartLineIdentity, b: CartLineIdentity): boolean 
 
 function hasVariationId(line: CartLineIdentity): boolean {
   return Boolean(line.purchaseOptionId || line.variantId);
+}
+
+/** A configured bundle's choice in one canonical form: units summed per
+ * candidate, candidates and modifiers sorted. Two equal choices give the same
+ * key whatever order the shopper picked in; the platform joins them onto one
+ * line, so the cart does too. */
+export function bundleConfigurationKey(
+  productVariationId: string,
+  configuration: { choices: readonly BundleChoice[]; modifierIds?: readonly string[] },
+): string {
+  const units = new Map<string, number>();
+  for (const choice of configuration.choices) {
+    units.set(
+      choice.candidateVariationId,
+      (units.get(choice.candidateVariationId) ?? 0) + choice.units,
+    );
+  }
+  const choices = [...units.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([id, count]) => `${id}x${count}`)
+    .join(',');
+  const modifiers = [...(configuration.modifierIds ?? [])].sort().join(',');
+  return `${productVariationId}|${choices}|${modifiers}`;
+}
+
+/** Whether `line` is the line `input` adds to. A gift card never joins a
+ * line (every card is its own). A configured bundle joins only the line with
+ * the same bundle and the same choice. A product joins its variation's line,
+ * never a gift card's or a configured bundle's. */
+export function sameCartLineForAdd(line: CartLine, input: CartAddInput): boolean {
+  switch (input.kind) {
+    case 'gift-card':
+      return false;
+    case 'configured-bundle':
+      return (
+        line.configuration !== undefined &&
+        line.purchaseOptionId === input.productVariationId &&
+        bundleConfigurationKey(input.productVariationId, line.configuration) ===
+          bundleConfigurationKey(input.productVariationId, input)
+      );
+    default:
+      return !line.giftCard && !line.configuration && sameCartLine(line, input);
+  }
+}
+
+/** Temporary id for an optimistically-added line of any kind. A gift card's
+ * comes from `nonce` (each card is its own line); the others are derived from
+ * what they add, so a second equal add merges rather than duplicating. */
+export function optimisticAddLineId(input: CartAddInput, nonce: string): string {
+  switch (input.kind) {
+    case 'gift-card':
+      return `opt:giftCard:${nonce}`;
+    case 'configured-bundle':
+      return `opt:bundle:${bundleConfigurationKey(input.productVariationId, input)}`;
+    default:
+      return optimisticLineId(input);
+  }
 }
 
 /** Temporary id for an optimistically-added line. Deterministic (derived from
@@ -82,23 +146,38 @@ export interface ApplyOptions {
   now?: () => string;
 }
 
-/** Optimistically add `input` to `cart`: merge into the matching line or append
+export interface ApplyAddOptions extends ApplyOptions {
+  /** The new line's id when the add starts one. Default:
+   * `optimisticAddLineId(input, '')`; pass a fresh one for each gift card. */
+  lineId?: string;
+}
+
+/** Optimistically add `input` to `cart`: merge into the line it joins or append
  * a new one using the caller-supplied display facts (title/price/image). */
 export function applyAddItem(
   cart: CartSnapshot,
-  input: AddToCartInput,
-  options: ApplyOptions = {},
+  input: CartAddInput,
+  options: ApplyAddOptions = {},
 ): CartSnapshot {
   const now = options.now ?? defaultNow;
-  const quantity = Math.max(1, normalizeQuantity(input.quantity ?? 1, 1));
   const lines = cart.lines.map((line) => ({ ...line }));
-  const existing = lines.find((line) => sameCartLine(line, input));
+  const lineId = options.lineId ?? optimisticAddLineId(input, '');
+
+  if (input.kind === 'gift-card') {
+    lines.push(giftCardLine(input, lineId));
+    return withTotals(cart, lines, now);
+  }
+
+  const quantity = Math.max(1, normalizeQuantity(input.quantity ?? 1, 1));
+  const existing = lines.find((line) => sameCartLineForAdd(line, input));
 
   if (existing) {
     existing.quantity += quantity;
+  } else if (input.kind === 'configured-bundle') {
+    lines.push(configuredBundleLine(input, lineId, quantity));
   } else {
     lines.push({
-      id: optimisticLineId(input),
+      id: lineId,
       productId: input.productId,
       purchaseOptionId: input.purchaseOptionId,
       variantId: input.variantId,
@@ -111,6 +190,49 @@ export function applyAddItem(
   }
 
   return withTotals(cart, lines, now);
+}
+
+function giftCardLine(input: Extract<CartAddInput, { kind: 'gift-card' }>, id: string): CartLine {
+  return {
+    id,
+    productId: input.productSlug ?? input.productId,
+    title: input.display?.title ?? 'Gift card',
+    quantity: 1,
+    unitPrice: input.amountCents,
+    imageUrl: input.display?.imageUrl,
+    giftCard: {
+      amountCents: input.amountCents,
+      recipientEmail: input.recipientEmail,
+      ...(input.message === undefined ? {} : { message: input.message }),
+    },
+    quantityFixed: true,
+  };
+}
+
+function configuredBundleLine(
+  input: Extract<CartAddInput, { kind: 'configured-bundle' }>,
+  id: string,
+  quantity: number,
+): CartLine {
+  const configuration: CartLineConfiguration = {
+    choices: input.choices.map(({ candidateVariationId, units }) => ({
+      candidateVariationId,
+      units,
+    })),
+    modifierIds: [...(input.modifierIds ?? [])],
+  };
+  return {
+    id,
+    productId: input.productSlug ?? input.productVariationId,
+    purchaseOptionId: input.productVariationId,
+    variantId: input.productVariationId,
+    title: input.display?.title ?? 'Item',
+    quantity,
+    unitPrice: input.display?.unitPrice ?? input.expectedUnitPriceCents ?? 0,
+    imageUrl: input.display?.imageUrl,
+    ...(input.display?.components ? { components: input.display.components } : {}),
+    configuration,
+  };
 }
 
 /** Optimistically set a line's quantity (0 removes it). Unknown ids are a no-op

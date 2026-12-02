@@ -1,9 +1,12 @@
 import type { z } from 'zod';
 import { hasPageSignedOut } from '../storefront-api/page-sign-out.js';
+import { cartRefusalOf } from './cart-refusal.js';
 import { guardCartTokenStorage, refuseCartAfterSignOut } from './cart-token-sign-out.js';
 import type {
   AddToCartInput,
   CartAdapter,
+  CartAddInput,
+  CartAddResult,
   CartErrorCode,
   CartSnapshot,
   CreateCheckoutInput,
@@ -37,6 +40,9 @@ export interface StorefrontApiCartAdapterOptions {
    * (`CartRuntime` passes it when given `customerContextApi`). */
   credentials?: RequestCredentials;
   now?: () => Date;
+  /** Mints a gift-card add's `idempotencyKey` (8–128 of `[A-Za-z0-9_-]`).
+   * Default: a random UUID. Tests pass a fixed one. */
+  mintIdempotencyKey?: () => string;
 }
 
 interface StorefrontRequestOptions {
@@ -106,6 +112,7 @@ export function createStorefrontApiCartAdapter(
   // decides each one for the customer signed in on the store, or for an
   // anonymous visitor. A 0.7.x site that holds its own session passes 'omit'.
   const credentials = options.credentials ?? 'include';
+  const mintIdempotencyKey = options.mintIdempotencyKey ?? (() => crypto.randomUUID());
 
   async function request(path: string, requestOptions: StorefrontRequestOptions = {}) {
     const headers = new Headers({
@@ -229,22 +236,19 @@ export function createStorefrontApiCartAdapter(
     return normalizeStorefrontQuotePromotions(await response.json());
   }
 
-  async function addItem(input: AddToCartInput) {
-    const quantity = input.quantity ?? 1;
-    if (!Number.isInteger(quantity) || quantity < 1) {
-      throw new CartRequestError({
-        code: 'invalid_quantity',
-        message: 'Quantity must be at least 1.',
-      });
-    }
-
-    const productVariationId = getPurchaseOptionId(input);
+  async function addItem(input: CartAddInput): Promise<CartAddResult> {
+    // One key per add, minted before the first request and sent unchanged on
+    // every retry below (and on the token-renewal retry inside `request`), so a
+    // retried gift-card add answers the card the first attempt wrote.
+    const idempotencyKey = input.kind === 'gift-card' ? mintIdempotencyKey() : undefined;
+    const body = cartAddRequestBody(input, idempotencyKey);
     const cartToken = await ensureCartToken();
     const response = await request('/carts/current/items', {
-      body: { productVariationId, quantity },
+      body,
       cartToken,
       method: 'POST',
     });
+    let added: Response = response;
     try {
       await parseOkResponse(response, 'item_unavailable');
     } catch (error) {
@@ -254,13 +258,20 @@ export function createStorefrontApiCartAdapter(
       resetRejectedCartToken('add item');
       const freshToken = await createCartToken();
       const retry = await request('/carts/current/items', {
-        body: { productVariationId, quantity },
+        body,
         cartToken: freshToken,
         method: 'POST',
       });
       await parseOkResponse(retry, 'item_unavailable');
+      added = retry;
     }
-    return getCart();
+    const cart = await getCart();
+    // A product add reconciles by its variation, as it always has. A gift card
+    // (one line per card) and a configured bundle (one line per choice) are
+    // told apart by the line id the add answered.
+    if (input.kind !== 'gift-card' && input.kind !== 'configured-bundle') return cart;
+    const addedLineId = await readAddedLineId(added);
+    return addedLineId ? { ...cart, addedLineId } : cart;
   }
 
   async function updateItem(lineId: string, quantity: number) {
@@ -388,6 +399,79 @@ function applyCheckoutOrigin(checkoutUrl: string, checkoutOrigin?: string) {
   }
 }
 
+/** The `POST /carts/current/items` body for one add (pure). A product add is
+ * `{ productVariationId, quantity }`, as before; a configured bundle adds its
+ * `configuration` and `expectedUnitPriceCents`; a gift card is the platform's
+ * `gift_card` arm with the given `idempotencyKey`. Throws `CartRequestError`
+ * for an input the platform could never accept. */
+export function cartAddRequestBody(
+  input: CartAddInput,
+  idempotencyKey?: string,
+): Record<string, unknown> {
+  switch (input.kind) {
+    case 'gift-card': {
+      if (!idempotencyKey) throw invalidAdd('A gift-card add needs an idempotency key.');
+      if (!Number.isInteger(input.amountCents) || input.amountCents < 1) {
+        throw invalidAdd('A gift card needs a whole amount in cents.');
+      }
+      return {
+        kind: 'gift_card',
+        productId: input.productId,
+        amountCents: input.amountCents,
+        recipientEmail: input.recipientEmail,
+        ...(input.message === undefined ? {} : { message: input.message }),
+        idempotencyKey,
+      };
+    }
+    case 'configured-bundle': {
+      const quantity = addQuantity(input.quantity);
+      if (input.choices.length === 0) {
+        throw invalidAdd('A configured bundle needs at least one chosen wine.');
+      }
+      return {
+        productVariationId: input.productVariationId,
+        quantity,
+        configuration: {
+          choices: input.choices.map(({ candidateVariationId, units }) => ({
+            candidateVariationId,
+            units,
+          })),
+          modifierIds: input.modifierIds ?? [],
+        },
+        ...(input.expectedUnitPriceCents === undefined
+          ? {}
+          : { expectedUnitPriceCents: input.expectedUnitPriceCents }),
+      };
+    }
+    default: {
+      const quantity = addQuantity(input.quantity);
+      return { productVariationId: getPurchaseOptionId(input), quantity };
+    }
+  }
+}
+
+function addQuantity(value: number | undefined) {
+  const quantity = value ?? 1;
+  if (!Number.isInteger(quantity) || quantity < 1) {
+    throw new CartRequestError({
+      code: 'invalid_quantity',
+      message: 'Quantity must be at least 1.',
+    });
+  }
+  return quantity;
+}
+
+function invalidAdd(message: string) {
+  return new CartRequestError({ code: 'item_unavailable', message, recoverable: false });
+}
+
+// The add's answer is `{ draftId, itemId, productId, unitPriceCents }`. An
+// answer the kit cannot read costs only the id, never the add.
+async function readAddedLineId(response: Response): Promise<string | undefined> {
+  const body = asRecord(await readJsonBody(response));
+  return getString(body, 'itemId') ?? undefined;
+}
+
 function getPurchaseOptionId(input: AddToCartInput) {
   const purchaseOptionId = input.purchaseOptionId ?? input.variantId;
   if (!purchaseOptionId) {
@@ -438,12 +522,15 @@ async function toCartRequestError(
   const message =
     getErrorMessage(body) ?? `Storefront API request failed with status ${response.status}.`;
 
+  const refusal = cartRefusalOf(response.status, body);
+
   return new CartRequestError({
     code: mapErrorCode(response.status, reason, fallbackCode),
     message,
     status: response.status,
     quantityLimit: getErrorQuantityLimit(body),
     reason: reason ?? undefined,
+    ...(refusal === undefined ? {} : { refusal }),
   });
 }
 
@@ -464,6 +551,17 @@ const REASON_CODE_MAP: Record<string, CartErrorCode> = {
   insufficient_stock: 'item_unavailable',
   out_of_stock: 'item_unavailable',
   invalid_request: 'invalid_quantity',
+  invalid_input: 'invalid_input',
+  not_offered: 'item_unavailable',
+  price_changed: 'price_changed',
+  configuration_required: 'configuration_refused',
+  configuration_refused: 'configuration_refused',
+  gift_card_not_found: 'gift_card_refused',
+  gift_card_amount_not_offered: 'gift_card_refused',
+  gift_card_requires_gift_line: 'gift_card_refused',
+  idempotency_key_reused: 'gift_card_refused',
+  quantity_fixed: 'quantity_fixed',
+  component_line_fixed: 'quantity_fixed',
 };
 
 function mapErrorCode(
