@@ -57,7 +57,7 @@ import type {
 import { createCustomerContextClient } from '../storefront-api/customer-context.js';
 import { customerSessionStore } from '../storefront-api/customer-session-store.js';
 import { hasPageSignedOut } from '../storefront-api/page-sign-out.js';
-import type { StorefrontProductVariation } from '../storefront-api/products.js';
+import type { StorefrontProductVariation, StorefrontPurchase } from '../storefront-api/products.js';
 import { fetchStorefrontProductBySlug } from '../storefront-api/products.js';
 import { notePanelHasSiteSession } from './legacy-session-warning.js';
 import { panelProductView } from './product-view.js';
@@ -187,6 +187,12 @@ export interface UsePurchasePanelResult {
   addInput: AddToCartInput | null;
   addLabel: string;
   addDisabled: boolean;
+  /** How the product is added, from the product read (undefined while pending,
+   * in mock mode, or when the read carried none). A gift card, a configured
+   * bundle or a product not sold here has no `addInput`, so the panel shows
+   * `degraded`; a page branches on `purchase.kind` to show its own form
+   * (`planCartAdd`) instead. */
+  purchase?: StorefrontPurchase;
   /** Where to send a customer who can't buy this wine. Client-side-verified to
    * be sellable when commerce is configured (null until a candidate is
    * confirmed, or when none qualify); the top candidate, unverified, in mock
@@ -522,6 +528,15 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
   // biome-ignore lint/correctness/useExhaustiveDependencies: storefrontApi/alternativeCandidates are page-render constants; the gate is `resolution`.
   useEffect(() => {
     if (resolution === null) return;
+    // A gift card or a configured bundle is sold, through the page's own form
+    // (`planCartAdd`), so it suggests no other wine and reads none. A product
+    // not sold here is unsellable on this site, and gets the verified
+    // suggestion like any other.
+    const purchaseKind = resolution.purchase?.kind;
+    if (purchaseKind === 'gift-card' || purchaseKind === 'configured-bundle') {
+      setAlternative(null);
+      return;
+    }
     const candidates = alternativeCandidates ?? EMPTY_CANDIDATES;
     const top = candidates[0];
     if (!top) {
@@ -693,6 +708,7 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
     addInput,
     addLabel: addAction.label,
     addDisabled: addAction.disabled,
+    purchase: resolution?.purchase,
     alternative,
     selectFormat,
     selectOptionValue,

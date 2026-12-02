@@ -420,11 +420,144 @@ What changes in the data (check charts and filters):
 
 Since 0.9.0 the cart takes three kinds of add, tagged by `kind`
 (`CartAddInput`): a product (`kind` may be left out, so every 0.8 add is
-unchanged), a gift card, and a configured (pick-your-own) bundle. The product
-detail read says which a product takes: `fetchStorefrontProductBySlug` returns
-`purchase`, one of `product`, `fixed-bundle`, `configured-bundle`, `gift-card`
-or `not-sold-here`. Send a gift-card or configured add only for a product whose
+unchanged), a gift card, and a configured (pick-your-own) bundle. A fixed bundle
+(a box of wines sold as one product) is a product add. The product detail read
+says which a product takes: `fetchStorefrontProductBySlug` returns `purchase`,
+one of `product`, `fixed-bundle`, `configured-bundle`, `gift-card` or
+`not-sold-here`. Send a gift-card or configured add only for a product whose
 `purchase.kind` says so.
+
+### Planning the add (`planCartAdd`, since 0.10.0)
+
+`planCartAdd({ seed, product, order? })` from `/pdp` turns the page's CMS seed
+(`CartProductSeed`), the product read (or null when it failed) and, for a gift
+card or a configured bundle, the shopper's order into the cart's add. It returns
+`{ ok: true, input }` or `{ ok: false, problem }`, and is pure: the island reads
+the product and adds.
+
+| `purchase.kind` | `order` | `input` |
+|-----------------|---------|---------|
+| absent or `product` | none | the default variation's add, exactly as `buildStorefrontCartProduct` (unchanged since 0.9) |
+| `fixed-bundle` | none | the same, with the bundle's wines in `display.components`, so its line is captioned at once |
+| `configured-bundle` | `{ kind: 'configured-bundle', picks, expectedUnitPriceCents? }` | a `ConfiguredBundleAddInput` from `resolveBundleChoices`, at the price the page showed (else the kit's price for the picks), captioned with the chosen wines |
+| `gift-card` | `{ kind: 'gift-card', amountCents, recipientEmail, message? }` | a `GiftCardAddInput` for one card |
+| `not-sold-here` | any | none: `problem` `not-sold-here` with its `cause` |
+
+```tsx
+import { planCartAdd } from '@pretty-good/storefront-kit/pdp';
+import { useAddToCart } from '@pretty-good/storefront-kit/react';
+import { fetchStorefrontProductBySlug } from '@pretty-good/storefront-kit/storefront-api';
+
+const { addToCart, error } = useAddToCart();
+// `seed` is CMS content: the join key, the line's title and an image fallback.
+// The DETAIL read (by slug): only it carries `purchase`.
+// (No slug: no read, `product` is null and the plan says `product-unread`.)
+const product = await fetchStorefrontProductBySlug(seed.slug, storefrontApi);
+
+const card = planCartAdd({
+  seed,
+  product,
+  order: { kind: 'gift-card', amountCents: 10000, recipientEmail, message },
+});
+if (card.ok) await addToCart(card.input);
+else showProblem(card.problem); // the site's own words for each `problem.kind`
+
+const pair = planCartAdd({
+  seed,
+  product,
+  order: {
+    kind: 'configured-bundle',
+    picks: [
+      { productSlug: '2023-among-the-ranks', units: 1 },
+      { productSlug: '2023-hermosillo', units: 1 },
+    ],
+    expectedUnitPriceCents: 13500, // the CMS price the page shows
+  },
+});
+// `error` (a CartErrorPayload) carries the platform's `refusal` and `message`.
+```
+
+- **Nothing is substituted.** An amount the card does not sell, a wine the
+  bundle does not offer, a group's units outside its range: each is refused with
+  a typed `problem`, never swapped. A CMS price that differs from what the store
+  would charge is sent as `expectedUnitPriceCents`, and the platform refuses the
+  add (`price_changed`) and writes nothing.
+- **`problem.kind`** is one of: `product-unread` (with the seed's `slug`),
+  `not-sold-here` (`cause`), `needs-order` (a gift card or configured bundle
+  planned without an order), `order-mismatch` (the order is for another kind
+  than the read says; `purchase` absent when the read carried no descriptor),
+  `no-sellable-variation`, `gift-card-order-refused` (`issues`, every one in
+  field order: an `amountCents` not offered, a `recipientEmail` `missing` or
+  `invalid`, a `message` `too-long`) and `bundle-choices-refused` (the
+  `BundleChoicesRefusal`). None carries shopper copy.
+- **A gift-card order** is trimmed: the recipient email is required (the card
+  is emailed to it) and must pass zod's `z.email()`, the platform's own check; a
+  blank message is no message; a message over `purchase.messageMaxLength` is
+  refused. A form checks the same rule before any store read with
+  `checkGiftCardOrderFields({ recipientEmail, message }, { messageMaxLength? })`
+  from `/pdp`: the same `GiftCardOrderIssue`s for those two fields, `[]` when
+  they pass (no length check without `messageMaxLength`).
+- **A configured bundle** is added as its default variation; a read without one
+  is `no-sellable-variation`, never another variation.
+- **Bundle captions** name each wine as the platform names the line when it can:
+  `<product> — <variation title>` ("2022 Syrah — Magnum"), else the product
+  name, with a configured candidate's bottles as units × its bottles per unit.
+  The product read carries no unit, so a wine the platform names by its unit
+  (`<product> <unitName>`) is captioned by its title until the add is answered:
+  the platform's caption then replaces the kit's (since 0.10.0; one the
+  platform's line lacks keeps the kit's).
+- **The line's title.** A product or fixed bundle keeps the seed's (CMS) title,
+  as before. A gift card or configured bundle is titled with the store's product
+  name (the seed's only when the product has none), because the platform names
+  those lines by it on every cart read; once the add is answered the line takes
+  the platform's title. The image is the store's, else the seed's.
+
+**A product card** asks `planCardPurchase(seed, product)` what its button does:
+`add` (a product, a fixed bundle: `input` is the add), `open-product-page` (a gift
+card or a configured bundle needs the shopper's input: link to its page),
+`not-sold-here` (`cause`) or `unavailable` (`problem`). Give it the product
+DETAIL read (`fetchStorefrontProductBySlug`): the catalog list read carries no
+`purchase`, and a product without one plans as a plain product, so a gift card
+from the list read would plan `add`. Every arm for a read product carries
+`viewedProduct`; pass it to `usePurchaseAction` so a card with no add still
+reports `product_viewed`:
+
+```tsx
+const plan = planCardPurchase(seed, product);
+const action = usePurchaseAction({
+  input: plan.kind === 'add' ? plan.input : null,
+  viewedProduct: plan.viewedProduct,
+});
+```
+
+**`buildStorefrontCartProduct` and `resolveCartProduct`** return the same add as
+before for a product, the captioned add for a fixed bundle, and no `cartProduct`
+(null) for a gift card, a configured bundle or a product not sold here, so an
+existing card shows UNAVAILABLE instead of an add the platform refuses, and a
+panel shows `degraded`. `ResolvedCartProduct.purchase` and
+`usePurchasePanel().purchase` say which, so a page can show its own form.
+
+**`usePurchaseAction` takes any `CartAddInput`.** For a product add nothing
+changes. A configured bundle's `quantityInCart` counts the line with its choice
+(`sameCartLineForAdd`); a gift card's is always 0 (each card is its own line).
+The `resolve-commerce` policy checks a product add's variation only, so pass a
+`resolved` policy for a gift card or a configured bundle.
+
+**A picker** (one choice group at a time) asks `canAddBundleUnit(rules, picks,
+slug)`, `maxBundleUnitsFor(rules, picks, slug)` and `isBundlePickComplete(rules,
+picks)` from `/cart`. `rules` is the group's `{ minUnits, maxUnits, candidateCap }`,
+from the product read or the CMS; `picks` are `BundlePick`s.
+
+**A page that adds through `cartStore` itself** (no React) reports the add with
+`productAddedToCartEvent(input)` from `/analytics`, the event `useAddToCart`
+sends. It is null for a gift card or a bundle without `productSlug`:
+
+```ts
+const event = productAddedToCartEvent(input);
+if (event) track(event);
+```
+
+### By hand
 
 ```tsx
 import { checkGiftCardAmount, resolveBundleChoices } from '@pretty-good/storefront-kit/cart';

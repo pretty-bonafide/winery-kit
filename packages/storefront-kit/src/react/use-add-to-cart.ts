@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { productAddedToCartEvent } from '../analytics/cart-add-event.js';
 import { track } from '../analytics/tracker.js';
 import { cartStore } from '../cart/cart-store.js';
 import type { CartAddInput, CartErrorPayload } from '../cart/cart-types.js';
@@ -39,7 +40,7 @@ export function useAddToCart(defaultInput?: CartAddInput, options: UseAddToCartO
         input.kind === 'gift-card' ? input : { ...input, quantity },
       );
       setStatus('added');
-      const event = addedToCartEvent(input, quantity);
+      const event = productAddedToCartEvent(input);
       if (event) track(event);
       return cart;
     } catch (requestError) {
@@ -57,40 +58,4 @@ export function useAddToCart(defaultInput?: CartAddInput, options: UseAddToCartO
     isMutating,
     status,
   };
-}
-
-/** The add-to-cart event for an add. Its product is the storefront slug: a
- * product add's `productId`, a gift card's or a configured bundle's
- * `productSlug` (no slug, no event). */
-function addedToCartEvent(input: CartAddInput, quantity: number) {
-  switch (input.kind) {
-    case 'gift-card':
-      return input.productSlug
-        ? {
-            type: 'product_added_to_cart' as const,
-            productSlug: input.productSlug,
-            productName: input.display?.title,
-            priceCents: input.amountCents,
-            quantity,
-          }
-        : null;
-    case 'configured-bundle':
-      return input.productSlug
-        ? {
-            type: 'product_added_to_cart' as const,
-            productSlug: input.productSlug,
-            productName: input.display?.title,
-            priceCents: input.display?.unitPrice ?? input.expectedUnitPriceCents,
-            quantity,
-          }
-        : null;
-    default:
-      return {
-        type: 'product_added_to_cart' as const,
-        productSlug: input.productId,
-        productName: input.display?.title,
-        priceCents: input.display?.unitPrice,
-        quantity,
-      };
-  }
 }

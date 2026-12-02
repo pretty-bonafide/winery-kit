@@ -80,3 +80,145 @@ describe('productViewToEmit', () => {
     expect(productViewToEmit({ view, seen: true, emitted: true })).toBeNull();
   });
 });
+
+describe('cardProductView for gift cards and configured bundles', () => {
+  it('reports a gift card by its slug at its amount', () => {
+    expect(
+      cardProductView({
+        kind: 'gift-card',
+        productId: 'prod_gift',
+        productSlug: 'gift-card',
+        amountCents: 10000,
+        recipientEmail: 'a@b.co',
+        display: { title: 'Gift Card' },
+      }),
+    ).toEqual({
+      type: 'product_viewed',
+      surface: 'card',
+      productSlug: 'gift-card',
+      productName: 'Gift Card',
+      priceCents: 10000,
+    });
+  });
+
+  it('reports a configured bundle at its shown price, else the expected one', () => {
+    const pack = {
+      kind: 'configured-bundle' as const,
+      productVariationId: 'var_pack',
+      productSlug: '2026-holiday-pack',
+      choices: [],
+      expectedUnitPriceCents: 13500,
+    };
+    expect(cardProductView(pack)).toMatchObject({
+      productSlug: '2026-holiday-pack',
+      priceCents: 13500,
+    });
+    expect(cardProductView({ ...pack, display: { unitPrice: 12000 } })?.priceCents).toBe(12000);
+  });
+
+  it('reports nothing without a slug', () => {
+    expect(
+      cardProductView({
+        kind: 'gift-card',
+        productId: 'p',
+        amountCents: 1,
+        recipientEmail: 'a@b.co',
+      }),
+    ).toBeNull();
+    expect(
+      cardProductView({ kind: 'configured-bundle', productVariationId: 'v', choices: [] }),
+    ).toBeNull();
+  });
+});
+
+describe('views of a product read with no cart input', () => {
+  it('a panel reports the read slug and its view price', () => {
+    expect(
+      panelProductView({
+        resolution: {
+          variations: [],
+          cartProduct: null,
+          viewedProduct: {
+            productSlug: '2026-holiday-pack',
+            productName: 'Pick a Pair',
+            priceCents: 13500,
+          },
+        },
+        slug: 'holiday-pack-cms',
+        cartSeed: SEED,
+      }),
+    ).toEqual({
+      type: 'product_viewed',
+      surface: 'page',
+      productSlug: '2026-holiday-pack',
+      productName: 'Cabernet 2022',
+      priceCents: 13500,
+    });
+  });
+
+  it("a panel's cart input still decides when there is one", () => {
+    const view = panelProductView({
+      resolution: {
+        variations: [],
+        cartProduct: { productId: 'cabernet-2022', display: { unitPrice: 5200 } },
+        viewedProduct: { productSlug: 'other', productName: 'Other', priceCents: 1 },
+      },
+      cartSeed: SEED,
+    });
+    expect(view).toMatchObject({ productSlug: 'cabernet-2022', priceCents: 5200 });
+  });
+
+  it('a card with no input reports its viewed product', () => {
+    expect(cardProductView(null, { productSlug: 'gift-card', productName: 'Gift Card' })).toEqual({
+      type: 'product_viewed',
+      surface: 'card',
+      productSlug: 'gift-card',
+      productName: 'Gift Card',
+      priceCents: undefined,
+    });
+    expect(cardProductView(null)).toBeNull();
+  });
+});
+
+describe('view names', () => {
+  it("a gift-card or configured-bundle panel reports the store's name, as its add does", () => {
+    const view = panelProductView({
+      resolution: {
+        variations: [],
+        cartProduct: null,
+        purchase: { kind: 'configured-bundle', basePriceCents: 13500, choiceGroups: [] },
+        viewedProduct: {
+          productSlug: '2026-holiday-pack',
+          productName: '2026 Holiday Pack',
+          priceCents: 13500,
+        },
+      },
+      cartSeed: { slug: '2026-holiday-pack', title: 'Pick a Pair' },
+    });
+    expect(view?.productName).toBe('2026 Holiday Pack');
+  });
+
+  it('a product not sold here keeps the CMS title', () => {
+    const view = panelProductView({
+      resolution: {
+        variations: [],
+        cartProduct: null,
+        purchase: { kind: 'not-sold-here', cause: 'ticket' },
+        viewedProduct: { productSlug: 'harvest-dinner', productName: 'Harvest Dinner' },
+      },
+      cartSeed: { slug: 'harvest-dinner', title: 'Harvest Dinner (CMS)' },
+    });
+    expect(view?.productName).toBe('Harvest Dinner (CMS)');
+  });
+
+  it('never reports a blank name', () => {
+    const panel = panelProductView({
+      resolution: { variations: [], cartProduct: { productId: 'cab', display: { title: '' } } },
+      cartSeed: { slug: 'cab', title: '' },
+    });
+    expect(panel).not.toHaveProperty('productName');
+    expect(cardProductView({ productId: 'cab', display: { title: ' ' } })).not.toHaveProperty(
+      'productName',
+    );
+  });
+});

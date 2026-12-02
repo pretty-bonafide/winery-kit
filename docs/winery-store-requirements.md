@@ -218,8 +218,8 @@ omitting a reachable state is a **compile error**.
 - Every credentialed fetch failure degrades to the anonymous retail render; nothing
   blocks page render.
 - Add-to-cart input carries `productId`, `purchaseOptionId` (= variation ID), `variantId`,
-  `sku`, `quantity`, plus a `display` object (title, unitPrice, imageUrl) used only for
-  rendering — never as transaction truth.
+  `sku`, `quantity`, plus a `display` object (title, unitPrice, imageUrl, and a fixed
+  bundle's `components`) used only for rendering — never as transaction truth.
 
 **Reference:** `src/pages/wine/[slug].astro`, `src/components/pdp/<Brand>PurchasePanel.tsx`,
 `src/lib/wine-display.ts`; the state machine and data wiring live in the kit —
@@ -272,6 +272,26 @@ test suites) and `winery-kit/packages/winery-ui` (PurchasePanel compound API);
   checked with `checkGiftCardAmount(purchase, amountCents)`: an amount not in
   `purchase.amountsCents` is refused, never swapped. The adapter mints a gift card's
   `idempotencyKey` (a UUID) once per add and reuses it on every retry of that add.
+- **Planning the add.** `planCartAdd({ seed, product, order? })` (`/pdp`) builds the add
+  for every `purchase.kind` from the CMS seed, the product read and the shopper's order:
+  a product (or no descriptor) is the unchanged default-variation add; a fixed bundle is
+  that add with its wines in `display.components` (the line is captioned at once); a
+  configured bundle needs `{ kind: 'configured-bundle', picks, expectedUnitPriceCents? }`
+  (the CMS price shown, else the kit's); a gift card needs
+  `{ kind: 'gift-card', amountCents, recipientEmail, message? }` (amount offered,
+  recipient email required and passing `z.email()`, the platform's check, message within
+  `messageMaxLength`). A configured bundle is added as its default variation. Anything
+  else is a typed `problem` (`product-unread`, `not-sold-here`, `needs-order`,
+  `order-mismatch`, `no-sellable-variation`, `gift-card-order-refused`,
+  `bundle-choices-refused`), never a substitute. `buildStorefrontCartProduct` gives no add
+  for a gift card, a configured bundle or a product not sold here; a list card asks
+  `planCardPurchase(seed, product)` (given the product DETAIL read, the only one with
+  `purchase`) whether to add, open the product page, or show it not sold, and passes its
+  `viewedProduct` to `usePurchaseAction` so the card still reports `product_viewed`. A picker checks one choice group's `minUnits` / `maxUnits` / `candidateCap`
+  with `canAddBundleUnit`, `maxBundleUnitsFor` and `isBundlePickComplete` (`/cart`).
+  A gift-card or configured-bundle line is titled with the store's product name (the
+  platform names it so on every cart read) and takes the platform's title once the add is
+  answered; product lines keep their CMS title.
 - **Gift cards in the cart read.** Until the platform's typed `lines` ship, a gift card
   is an `items` entry with `issues: "gift_card"` (`kind: "catalog"`, or `"custom"` for a
   card stored before amounts were variations), its recipient in `giftRecipientEmail`
@@ -302,7 +322,9 @@ test suites) and `winery-kit/packages/winery-ui` (PurchasePanel compound API);
 - Quantity update and line removal mutate via the adapter and re-render from the returned snapshot.
 - A bundle line shows `Includes: <wine> × <count per bundle> · …` under its name
   (`CartLine.components`, `bundleIncludesCaption`); a site rewords it with the sidebar's
-  `includesCaption` prop. Its stepper and Remove act on the bundle line like any other.
+  `includesCaption` prop. An add may caption it at once from the product read; once the
+  add is answered the platform's caption replaces it (one the platform's line lacks keeps
+  the add's). Its stepper and Remove act on the bundle line like any other.
   A configured bundle is captioned the same way, with the chosen wines.
 - A gift-card line (`giftCard`, `quantityFixed`) has Remove and no quantity stepper, and
   shows `For <recipient email>` under its name when the card has one (`recipientCaption`

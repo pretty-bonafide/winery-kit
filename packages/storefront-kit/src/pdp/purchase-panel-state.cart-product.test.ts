@@ -180,3 +180,114 @@ describe('cart line title for a product with options', () => {
     );
   });
 });
+
+// How the read says the product is added (`purchase`). A product (or no
+// descriptor) is unchanged; a fixed bundle carries its wines; the kinds that
+// need the shopper's input, or are not sold here, get no plain add.
+describe('buildStorefrontCartProduct and resolveCartProduct by purchase kind', () => {
+  const PLAIN_ADD = buildStorefrontCartProduct(SEED, PRODUCT);
+
+  it('a product descriptor adds exactly what no descriptor does', () => {
+    const product: StorefrontProduct = { ...PRODUCT, purchase: { kind: 'product' } };
+    expect(JSON.stringify(buildStorefrontCartProduct(SEED, product))).toBe(
+      JSON.stringify(PLAIN_ADD),
+    );
+  });
+
+  it('a fixed bundle adds its default variation with its wines for the caption', () => {
+    const product: StorefrontProduct = {
+      ...PRODUCT,
+      purchase: {
+        kind: 'fixed-bundle',
+        components: [
+          {
+            componentVariationId: 'var_r',
+            componentProductId: 'prod_r',
+            productName: '2024 Roussanne',
+            variationTitle: null,
+            quantity: 3,
+          },
+        ],
+      },
+    };
+    expect(buildStorefrontCartProduct(SEED, product)).toEqual({
+      ...PLAIN_ADD,
+      display: { ...PLAIN_ADD?.display, components: [{ title: '2024 Roussanne', quantity: 3 }] },
+    });
+  });
+
+  it('a gift card, a configured bundle and a product not sold here get no plain add', () => {
+    const purchases: StorefrontProduct['purchase'][] = [
+      { kind: 'gift-card', amountsCents: [10000], messageMaxLength: 500 },
+      { kind: 'configured-bundle', basePriceCents: 13500, choiceGroups: [] },
+      { kind: 'not-sold-here', cause: 'reservation' },
+    ];
+    for (const purchase of purchases) {
+      expect(buildStorefrontCartProduct(SEED, { ...PRODUCT, purchase })).toBeNull();
+      const resolved = resolveCartProduct(SEED, { ...PRODUCT, purchase }, { configured: true });
+      expect(resolved.cartProduct).toBeNull();
+      expect(resolved.purchase).toEqual(purchase);
+    }
+  });
+
+  it('resolveCartProduct says how the product is added, and nothing when the read did not', () => {
+    const gift: StorefrontProduct['purchase'] = {
+      kind: 'gift-card',
+      amountsCents: [10000],
+      messageMaxLength: 500,
+    };
+    expect(
+      resolveCartProduct(SEED, { ...PRODUCT, purchase: gift }, { configured: true }).purchase,
+    ).toEqual(gift);
+    expect(resolveCartProduct(SEED, PRODUCT, { configured: true })).not.toHaveProperty('purchase');
+    expect(resolveCartProduct(SEED, null, { configured: false })).not.toHaveProperty('purchase');
+  });
+});
+
+describe('resolveCartProduct viewedProduct', () => {
+  it('reports every read product, at the price its view reports', () => {
+    const viewed = (purchase?: StorefrontProduct['purchase']) =>
+      resolveCartProduct(
+        SEED,
+        { ...PRODUCT, ...(purchase ? { purchase } : {}) },
+        { configured: true },
+      ).viewedProduct;
+    const base = { productSlug: 'example-cabernet-2022', productName: 'Example Cabernet 2022' };
+    expect(viewed()).toEqual({ ...base, priceCents: 4800 });
+    expect(viewed({ kind: 'product' })).toEqual({ ...base, priceCents: 4800 });
+    expect(viewed({ kind: 'not-sold-here', cause: 'ticket' })).toEqual({
+      ...base,
+      priceCents: 4800,
+    });
+    // A gift card and a configured bundle report the store's name, as their adds do.
+    const storeNamed = { productSlug: 'example-cabernet-2022', productName: 'Example Cabernet' };
+    expect(viewed({ kind: 'configured-bundle', basePriceCents: 13500, choiceGroups: [] })).toEqual({
+      ...storeNamed,
+      priceCents: 13500,
+    });
+    expect(viewed({ kind: 'gift-card', amountsCents: [10000], messageMaxLength: 500 })).toEqual(
+      storeNamed,
+    );
+  });
+
+  it('falls back to the seed title for a store product with no name, and never reports a blank one', () => {
+    const gift = { kind: 'gift-card', amountsCents: [10000], messageMaxLength: 500 } as const;
+    const unnamed = { ...PRODUCT, name: ' ', purchase: { ...gift, amountsCents: [10000] } };
+    expect(resolveCartProduct(SEED, unnamed, { configured: true }).viewedProduct?.productName).toBe(
+      'Example Cabernet 2022',
+    );
+    const blank = resolveCartProduct({ ...SEED, title: '  ' }, unnamed, { configured: true });
+    expect(blank.viewedProduct).not.toHaveProperty('productName');
+    const blankWine = resolveCartProduct({ ...SEED, title: '' }, PRODUCT, { configured: true });
+    expect(blankWine.viewedProduct).not.toHaveProperty('productName');
+  });
+
+  it('is absent without a read', () => {
+    expect(resolveCartProduct(SEED, null, { configured: true })).not.toHaveProperty(
+      'viewedProduct',
+    );
+    expect(resolveCartProduct(SEED, null, { configured: false })).not.toHaveProperty(
+      'viewedProduct',
+    );
+  });
+});

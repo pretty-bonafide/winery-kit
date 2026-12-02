@@ -1,5 +1,6 @@
 export * from './bundle-caption.js';
 export * from './bundle-choices.js';
+export * from './bundle-pick-rules.js';
 export * from './cart-indicator-state.js';
 export * from './cart-refusal.js';
 export * from './cart-store.js';

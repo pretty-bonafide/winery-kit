@@ -5,6 +5,75 @@
 take it: **must** (it will not compile, or it breaks), **notice** (it behaves
 differently with no code change) and **may** (opt-in).
 
+## 0.10.0
+
+The kit plans every kind of add from the product read: a product, a fixed
+bundle, a gift card and a configured bundle, so paco and maha share the gift
+card and pick-your-own logic. README "Gift cards and configured bundles" has the
+details. Nothing a site compiles against is removed.
+
+### Added
+
+- `/pdp`: `planCartAdd({ seed, product, order? })`.
+  - Returns `{ ok: true, input }` or `{ ok: false, problem: CartAddProblem }`, typed by the order: a `GiftCardOrder` plans a `GiftCardAddInput`, a `ConfiguredBundleOrder` a `ConfiguredBundleAddInput`, no order an `AddToCartInput`.
+  - A product (or no descriptor) is the add `buildStorefrontCartProduct` gives, unchanged.
+  - A fixed bundle is that add with its wines in `display.components`.
+  - A configured bundle resolves the order's `picks` (`resolveBundleChoices`) at the order's `expectedUnitPriceCents`, else the kit's price, captioned with the chosen wines. It is added as the read's default variation; without one it is `no-sellable-variation`.
+  - A gift card checks the order's amount (`checkGiftCardAmount`), requires a recipient email that passes zod's `z.email()` (the platform's check) and a message within `messageMaxLength`, and trims both.
+  - Bundle captions name a wine `<product> — <variation title>` when the read gives a title, as the platform names such a line, else by the product name.
+  - `CartAddProblem`:
+    - `product-unread`
+    - `not-sold-here`
+    - `needs-order`
+    - `order-mismatch`
+    - `no-sellable-variation`
+    - `gift-card-order-refused`, with every `GiftCardOrderIssue`
+    - `bundle-choices-refused`, with the `BundleChoicesRefusal`
+
+    It never substitutes an amount or a wine.
+  - Types: `CartAddPlan`, `CartAddPlanInput`, `CartAddOrder`, `GiftCardOrder`, `ConfiguredBundleOrder`, `GiftCardOrderIssue`, `CartAddProblem`.
+- `/pdp`: `checkGiftCardOrderFields(order, { messageMaxLength? })`, the planner's recipient-email and message rule for a form to run before any store read. It returns the same `GiftCardOrderIssue`s.
+- `/pdp`: `planCardPurchase(seed, product)`, what a product card's button does: `add`, `open-product-page` (a gift card, a configured bundle), `not-sold-here` or `unavailable`. Each arm for a read product carries `viewedProduct`. It needs the product detail read: the list read carries no `purchase`. Type `CardPurchase`.
+- `/pdp`: `ResolvedCartProduct.purchase`, the read's descriptor, and `ResolvedCartProduct.viewedProduct`, what `product_viewed` reports for it. Type `ViewedProduct`.
+- `/react`: `usePurchaseAction`'s `viewedProduct` option, reported as the card's `product_viewed` while it has no `input`.
+- `/react`: `usePurchasePanel().purchase`, the same.
+- `/cart`: picker rules for one choice group: `canAddBundleUnit`, `maxBundleUnitsFor`, `isBundlePickComplete` and `BundleGroupRules`.
+- `/cart`: `AddToCartInput.display.components`, a fixed bundle's wines for the optimistic line's caption.
+- `/analytics`: `productAddedToCartEvent(input)`, the `product_added_to_cart` event `useAddToCart` sends, for a page that adds through `cartStore` itself. Type `ProductAddedToCartInput`.
+
+### Changed
+
+- **`buildStorefrontCartProduct` and `resolveCartProduct`** give no add (`null`) for a gift card, a configured bundle or a product not sold here. Before, they gave a plain variation add, which the platform refuses (`gift_card_requires_gift_line`, `configuration_required`).
+- **A fixed bundle's add** carries its wines, so its line is captioned as soon as it is added, not when the platform answers.
+- **The platform owns a bundle line's caption once the add is answered.** The cart store replaces the caption an add showed with the components of the line the platform wrote (before, it only filled a line that had none). A platform line without components keeps the add's caption.
+- **A gift-card or configured-bundle line is titled by the platform.** `planCartAdd` titles it with the store's product name (the seed's title only when the product has none), and the settled line takes the platform's title. A product or fixed-bundle line keeps its CMS title, as before.
+- **`usePurchaseAction` takes any `CartAddInput`.** A product add behaves as before.
+  - A configured bundle's `quantityInCart` counts the line with its choice.
+  - A gift card is never in the cart.
+  - `resolve-commerce` checks only a product add's variation.
+- **`cardProductView`** takes any `CartAddInput`: a gift card or a configured bundle reports its `productSlug`. With no input it reports an optional `viewedProduct`.
+- **A panel with no add** (a gift card, a configured bundle, a product not sold here, no priced variation) reports `product_viewed` with the read's slug and price: a configured bundle's base price, the default variation's otherwise, none for a gift card.
+- **A gift card's or configured bundle's `product_viewed`** (panel or card) reports the store's product name, the name its `product_added_to_cart` reports; every other product keeps the CMS title. No view reports a blank `product_name`; it is left out.
+- **A cart write answered after `cartStore.configure({ adapter })`** (as `CartRuntime` does on navigation) is dropped: it adopts no line id, changes no title or caption, and settles nothing.
+- **A gift-card or configured-bundle panel** suggests no alternative wine and reads none. A panel for a product not sold here verifies its suggestion, like any panel whose wine cannot be bought.
+
+### Upgrading a site from 0.9.1
+
+- **must**, only if the site's code needs it: code that reads `UsePurchaseActionOptions.input` as an `AddToCartInput` narrows on `kind` first.
+- **notice**
+  - A card or panel on a gift-card, configured-bundle or not-sold-here product now shows UNAVAILABLE (a card) or `degraded` (a panel) before any click, where its add used to fail at the platform. Use `planCardPurchase` to link the card to the product page, and `usePurchasePanel().purchase` to show the page's own form.
+  - A fixed bundle's cart line shows its `Includes:` caption at once. Its names are composed from the product read (`<product> — <variation title>`, else the product name). A wine the platform names by its unit (`<product> <unitName>`) reads differently for a moment, since the product read carries no unit, and takes the platform's name when the add is answered.
+  - A configured bundle's caption, including one a site passed in `display.components`, is replaced by the platform's when the add is answered.
+  - A gift-card or configured-bundle add's line, and its `product_added_to_cart` `product_name`, use the store's product name (paco's pair reads "2026 Holiday Pack", not its CMS title), so it no longer changes on the next cart read.
+  - `product_viewed` on a gift-card panel reports no `price_cents` (it reported the default variation's price, e.g. maha's 2500).
+  - `product_viewed` on a gift-card or configured-bundle panel reports the store's product name instead of the CMS title (paco's pair: "2026 Holiday Pack", not "Pick a Pair").
+  - A product card on a gift card, a configured bundle or a product not sold here that builds its input with `buildStorefrontCartProduct` now gets `null` and reports no `product_viewed` (it reported one with the default variation's price). Pass `planCardPurchase(...).viewedProduct` to `usePurchaseAction` to keep it.
+  - A panel for a product not sold here shows `degraded` and may show a verified alternative wine (it was `purchasable`, with an add the platform refused).
+- **may**
+  - Plan gift-card and pick-your-own adds with `planCartAdd`, and drive the button with `usePurchaseAction` (pass a `resolved` policy).
+  - Replace a site's own picker limits with `canAddBundleUnit`, `maxBundleUnitsFor` and `isBundlePickComplete`.
+  - Replace a site's own add event with `productAddedToCartEvent`.
+
 ## 0.9.1
 
 - **notice:** the cart sidebar's footer labels the amount "Subtotal" instead of

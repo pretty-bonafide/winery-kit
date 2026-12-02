@@ -157,6 +157,68 @@ describe('cartStore — local-first', () => {
     expect(s.cart?.lines[0].components).toEqual(components);
   });
 
+  it("replaces the add's guessed caption with the platform's once it answers", async () => {
+    const serverComponents = [{ title: '2022 Syrah 750 mL bottle', quantity: 3 }];
+    cartStore.configure({
+      adapter: stubAdapter({
+        addItem: async () =>
+          snapshot('cart', [
+            {
+              id: 'srv-1',
+              productId: 'p-cab',
+              purchaseOptionId: 'v-cab',
+              title: '2022 Cabernet',
+              quantity: 1,
+              unitPrice: 4500,
+              components: serverComponents,
+            },
+          ]),
+      }),
+      initialCart: EMPTY,
+    });
+
+    await cartStore.addItem({
+      ...cab,
+      display: { ...cab.display, components: [{ title: '2022 Syrah \u2014 750', quantity: 3 }] },
+    });
+    expect(cartStore.getSnapshot().cart?.lines[0].components).toEqual([
+      { title: '2022 Syrah \u2014 750', quantity: 3 },
+    ]);
+    await flushDebouncedCartWork();
+
+    const [line] = cartStore.getSnapshot().cart?.lines ?? [];
+    expect(line?.id).toBe(OPTIMISTIC_CAB_ID);
+    expect(line?.components).toEqual(serverComponents);
+  });
+
+  it("keeps a product line's CMS title when the platform names it otherwise", async () => {
+    cartStore.configure({
+      adapter: stubAdapter({
+        addItem: async () =>
+          snapshot('cart', [{ ...serverCabCart.lines[0], title: '2022 Cabernet 750 mL bottle' }]),
+      }),
+      initialCart: EMPTY,
+    });
+
+    await cartStore.addItem(cab);
+    await flushDebouncedCartWork();
+
+    expect(cartStore.getSnapshot().cart?.lines[0]?.title).toBe('2022 Cabernet');
+  });
+
+  it("keeps the add's caption when the platform's line has none", async () => {
+    cartStore.configure({
+      adapter: stubAdapter({ addItem: async () => serverCabCart }),
+      initialCart: EMPTY,
+    });
+    const caption = [{ title: '2022 Syrah \u2014 750', quantity: 3 }];
+
+    await cartStore.addItem({ ...cab, display: { ...cab.display, components: caption } });
+    await flushDebouncedCartWork();
+
+    expect(cartStore.getSnapshot().cart?.lines[0].components).toEqual(caption);
+  });
+
   it('leaves a reset cart alone when a bundle add answers after the reset', async () => {
     const gate = deferred<CartSnapshot>();
     cartStore.configure({

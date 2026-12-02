@@ -1,9 +1,12 @@
 import type { ButtonHTMLAttributes, MouseEvent } from 'react';
-import { useEffect, useState } from 'react';
-import type { AddToCartInput, CartErrorPayload } from '../cart/cart-types.js';
+import { useEffect, useMemo, useState } from 'react';
+import type { AddToCartInput, CartAddInput, CartErrorPayload } from '../cart/cart-types.js';
+import { sameCartLineForAdd } from '../cart/optimistic.js';
+import type { ViewedProduct } from '../pdp/viewed-product.js';
 import { cardProductView } from './product-view.js';
 import { useAddToCart } from './use-add-to-cart.js';
 import { useCartLineQuantity } from './use-cart-line-quantity.js';
+import { useCartStore } from './use-cart-store.js';
 import { useVariationCommerce } from './use-customer-commerce.js';
 import { useProductView } from './use-product-view.js';
 
@@ -46,7 +49,8 @@ export type PurchaseActionPolicy =
   | {
       /** The action hook owns the customer-commerce availability check. Use for
        * simple list/card buttons that do not already have a richer state
-       * machine. */
+       * machine. It checks a product add's variation only: a gift card or a
+       * configured bundle has no such check, so pass `resolved` for those. */
       kind: 'resolve-commerce';
     }
   | {
@@ -61,21 +65,30 @@ export type PurchaseActionPolicy =
     };
 
 export interface UsePurchaseActionOptions {
-  /** Normalized cart input. Presentation code may source this from a CMS seed,
-   * PDP panel state, or another page-model adapter, but the action policy stays
-   * here. */
-  input?: AddToCartInput | null;
+  /** Normalized cart input, of any kind (`planCartAdd` builds one). Presentation
+   * code may source this from a CMS seed, PDP panel state, or another
+   * page-model adapter, but the action policy stays here. */
+  input?: CartAddInput | null;
   /** External product-state gate from the caller, e.g. an intentionally disabled
    * row or PDP state-machine result. */
   disabled?: boolean;
   /** Label for explicit disabled / unavailable states. */
   disabledLabel?: string;
   labels?: Partial<PurchaseActionLabels>;
-  /** Override the identity used for in-cart matching. Defaults to `input`. */
+  /** Override the identity used for in-cart matching. Defaults to a product
+   * add's `input`. Without it a configured bundle counts the line with its
+   * choice (`sameCartLineForAdd`), and a gift card is never in the cart (each
+   * card is a line of its own). */
   identity?: PurchaseActionIdentity;
-  /** Override the variation id used for customer-commerce checks. Defaults to
-   * `input.purchaseOptionId ?? input.variantId`. */
+  /** Override the variation id used for customer-commerce checks. Defaults to a
+   * product add's `input.purchaseOptionId ?? input.variantId` (none for other
+   * kinds). */
   variationId?: string;
+  /** The product this card shows, for `product_viewed` while it has no `input`:
+   * a card whose product is added on its own page (a gift card, a configured
+   * bundle) or not sold here. `planCardPurchase` gives it. Ignored once there
+   * is an `input`, which reports itself. */
+  viewedProduct?: ViewedProduct;
   /** Customer-aware purchase policy. Defaults to `resolve-commerce`, which
    * makes this hook perform the same availability checks for simple buttons that
    * the PDP state machine performs before passing `resolved` policy here. */
@@ -132,12 +145,18 @@ export function usePurchaseAction(options: UsePurchaseActionOptions): PurchaseAc
   const resolvesCommerce = policy.kind === 'resolve-commerce';
 
   const { addToCart, error, isAdding, isConfigured, status } = useAddToCart(input ?? undefined);
-  const variationId = options.variationId ?? input?.purchaseOptionId ?? input?.variantId;
+  const productInput = input && isProductAdd(input) ? input : null;
+  const variationId =
+    options.variationId ?? productInput?.purchaseOptionId ?? productInput?.variantId;
   const { availability, commerce } = useVariationCommerce(
     isHydrated && resolvesCommerce ? variationId : undefined,
   );
-  const quantityInCart = useCartLineQuantity(identity ?? input ?? {});
-  const viewRef = useProductView(cardProductView(input));
+  const productQuantity = useCartLineQuantity(identity ?? productInput ?? {});
+  const configuredQuantity = useConfiguredBundleQuantity(
+    !identity && input?.kind === 'configured-bundle' ? input : null,
+  );
+  const quantityInCart = configuredQuantity ?? productQuantity;
+  const viewRef = useProductView(cardProductView(input, options.viewedProduct));
   const expectsCommerceCheck = Boolean(
     isHydrated && resolvesCommerce && variationId && commerce.variationIds.includes(variationId),
   );
@@ -219,6 +238,28 @@ export function usePurchaseAction(options: UsePurchaseActionOptions): PurchaseAc
   };
 }
 
+function isProductAdd(input: CartAddInput): input is AddToCartInput {
+  return input.kind !== 'gift-card' && input.kind !== 'configured-bundle';
+}
+
+/** How many of a configured bundle, with this choice, the cart holds; null when
+ * `input` is not one (the product count applies). */
+function useConfiguredBundleQuantity(
+  input: Extract<CartAddInput, { kind: 'configured-bundle' }> | null,
+): number | null {
+  const { cart } = useCartStore();
+  return useMemo(
+    () =>
+      input
+        ? (cart?.lines ?? []).reduce(
+            (total, line) => (sameCartLineForAdd(line, input) ? total + line.quantity : total),
+            0,
+          )
+        : null,
+    [cart?.lines, input],
+  );
+}
+
 function resolveDisabledReason({
   disabled,
   input,
@@ -230,7 +271,7 @@ function resolveDisabledReason({
   policyPending,
 }: {
   disabled: boolean;
-  input: AddToCartInput | null;
+  input: CartAddInput | null;
   isAdding: boolean;
   isChecking: boolean;
   isConfigured: boolean;

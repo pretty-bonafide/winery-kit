@@ -140,6 +140,11 @@ describe('cartStore: gift cards', () => {
     await expect(second).resolves.toBeDefined();
     expect(addItem).toHaveBeenCalledTimes(2);
     expect(addItem.mock.calls[0]?.[0]).toEqual(GIFT);
+    // Settled, each line takes the title the platform gave it.
+    expect(cartStore.getSnapshot().cart?.lines.map((line) => line.title)).toEqual([
+      'Gift card — $50',
+      'Gift card — $50',
+    ]);
   });
 
   it('takes a refused card back off the cart and rejects with the platform refusal', async () => {
@@ -217,6 +222,42 @@ describe('cartStore: configured bundles', () => {
     await cartStore.removeItem(line?.id ?? '');
     await flushDebouncedCartWork();
     expect(removeItem).toHaveBeenCalledWith('srv-pack');
+  });
+
+  it('drops an answer that lands after the store was given a new adapter', async () => {
+    let answer: (cart: CartAddResult) => void = () => {};
+    const oldAdd = vi.fn(
+      () =>
+        new Promise<CartAddResult>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    cartStore.configure({ adapter: stubAdapter({ addItem: oldAdd }), initialCart: EMPTY });
+    const pack: CartAddInput = {
+      ...PACK,
+      display: { title: 'Pick a Pair', components: [{ title: 'Guess', quantity: 2 }] },
+    };
+    const add = settle(cartStore.addItem(pack));
+    await flushDebouncedCartWork();
+    expect(oldAdd).toHaveBeenCalledTimes(1);
+
+    // CartRuntime reconfigures on navigation: same cart shown, new adapter.
+    const removeItem = vi.fn(async () => EMPTY);
+    cartStore.configure({ adapter: stubAdapter({ removeItem }) });
+    expect((await add).ok).toBe(false);
+
+    answer({ ...snapshot([serverPack()]), addedLineId: 'srv-pack' });
+    await flush();
+    await flush();
+
+    const [line] = cartStore.getSnapshot().cart?.lines ?? [];
+    expect(line?.title).toBe('Pick a Pair');
+    expect(line?.components).toEqual([{ title: 'Guess', quantity: 2 }]);
+
+    // The old answer's line id was never adopted: nothing addresses it.
+    await cartStore.removeItem(line?.id ?? '');
+    await flushDebouncedCartWork();
+    expect(removeItem).not.toHaveBeenCalledWith('srv-pack');
   });
 
   it('joins an equal choice onto the line already in the cart', async () => {
