@@ -108,6 +108,17 @@ describe('CartSidebarView gift-card lines', () => {
   });
 });
 
+describe('CartSidebarView footer', () => {
+  it('labels the amount Subtotal and counts no bottles', () => {
+    const { container } = renderView([GIFT, PACK]);
+    const footer = container.querySelector('.pgc-total-purchase');
+
+    expect(footer?.querySelector('.pgc-total-sub-label')?.textContent).toBe('Subtotal');
+    expect(footer?.querySelector('.pgc-total-sub')?.textContent).toBe('$235');
+    expect(footer?.textContent).not.toMatch(/bottle/i);
+  });
+});
+
 describe('CartSidebar maps cart lines', () => {
   it('draws a gift-card cart line remove-only', () => {
     const cart: CartSnapshot = {
