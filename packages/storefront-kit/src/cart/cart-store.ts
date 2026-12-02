@@ -1,10 +1,15 @@
 import { hasPageSignedOut } from '../storefront-api/page-sign-out.js';
 import { appendUtmToUrl } from '../utm/core.js';
 import { readStoredUtm } from '../utm/storage.js';
-import { refuseCartAfterSignOut, signedOutCartAction } from './cart-token-sign-out.js';
+import {
+  refuseCartAfterSignOut,
+  signedOutCartAction,
+  signedOutCartError,
+} from './cart-token-sign-out.js';
 import type {
-  AddToCartInput,
   CartAdapter,
+  CartAddInput,
+  CartAddResult,
   CartErrorPayload,
   CartLine,
   CartPromotionView,
@@ -16,8 +21,9 @@ import {
   applyRemoveItem,
   applyUpdateItem,
   isOptimisticLineId,
-  optimisticLineId,
+  optimisticAddLineId,
   sameCartLine,
+  sameCartLineForAdd,
 } from './optimistic.js';
 import { decidePromotionQuote } from './promotion-quote.js';
 import { restCartAdapter } from './rest-cart-client.js';
@@ -110,7 +116,21 @@ let adapterVersion = 0;
 let seeded = false;
 let checkoutWrites = 0;
 const serverLineIds = new Map<string, string>();
-const optimisticInputs = new Map<string, AddToCartInput>();
+const optimisticInputs = new Map<string, CartAddInput>();
+// --- Gift-card and configured-bundle adds -------------------------------------
+// These adds settle when the platform answers, not when the line appears: the
+// promise `addItem` returns resolves with the cart once the add is written, or
+// rejects with the platform's refusal, and a refused add is rolled back off the
+// displayed cart (the line goes, or returns to the quantity it had). A product
+// add keeps resolving at once, as it always has.
+interface PendingAdd {
+  resolve: (cart: CartSnapshot) => void;
+  reject: (error: unknown) => void;
+  /** The line's quantity before this add: 0 when the add started the line. */
+  quantityBefore: number;
+}
+const pendingAdds = new Map<string, PendingAdd[]>();
+let giftCardNonce = 0;
 const QUANTITY_WRITE_DEBOUNCE_MS = 500;
 // Per-line quantity coalescing: while a line is debounced or in flight, further
 // taps only update the desired quantity; the drain loop sends the latest once free.
@@ -314,9 +334,8 @@ function serverIdFor(localId: string): string | null {
  * later edits (and checkout) target the right line. The displayed line keeps
  * its local quantity and price and gains only what the add could not know:
  * what a bundle holds. */
-function adoptServerLineId(input: AddToCartInput, serverCart: CartSnapshot) {
-  const optId = optimisticLineId(input);
-  const serverLine = serverCart.lines.find((line) => sameCartLine(line, input));
+function adoptServerLineId(optId: string, input: CartAddInput, serverCart: CartAddResult) {
+  const serverLine = findAddedServerLine(input, serverCart);
   if (!serverLine) return false;
   serverLineIds.set(optId, serverLine.id);
   optimisticInputs.delete(optId);
@@ -335,6 +354,82 @@ function adoptServerLineId(input: AddToCartInput, serverCart: CartSnapshot) {
   // Flush edits that were queued against the not-yet-acknowledged line.
   if (pendingQuantity.has(optId)) void drainLine(optId);
   return true;
+}
+
+/** The server line an add wrote. A product add finds its variation's line, as
+ * it always has. A gift card (one line per card) and a configured bundle (one
+ * line per choice) are named by the id the add answered; a configured bundle
+ * without one falls back to its choice. */
+function findAddedServerLine(input: CartAddInput, serverCart: CartAddResult) {
+  if (input.kind !== 'gift-card' && input.kind !== 'configured-bundle') {
+    return serverCart.lines.find((line) => sameCartLine(line, input));
+  }
+  const { addedLineId } = serverCart;
+  if (addedLineId) return serverCart.lines.find((line) => line.id === addedLineId);
+  if (input.kind === 'gift-card') return undefined;
+  return serverCart.lines.find((line) => sameCartLineForAdd(line, input));
+}
+
+function settlesOnAnswer(input: CartAddInput) {
+  return input.kind === 'gift-card' || input.kind === 'configured-bundle';
+}
+
+/** The add input with the quantity the outbox wants written. A gift card is
+ * always one card. */
+function withQuantity(input: CartAddInput, quantity: number): CartAddInput {
+  return input.kind === 'gift-card' ? input : { ...input, quantity };
+}
+
+function resolvePendingAdds(localId: string) {
+  const waiting = pendingAdds.get(localId);
+  if (!waiting) return;
+  pendingAdds.delete(localId);
+  for (const add of waiting) add.resolve(currentCart());
+}
+
+function rejectPendingAdds(localId: string, error: unknown) {
+  const waiting = pendingAdds.get(localId);
+  if (!waiting) return;
+  pendingAdds.delete(localId);
+  for (const add of waiting) add.reject(error);
+}
+
+/** A refused gift-card or configured-bundle add: take it back off the
+ * displayed cart (the line goes, or returns to its quantity before the add),
+ * show the platform's message, and reject the add. False when no such add is
+ * waiting on this line, so the caller marks the line failed as before. */
+function rollBackRefusedAdd(localId: string, error: unknown) {
+  const waiting = pendingAdds.get(localId);
+  if (!waiting || waiting.length === 0) return false;
+  const quantityBefore = waiting[0]?.quantityBefore ?? 0;
+  const cart = currentCart();
+  bumpCartGeneration();
+  if (quantityBefore <= 0) {
+    optimisticInputs.delete(localId);
+    serverLineIds.delete(localId);
+    failedLineErrors.delete(localId);
+    setState({
+      cart: applyRemoveItem(cart, localId),
+      error: toCartErrorPayload(error),
+    });
+  } else {
+    failedLineErrors.delete(localId);
+    setState({
+      cart: applyUpdateItem(cart, localId, quantityBefore),
+      error: toCartErrorPayload(error),
+    });
+  }
+  rejectPendingAdds(localId, error);
+  return true;
+}
+
+function quantityFixedError() {
+  return new CartRequestError({
+    code: 'quantity_fixed',
+    message: "This item's quantity can't be changed. Remove it instead.",
+    recoverable: false,
+    refusal: { reason: 'quantity_fixed' },
+  });
 }
 
 function missingServerLineError() {
@@ -364,7 +459,16 @@ function drainLine(localId: string) {
 
   const promise = drainLineQueue(localId).finally(() => {
     drainingLines.delete(localId);
-    if (hasPageSignedOut()) return;
+    if (hasPageSignedOut()) {
+      rejectPendingAdds(localId, signedOutCartError());
+      return;
+    }
+    // An add waiting on this line settles once nothing more is queued for it.
+    if (!pendingQuantity.has(localId) && !drainTimers.has(localId)) {
+      const failed = failedLineErrors.get(localId);
+      if (failed) rejectPendingAdds(localId, new CartRequestError(failed));
+      else resolvePendingAdds(localId);
+    }
     if (!pendingQuantity.has(localId) && !failedLineErrors.has(localId)) {
       clearLineState(localId);
     }
@@ -418,13 +522,14 @@ async function drainLineQueue(localId: string) {
         }
 
         try {
-          const serverCart = await adapter.addItem({ ...input, quantity: target });
+          const serverCart = await adapter.addItem(withQuantity(input, target));
           if (hasPageSignedOut()) return;
           mergeServerPromotions(serverCart);
-          if (!adoptServerLineId(input, serverCart)) throw missingServerLineError();
+          if (!adoptServerLineId(localId, input, serverCart)) throw missingServerLineError();
         } catch (error) {
           if (hasPageSignedOut()) return;
           if (pendingQuantity.has(localId)) continue;
+          if (rollBackRefusedAdd(localId, error)) break;
           markLineFailed(localId, error);
           break;
         }
@@ -451,6 +556,7 @@ async function drainLineQueue(localId: string) {
         if (hasPageSignedOut()) return;
         if (pendingQuantity.has(localId)) continue;
         if (target <= 0) restoreRemovedLine(localId);
+        else if (rollBackRefusedAdd(localId, error)) break;
         markLineFailed(localId, error);
         break;
       }
@@ -493,6 +599,7 @@ export const cartStore = {
       drainingLines.clear();
       failedLineErrors.clear();
       removedLineSnapshots.clear();
+      for (const lineId of [...pendingAdds.keys()]) rejectPendingAdds(lineId, cartNotReadyError());
       quotedGeneration = null;
       inFlightQuoteGeneration = null;
       bumpCartGeneration();
@@ -571,29 +678,49 @@ export const cartStore = {
     return refreshPromise;
   },
 
-  addItem(input: AddToCartInput) {
+  /** Adds to the cart at once and writes it in the background. A product add
+   * resolves immediately. A gift-card or configured-bundle add resolves when
+   * the platform has written it, and rejects with its refusal (a
+   * `CartRequestError` whose `refusal` says why, and whose message is the
+   * platform's), after taking the add back off the displayed cart. */
+  addItem(input: CartAddInput): Promise<CartSnapshot> {
     if (hasPageSignedOut()) return Promise.reject(signedOutCartAction());
     if (!state.isConfigured) return Promise.reject(cartNotReadyError());
     seeded = true;
     bumpCartGeneration();
-    setState({ cart: applyAddItem(currentCart(), input), error: null, isSidebarOpen: true });
+    const before = currentCart();
+    const existing = before.lines.find((cartLine) => sameCartLineForAdd(cartLine, input));
+    giftCardNonce += 1;
+    const localId = existing?.id ?? optimisticAddLineId(input, String(giftCardNonce));
+    setState({
+      cart: applyAddItem(before, input, { lineId: localId }),
+      error: null,
+      isSidebarOpen: true,
+    });
 
-    const line = currentCart().lines.find((cartLine) => sameCartLine(cartLine, input));
-    const localId = line?.id ?? optimisticLineId(input);
+    const line = currentCart().lines.find((cartLine) => cartLine.id === localId);
+    const quantity = input.kind === 'gift-card' ? 1 : (input.quantity ?? 1);
     if (isOptimisticLineId(localId)) {
-      optimisticInputs.set(localId, {
-        ...input,
-        quantity: input.quantity ?? 1,
-      });
+      optimisticInputs.set(localId, withQuantity(input, quantity));
     }
-    pendingQuantity.set(localId, line?.quantity ?? input.quantity ?? 1);
+    pendingQuantity.set(localId, line?.quantity ?? quantity);
     scheduleDrainLine(localId);
-    return Promise.resolve(state.cart as CartSnapshot);
+    if (!settlesOnAnswer(input)) return Promise.resolve(state.cart as CartSnapshot);
+    return new Promise<CartSnapshot>((resolve, reject) => {
+      const waiting = pendingAdds.get(localId) ?? [];
+      waiting.push({ resolve, reject, quantityBefore: existing?.quantity ?? 0 });
+      pendingAdds.set(localId, waiting);
+    });
   },
 
+  /** A line whose quantity is fixed (a gift card) only goes: 0 removes it,
+   * and any other quantity is refused with `quantity_fixed`, changing nothing. */
   updateItem(lineId: string, quantity: number) {
     if (hasPageSignedOut()) return Promise.reject(signedOutCartAction());
     if (!state.isConfigured) return Promise.reject(cartNotReadyError());
+    const fixed = currentCart().lines.find((line) => line.id === lineId)?.quantityFixed === true;
+    if (fixed && quantity > 0) return Promise.reject(quantityFixedError());
+    if (fixed) return cartStore.removeItem(lineId);
     seeded = true;
     failedLineErrors.delete(lineId);
     bumpCartGeneration();

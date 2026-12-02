@@ -100,6 +100,33 @@ const bundle: CartLineView = {
   ],
 };
 
+// A configured (pick-your-own) bundle: one line, captioned with the wines the
+// shopper chose. Its quantity steps like any bundle's.
+const pickAPair: CartLineView = {
+  id: 'pair',
+  productId: '2026-holiday-pack',
+  title: '2026 Holiday Pack',
+  unitPrice: 13500,
+  purchaseQty: 1,
+  mode: 'purchase',
+  components: [
+    { title: '2023 Among the Ranks', quantity: 1 },
+    { title: '2023 Hermosillo', quantity: 1 },
+  ],
+};
+
+// A gift card: one card per line, remove-only (no stepper), showing who it is for.
+const giftCard: CartLineView = {
+  id: 'gift',
+  productId: 'gift-card',
+  title: 'Gift Card',
+  unitPrice: 10000,
+  purchaseQty: 1,
+  mode: 'purchase',
+  giftCard: { amountCents: 10000, recipientEmail: 'jo@example.com' },
+  quantityFixed: true,
+};
+
 // ---------------------------------------------------------------------------
 // Automatic order promotions (cart-level) — threshold-driven offers. A nudge
 // while unmet (with optional progress bar); a savings/perk line once applied.
@@ -226,6 +253,7 @@ export const WishlistOnly: Story = {
   args: { initialLines: [byRequest, { ...byRequest, id: 'syrah', title: '2018 Library Syrah', unitPrice: 6400 }] },
 };
 export const BundleLine: Story = { args: { initialLines: [bundle, chardonnay] } };
+export const GiftCardAndPickAPair: Story = { args: { initialLines: [giftCard, pickAPair, chardonnay] } };
 export const Processing: Story = { args: { mutating: true } };
 export const ErrorState: Story = { args: { errorMessage: 'We couldn’t update your cart. Please try again.' } };
 

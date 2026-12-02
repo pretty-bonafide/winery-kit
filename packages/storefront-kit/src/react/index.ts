@@ -5,7 +5,12 @@ export type {
   CartSidebarTheme,
   CartSidebarViewProps,
 } from './CartSidebar.js';
-export { CartSidebar, CartSidebarView, default as CartSidebarComponent } from './CartSidebar.js';
+export {
+  CartSidebar,
+  CartSidebarView,
+  default as CartSidebarComponent,
+  giftCardRecipientCaption,
+} from './CartSidebar.js';
 export * from './commerce-action-recipe.js';
 export * from './use-add-to-cart.js';
 export * from './use-cart-indicator.js';
