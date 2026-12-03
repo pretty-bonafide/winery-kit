@@ -26,7 +26,7 @@ import {
   sameCartLine,
   sameCartLineForAdd,
 } from './optimistic.js';
-import { decidePromotionQuote } from './promotion-quote.js';
+import { decidePromotionQuote, withoutQuotedSavings } from './promotion-quote.js';
 import { restCartAdapter } from './rest-cart-client.js';
 
 export interface CartStoreState {
@@ -217,11 +217,16 @@ function withLines(cart: CartSnapshot, lines: CartLine[]): CartSnapshot {
   };
 }
 
-/** For adapters without `getPromotions`, promotions ride on write responses. */
+/** For adapters without `getPromotions`, promotions ride on write responses.
+ * A write response is not tied to the displayed contents: responses can land
+ * out of order, and a failed write leaves the display ahead of the server. Its
+ * promotions keep their names and nudges and carry no amount. */
 function mergeServerPromotions(serverCart: CartSnapshot) {
   if (adapter.getPromotions) return;
   if (!('promotions' in serverCart)) return;
-  setState({ cart: { ...currentCart(), promotions: serverCart.promotions ?? [] } });
+  setState({
+    cart: { ...currentCart(), promotions: withoutQuotedSavings(serverCart.promotions ?? []) },
+  });
 }
 
 function isOutboxIdle() {
@@ -231,6 +236,13 @@ function isOutboxIdle() {
 /** The displayed cart's contents changed: any quote so far is out of date. */
 function bumpCartGeneration() {
   cartGeneration += 1;
+}
+
+/** An edited cart keeps its promotions' names and nudges, not their amounts. */
+function editedCart(cart: CartSnapshot): CartSnapshot {
+  if (!cart.promotions) return cart;
+  const promotions = withoutQuotedSavings(cart.promotions);
+  return promotions === cart.promotions ? cart : { ...cart, promotions };
 }
 
 function setPromotions(promotions: CartPromotionView[]) {
@@ -447,13 +459,13 @@ function rollBackRefusedAdd(localId: string, error: unknown) {
     serverLineIds.delete(localId);
     failedLineErrors.delete(localId);
     setState({
-      cart: applyRemoveItem(cart, localId),
+      cart: editedCart(applyRemoveItem(cart, localId)),
       error: toCartErrorPayload(error),
     });
   } else {
     failedLineErrors.delete(localId);
     setState({
-      cart: applyUpdateItem(cart, localId, quantityBefore),
+      cart: editedCart(applyUpdateItem(cart, localId, quantityBefore)),
       error: toCartErrorPayload(error),
     });
   }
@@ -737,7 +749,7 @@ export const cartStore = {
     giftCardNonce += 1;
     const localId = existing?.id ?? optimisticAddLineId(input, String(giftCardNonce));
     setState({
-      cart: applyAddItem(before, input, { lineId: localId }),
+      cart: editedCart(applyAddItem(before, input, { lineId: localId })),
       error: null,
       isSidebarOpen: true,
     });
@@ -768,7 +780,7 @@ export const cartStore = {
     seeded = true;
     failedLineErrors.delete(lineId);
     bumpCartGeneration();
-    setState({ cart: applyUpdateItem(currentCart(), lineId, quantity), error: null });
+    setState({ cart: editedCart(applyUpdateItem(currentCart(), lineId, quantity)), error: null });
     pendingQuantity.set(lineId, quantity);
     scheduleDrainLine(lineId);
     syncPromotions();
@@ -783,7 +795,7 @@ export const cartStore = {
     if (line) removedLineSnapshots.set(lineId, line);
     failedLineErrors.delete(lineId);
     bumpCartGeneration();
-    setState({ cart: applyRemoveItem(currentCart(), lineId), error: null });
+    setState({ cart: editedCart(applyRemoveItem(currentCart(), lineId)), error: null });
     // Queue a server delete; for a not-yet-acknowledged line it fires once the
     // add resolves and supplies the real id.
     pendingQuantity.set(lineId, 0);

@@ -745,6 +745,86 @@ describe('cartStore — lazy promotion quote', () => {
     expect(cartStore.getSnapshot().cart?.promotions).toEqual([SPRING]);
   });
 
+  it('withholds a quoted saving from an edit until the quote for the edited cart lands', async () => {
+    const SIX_OFF = { id: 'promo_six', title: '$6 off six bottles', applied: true };
+    const requote = deferred<CartPromotionView[]>();
+    const getPromotions = vi
+      .fn<() => Promise<CartPromotionView[]>>()
+      .mockResolvedValueOnce([{ ...SIX_OFF, savings: 600 }])
+      .mockReturnValueOnce(requote.promise);
+    cartStore.configure({
+      adapter: stubAdapter({ getPromotions, updateItem: async () => L1 }),
+      initialCart: L1,
+    });
+    cartStore.openSidebar();
+    await flush();
+    expect(cartStore.getSnapshot().cart?.promotions).toEqual([{ ...SIX_OFF, savings: 600 }]);
+
+    void cartStore.updateItem('L1', 5);
+    // The write is pending: the name stays, the amount does not.
+    expect(cartStore.getSnapshot().cart?.promotions).toEqual([SIX_OFF]);
+
+    await flushDebouncedCartWork();
+    // The write settled and the new quote is in flight.
+    expect(getPromotions).toHaveBeenCalledTimes(2);
+    expect(cartStore.getSnapshot().cart?.promotions).toEqual([SIX_OFF]);
+
+    requote.resolve([{ ...SIX_OFF, savings: 500 }]);
+    await flush();
+    expect(cartStore.getSnapshot().cart?.promotions).toEqual([{ ...SIX_OFF, savings: 500 }]);
+  });
+
+  it('keeps a saving withheld while the quote for the edited cart never answers', async () => {
+    const SIX_OFF = { id: 'promo_six', title: '$6 off six bottles', applied: true };
+    const getPromotions = vi
+      .fn<() => Promise<CartPromotionView[]>>()
+      .mockResolvedValueOnce([{ ...SIX_OFF, savings: 600 }])
+      .mockReturnValueOnce(new Promise<CartPromotionView[]>(() => {}));
+    cartStore.configure({
+      adapter: stubAdapter({ getPromotions, updateItem: async () => L1 }),
+      initialCart: L1,
+    });
+    cartStore.openSidebar();
+    await flush();
+
+    void cartStore.updateItem('L1', 5);
+    await flushDebouncedCartWork();
+    await flush();
+
+    expect(getPromotions).toHaveBeenCalledTimes(2);
+    expect(cartStore.getSnapshot().cart?.promotions).toEqual([SIX_OFF]);
+  });
+
+  it('shows a write response promotion by name and never with an amount', async () => {
+    const SIX_OFF = { id: 'promo_six', title: '$6 off six bottles', applied: true };
+    const twoLines = snapshot('cart', [
+      { id: 'L1', productId: 'p1', title: 'Wine', quantity: 1, unitPrice: 1000 },
+      { id: 'L2', productId: 'p2', title: 'Rosé', quantity: 1, unitPrice: 1000 },
+    ]);
+    const first = deferred<CartSnapshot>();
+    const second = deferred<CartSnapshot>();
+    const updateItem = vi
+      .fn<CartAdapter['updateItem']>()
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    cartStore.configure({ adapter: stubAdapter({ updateItem }), initialCart: twoLines });
+
+    void cartStore.updateItem('L1', 3);
+    void cartStore.updateItem('L2', 3);
+    await flushDebouncedCartWork();
+    expect(updateItem).toHaveBeenCalledTimes(2);
+
+    // The later write answers first, then the earlier one: neither response
+    // says which contents its amount was priced for.
+    second.resolve({ ...twoLines, promotions: [{ ...SIX_OFF, savings: 600 }] });
+    await flush();
+    expect(cartStore.getSnapshot().cart?.promotions).toEqual([SIX_OFF]);
+
+    first.resolve({ ...twoLines, promotions: [{ ...SIX_OFF, savings: 400 }] });
+    await flush();
+    expect(cartStore.getSnapshot().cart?.promotions).toEqual([SIX_OFF]);
+  });
+
   it('ignores a quote from a replaced adapter, and drops its promotions', async () => {
     const stale = deferred<CartPromotionView[]>();
     cartStore.configure({

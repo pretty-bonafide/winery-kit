@@ -266,7 +266,8 @@ export const PromotionNudge: Story = {
 export const PromotionApplied: Story = {
   args: { initialLines: sixBottles, promotions: [freeShipApplied] },
 };
-// Percentage-off applied: a savings amount + "You save" line in the footer.
+// Percentage-off applied: a savings amount, a "You save" line and a Total row
+// (subtotal less the saving, before shipping and tax) in the footer.
 export const PromotionPercentOff: Story = {
   args: { initialLines: sixBottles, promotions: [bulkApplied] },
 };

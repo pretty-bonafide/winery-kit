@@ -6,6 +6,8 @@
 // match the displayed one), and at most one at a time. The cart store (the shell)
 // feeds in the facts and acts on the decision.
 
+import type { CartPromotionView } from './cart-types.js';
+
 export interface PromotionQuoteFacts {
   /** The configured adapter can quote promotions on demand (`getPromotions`). */
   canQuote: boolean;
@@ -48,4 +50,13 @@ export function decidePromotionQuote(facts: PromotionQuoteFacts): PromotionQuote
   // lands, and its completion re-evaluates, so the newest cart is quoted next.
   if (facts.inFlightGeneration !== null) return 'skip';
   return 'quote';
+}
+
+/** A saving is an amount quoted for one cart's contents. When the contents
+ * change, promotions keep their names and nudges but lose their amounts until
+ * a quote for the new contents lands. The same array comes back when none
+ * carries an amount. */
+export function withoutQuotedSavings(promotions: CartPromotionView[]): CartPromotionView[] {
+  if (!promotions.some((promotion) => promotion.savings !== undefined)) return promotions;
+  return promotions.map(({ savings: _savings, ...promotion }) => promotion);
 }

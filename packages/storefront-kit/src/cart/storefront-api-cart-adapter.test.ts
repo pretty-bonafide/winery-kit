@@ -236,6 +236,18 @@ describe('getCart / getPromotions', () => {
           drafts: [
             {
               calculation: {
+                subtotal: 10400,
+                totalDiscount: 1040,
+                appliedPromotions: [
+                  {
+                    promotion: {
+                      id: 'promo_spring',
+                      name: 'Spring Sale',
+                      description: 'Save on the spring release',
+                    },
+                    discountAmount: 1040,
+                  },
+                ],
                 promotionDisplay: {
                   progress: [
                     {
@@ -282,6 +294,7 @@ describe('getCart / getPromotions', () => {
         id: 'promo_spring',
         title: 'Spring Sale',
         applied: true,
+        savings: 1040,
       },
     ]);
     const quoteCall = (fetcher as ReturnType<typeof vi.fn>).mock.calls.find(([url]) =>
