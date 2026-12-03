@@ -4,7 +4,7 @@
 // - <PurchasePanel.Root> + parts (PurchasePanel.Price, .Stepper, .AddToCart,
 //   .States, …) — brands with structural needs compose their own layout;
 //   handlers, disabled logic, aria, and state gating stay in the parts.
-// The raw usePurchasePanel hook (@pretty-good/storefront-kit/react) remains
+// The raw usePurchasePanel hook (@bonafide/storefront-kit/react) remains
 // the final escape hatch.
 import { PurchasePanel as PurchasePanelBase } from './purchase-panel.js';
 import { PurchasePanelRoot, usePurchasePanelContext } from './purchase-panel-context.js';

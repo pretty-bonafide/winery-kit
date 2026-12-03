@@ -8,8 +8,8 @@
 // same Root internally, so both tiers share one behavior path.
 import { createContext, useContext } from 'react';
 import type { ReactNode } from 'react';
-import type { UsePurchasePanelOptions, UsePurchasePanelResult } from '@pretty-good/storefront-kit/react';
-import { usePurchasePanel } from '@pretty-good/storefront-kit/react';
+import type { UsePurchasePanelOptions, UsePurchasePanelResult } from '@bonafide/storefront-kit/react';
+import { usePurchasePanel } from '@bonafide/storefront-kit/react';
 
 export interface PurchasePanelContextValue extends UsePurchasePanelResult {
   /** Display noun for quantities (stepper aria-labels), e.g. "bottle". */

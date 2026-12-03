@@ -14,7 +14,8 @@
     "release:set-version": "node scripts/set-version.mjs",
     "release:check": "node scripts/release-check.mjs",
     "release:pack": "node scripts/release-pack.mjs",
-    "release:publish": "node scripts/release-publish.mjs"
+    "release:publish": "node scripts/release-publish.mjs",
+    "release:npm": "node scripts/release-npm-publish.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.4.16"

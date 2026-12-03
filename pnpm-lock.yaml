@@ -54,7 +54,7 @@ importers:
 
   packages/winery-ui:
     devDependencies:
-      '@pretty-good/storefront-kit':
+      '@bonafide/storefront-kit':
         specifier: file:../storefront-kit
         version: link:../storefront-kit
       '@types/react':

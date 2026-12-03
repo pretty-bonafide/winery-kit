@@ -1,7 +1,7 @@
 // Functional core for the PDP purchase panel (winery-kit/docs/pdp docs).
 // Pure resolution of API data + cart state + UI selection into a render-ready
 // view model; all fetching and cart mutation stays in the island shell
-// (use the usePurchasePanel hook from @pretty-good/storefront-kit/react).
+// (use the usePurchasePanel hook from @bonafide/storefront-kit/react).
 //
 // Two purchase lenses share this machine:
 // - `retail` (default): public catalog — anonymous visitors can buy; the

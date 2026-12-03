@@ -2,23 +2,42 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   applyVersion,
+  compareVersions,
   findUnresolvableSpecifiers,
   formatSha256Sums,
+  integrityFor,
   isPrereleaseTag,
   isReleaseVersion,
+  npmIntegrityViewArgs,
+  npmLatestViewArgs,
+  npmPublishArgs,
+  parseNpmView,
+  planNpmPublish,
+  publishOrder,
+  REPOSITORY_URL,
   releaseAssetNames,
   releaseCreateArgs,
   STOREFRONT_KIT,
   tarballName,
+  validatePublishManifest,
   validateRelease,
   validateTarballEntries,
   WINERY_UI,
 } from './release-core.mjs';
 
-const kit = (version = '0.2.0') => ({ name: STOREFRONT_KIT, version });
+const publishable = (dir) => ({
+  repository: { type: 'git', url: REPOSITORY_URL, directory: `packages/${dir}` },
+  publishConfig: { access: 'public' },
+});
+const kit = (version = '0.2.0') => ({
+  name: STOREFRONT_KIT,
+  version,
+  ...publishable('storefront-kit'),
+});
 const ui = (version = '0.2.0', peer = `^${version}`) => ({
   name: WINERY_UI,
   version,
+  ...publishable('winery-ui'),
   peerDependencies: { [STOREFRONT_KIT]: peer, react: '^19.0.0' },
 });
 
@@ -47,15 +66,15 @@ describe('isReleaseVersion', () => {
 
 describe('applyVersion', () => {
   const uiText = `{
-  "name": "@pretty-good/winery-ui",
+  "name": "@bonafide/winery-ui",
   "version": "0.1.0",
   "files": ["dist"],
   "peerDependencies": {
-    "@pretty-good/storefront-kit": "^0.1.0",
+    "@bonafide/storefront-kit": "^0.1.0",
     "react": "^19.0.0"
   },
   "devDependencies": {
-    "@pretty-good/storefront-kit": "file:../storefront-kit",
+    "@bonafide/storefront-kit": "file:../storefront-kit",
     "react": "^19.2.7"
   }
 }
@@ -74,7 +93,7 @@ describe('applyVersion', () => {
   });
 
   it('handles a manifest with no peer on the kit', () => {
-    const text = '{\n  "name": "@pretty-good/storefront-kit",\n  "version": "0.1.0"\n}\n';
+    const text = '{\n  "name": "@bonafide/storefront-kit",\n  "version": "0.1.0"\n}\n';
     assert.equal(JSON.parse(applyVersion(text, '1.0.0-rc.1')).version, '1.0.0-rc.1');
   });
 
@@ -83,7 +102,7 @@ describe('applyVersion', () => {
   });
 
   it('throws when the patch cannot reach the peer range', () => {
-    const text = '{"name":"x","peerDependencies":{"a":{},"@pretty-good/storefront-kit":"^0.1.0"}}';
+    const text = '{"name":"x","peerDependencies":{"a":{},"@bonafide/storefront-kit":"^0.1.0"}}';
     assert.throws(() => applyVersion(`${text.slice(0, -1)},"version":"0.1.0"}`, '0.2.0'), /patch/);
   });
 });
@@ -127,6 +146,49 @@ describe('validateRelease', () => {
 
   it('reports a missing package', () => {
     assert.equal(validateRelease({ manifests: [kit()] }).length, 1);
+  });
+
+  it('reports a manifest npm would not publish from this repository', () => {
+    const { publishConfig: _dropped, ...noAccess } = ui();
+    const [error] = validateRelease({ manifests: [kit(), noAccess] });
+    assert.match(error, /publishConfig.access/);
+  });
+});
+
+describe('validatePublishManifest', () => {
+  it('passes a scoped, public manifest with the repository URL', () => {
+    assert.deepEqual(validatePublishManifest(kit()), []);
+  });
+
+  it('rejects a name outside the @bonafide scope', () => {
+    for (const name of ['@pretty-good/storefront-kit', 'storefront-kit', '@bonafide-x/kit']) {
+      const [error] = validatePublishManifest({ ...kit(), name });
+      assert.match(error, /not in the @bonafide scope/);
+    }
+  });
+
+  it('rejects a missing or different repository URL', () => {
+    for (const repository of [
+      undefined,
+      'pretty-bonafide/winery-kit',
+      { type: 'git', url: 'https://github.com/pretty-bonafide/winery-kit' },
+      { type: 'git', url: 'git+https://github.com/pretty-bonafide/winery-kit' },
+      { type: 'git', url: 'git+https://github.com/Pretty-Good-Inc/winery-kit.git' },
+    ]) {
+      const [error] = validatePublishManifest({ ...kit(), repository });
+      assert.match(error, /repository.url/);
+    }
+  });
+
+  it('rejects publishConfig without public access', () => {
+    for (const publishConfig of [undefined, {}, { access: 'restricted' }]) {
+      const [error] = validatePublishManifest({ ...kit(), publishConfig });
+      assert.match(error, /publishConfig.access must be "public"/);
+    }
+  });
+
+  it('reports every problem at once', () => {
+    assert.equal(validatePublishManifest({ name: 'x', version: '0.2.0' }).length, 3);
   });
 });
 
@@ -198,13 +260,13 @@ describe('findUnresolvableSpecifiers', () => {
 
 describe('asset naming', () => {
   it('matches the pnpm pack tarball name', () => {
-    assert.equal(tarballName(STOREFRONT_KIT, '0.2.0'), 'pretty-good-storefront-kit-0.2.0.tgz');
+    assert.equal(tarballName(STOREFRONT_KIT, '0.2.0'), 'bonafide-storefront-kit-0.2.0.tgz');
   });
 
   it('lists tarballs and the checksum file', () => {
     assert.deepEqual(releaseAssetNames([kit(), ui()]), [
-      'pretty-good-storefront-kit-0.2.0.tgz',
-      'pretty-good-winery-ui-0.2.0.tgz',
+      'bonafide-storefront-kit-0.2.0.tgz',
+      'bonafide-winery-ui-0.2.0.tgz',
       'SHA256SUMS',
     ]);
   });
@@ -238,5 +300,217 @@ describe('releaseCreateArgs', () => {
     assert.equal(isPrereleaseTag('v1.0.0'), false);
     const args = releaseCreateArgs({ tag: 'v1.0.0-rc.1', assetPaths: [] });
     assert.equal(args.at(-1), '--prerelease');
+  });
+});
+
+describe('publishOrder', () => {
+  it('puts storefront-kit before the winery-ui that peers on it, in either input order', () => {
+    for (const manifests of [
+      [kit(), ui()],
+      [ui(), kit()],
+    ]) {
+      assert.deepEqual(
+        publishOrder(manifests).map(({ name }) => name),
+        [STOREFRONT_KIT, WINERY_UI],
+      );
+    }
+  });
+
+  it('follows dependencies as well as peers, and ignores packages outside the release', () => {
+    const a = { name: '@bonafide/a', dependencies: { '@bonafide/b': '^1.0.0', react: '^19.0.0' } };
+    const b = { name: '@bonafide/b', peerDependencies: { zod: '^4.0.0' } };
+    assert.deepEqual(
+      publishOrder([a, b]).map(({ name }) => name),
+      ['@bonafide/b', '@bonafide/a'],
+    );
+  });
+
+  it('ignores devDependencies', () => {
+    const a = { name: '@bonafide/a', devDependencies: { '@bonafide/b': 'file:../b' } };
+    const b = { name: '@bonafide/b' };
+    assert.deepEqual(
+      publishOrder([a, b]).map(({ name }) => name),
+      ['@bonafide/a', '@bonafide/b'],
+    );
+  });
+
+  it('throws on a cycle', () => {
+    const a = { name: '@bonafide/a', peerDependencies: { '@bonafide/b': '^1.0.0' } };
+    const b = { name: '@bonafide/b', dependencies: { '@bonafide/a': '^1.0.0' } };
+    assert.throws(() => publishOrder([a, b]), /cycle/);
+  });
+});
+
+describe('npm view', () => {
+  it("asks for one exact version's integrity, and for the latest dist-tag, as JSON", () => {
+    assert.deepEqual(npmIntegrityViewArgs(STOREFRONT_KIT, '0.11.0'), [
+      'view',
+      '@bonafide/storefront-kit@0.11.0',
+      'dist.integrity',
+      '--json',
+    ]);
+    assert.deepEqual(npmLatestViewArgs(STOREFRONT_KIT), [
+      'view',
+      '@bonafide/storefront-kit',
+      'dist-tags.latest',
+      '--json',
+    ]);
+  });
+
+  it('formats an integrity the way npm records it', () => {
+    assert.equal(integrityFor('abc+/=='), 'sha512-abc+/==');
+  });
+});
+
+describe('parseNpmView', () => {
+  it('reads a JSON value as found', () => {
+    assert.deepEqual(parseNpmView({ status: 0, stdout: '"sha512-x=="\n' }), {
+      state: 'found',
+      value: 'sha512-x==',
+    });
+  });
+
+  it('reads E404 as missing, for an unknown package or an unknown version', () => {
+    for (const summary of ['Not Found - GET https://registry.npmjs.org/x', 'No match found']) {
+      const stdout = JSON.stringify({ error: { code: 'E404', summary, detail: '' } });
+      const stderr = 'npm error code E404\n';
+      assert.deepEqual(parseNpmView({ status: 1, stdout, stderr }), { state: 'missing' });
+    }
+  });
+
+  it('reads an empty answer with exit 0 as missing', () => {
+    assert.deepEqual(parseNpmView({ status: 0, stdout: '' }), { state: 'missing' });
+  });
+
+  it('treats any other failure as an error, never as missing', () => {
+    const cases = [
+      {
+        status: 1,
+        stdout: JSON.stringify({ error: { code: 'ECONNREFUSED', summary: 'connect refused' } }),
+        message: /ECONNREFUSED: connect refused/,
+      },
+      {
+        status: 1,
+        stdout: JSON.stringify({ error: { code: 'E500', summary: 'Internal Server Error' } }),
+        message: /E500/,
+      },
+      { status: 1, stdout: '', stderr: 'npm error code E401\n', message: /E401/ },
+      { status: null, stdout: '', stderr: '', message: /npm view failed/ },
+      { status: 0, stdout: 'not json', message: /unexpected npm view output/ },
+    ];
+    for (const { message, ...result } of cases) {
+      const parsed = parseNpmView(result);
+      assert.equal(parsed.state, 'error');
+      assert.match(parsed.message, message);
+    }
+  });
+});
+
+describe('compareVersions', () => {
+  for (const [a, b, expected] of [
+    ['0.11.0', '0.11.0', 0],
+    ['0.11.1', '0.12.0', -1],
+    ['0.12.0', '0.11.9', 1],
+    ['0.10.0', '0.9.1', 1],
+    ['1.0.0', '1.0.0-rc.1', 1],
+    ['1.0.0-rc.1', '1.0.0', -1],
+    ['1.0.0-rc.2', '1.0.0-rc.10', -1],
+    ['1.0.0-alpha', '1.0.0-alpha.1', -1],
+    ['1.0.0-alpha.1', '1.0.0-alpha.beta', -1],
+    ['1.0.0-beta', '1.0.0-alpha', 1],
+  ]) {
+    it(`compares ${a} with ${b}`, () => assert.equal(compareVersions(a, b), expected));
+  }
+
+  it('throws on something that is not a version', () => {
+    assert.throws(() => compareVersions('latest', '1.0.0'), /Cannot compare/);
+  });
+});
+
+describe('planNpmPublish', () => {
+  const name = STOREFRONT_KIT;
+  const local = 'sha512-local==';
+  const found = (value) => ({ state: 'found', value });
+  const missing = { state: 'missing' };
+  const plan = (version, published, latest = missing) =>
+    planNpmPublish({ name, version, localIntegrity: local, published, latest });
+
+  it('skips a version npm holds with the same bytes', () => {
+    assert.deepEqual(plan('0.11.0', found(local), found('0.11.0')), { action: 'skip' });
+  });
+
+  it('refuses a version npm holds with different bytes, naming both', () => {
+    const result = plan('0.11.0', found('sha512-other=='), found('0.11.0'));
+    assert.equal(result.action, 'error');
+    assert.match(result.message, /different bytes/);
+    assert.match(result.message, /sha512-other==/);
+    assert.match(result.message, /sha512-local==/);
+  });
+
+  it('in a dry run, skips a version npm holds with different bytes, with a warning', () => {
+    const result = planNpmPublish({
+      name,
+      version: '0.11.0',
+      localIntegrity: local,
+      published: found('sha512-other=='),
+      latest: found('0.11.0'),
+      dryRun: true,
+    });
+    assert.equal(result.action, 'skip');
+    assert.match(result.warning, /different bytes/);
+  });
+
+  it('publishes a version npm does not have', () => {
+    assert.deepEqual(plan('0.11.0', missing, missing), { action: 'publish' });
+    assert.deepEqual(plan('0.12.0', missing, found('0.11.0')), { action: 'publish' });
+  });
+
+  it('refuses a stable version lower than latest', () => {
+    const result = plan('0.11.1', missing, found('0.12.0'));
+    assert.equal(result.action, 'error');
+    assert.match(result.message, /lower than @bonafide\/storefront-kit@0.12.0/);
+  });
+
+  it('publishes a prerelease below latest, since it goes to the next dist-tag', () => {
+    assert.deepEqual(plan('0.12.1-rc.1', missing, found('0.13.0')), { action: 'publish' });
+  });
+
+  it('stops on a registry error in either view', () => {
+    const error = { state: 'error', message: 'npm view failed (exit 1): E401: nope' };
+    for (const result of [plan('0.11.0', error), plan('0.11.0', missing, error)]) {
+      assert.equal(result.action, 'error');
+      assert.match(result.message, /E401/);
+    }
+  });
+
+  it('stops on an unexpected latest dist-tag', () => {
+    assert.equal(plan('0.11.0', missing, found(['0.11.0'])).action, 'error');
+  });
+});
+
+describe('npmPublishArgs', () => {
+  it('publishes a tarball with public access', () => {
+    assert.deepEqual(npmPublishArgs({ tarballPath: '/out/a.tgz', version: '0.11.0' }), [
+      'publish',
+      '/out/a.tgz',
+      '--access',
+      'public',
+    ]);
+  });
+
+  it('tags a prerelease next, so it never becomes latest', () => {
+    const args = npmPublishArgs({ tarballPath: '/out/a.tgz', version: '1.0.0-rc.1' });
+    assert.deepEqual(args.slice(-2), ['--tag', 'next']);
+  });
+
+  it('rejects a relative path, which npm would read as a GitHub repository', () => {
+    for (const tarballPath of ['release-artifacts/a.tgz', './a.tgz', 'a.tgz']) {
+      assert.throws(() => npmPublishArgs({ tarballPath, version: '0.11.0' }), /absolute/);
+    }
+  });
+
+  it('adds --dry-run', () => {
+    const args = npmPublishArgs({ tarballPath: '/out/a.tgz', version: '0.11.0', dryRun: true });
+    assert.equal(args.at(-1), '--dry-run');
   });
 });
