@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { decidePromotionQuote, type PromotionQuoteFacts } from './promotion-quote';
+import {
+  decidePromotionQuote,
+  type PromotionQuoteFacts,
+  withoutQuotedSavings,
+} from './promotion-quote';
 
 const READY: PromotionQuoteFacts = {
   canQuote: true,
@@ -63,5 +67,26 @@ describe('decidePromotionQuote', () => {
   it('allows one quote in flight at a time', () => {
     expect(decidePromotionQuote({ ...READY, inFlightGeneration: 3 })).toBe('skip');
     expect(decidePromotionQuote({ ...READY, inFlightGeneration: 2 })).toBe('skip');
+  });
+});
+
+describe('withoutQuotedSavings', () => {
+  it('drops each amount and keeps names and nudges', () => {
+    const nudge = {
+      id: 'ship',
+      title: 'Free shipping',
+      applied: false,
+      nudge: 'Add $20 more',
+      progress: 0.6,
+    };
+    const applied = { id: 'six', title: '$6 off six bottles', applied: true };
+
+    expect(withoutQuotedSavings([nudge, { ...applied, savings: 600 }])).toEqual([nudge, applied]);
+  });
+
+  it('returns the same list when no promotion carries an amount', () => {
+    const promotions = [{ id: 'ship', title: 'Free shipping', applied: true }];
+
+    expect(withoutQuotedSavings(promotions)).toBe(promotions);
   });
 });

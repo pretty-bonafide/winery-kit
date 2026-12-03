@@ -13,8 +13,10 @@ change) and **may** (opt-in).
   Each money-off promotion carries its amount, and whenever the quote reports a
   saving the footer adds "You save" and a Total row: the subtotal less what the
   promotions take off, captioned "Before shipping and tax", since shipping and
-  tax are priced at checkout. A free-shipping perk still shows with no amount,
-  and with no saving the footer is unchanged. Cart lines keep their catalog
+  tax are priced at checkout. While the cart is being edited, the saving and
+  the Total are withheld until the quote for the edited cart arrives. A
+  free-shipping perk still shows with no amount, and with no saving the footer
+  is unchanged. Cart lines keep their catalog
   prices. No code change needed. The total is worked out from the lines as the
   sidebar shows them, so a site whose `mapLine` lowers a line's `unitPrice` for
   a promotion the quote also counts would take that saving off twice.
