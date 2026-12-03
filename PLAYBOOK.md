@@ -11,7 +11,7 @@ Pretty Good platform." Grounded in the first production sites (retail, allocatio
 club, club-first, hospitality with a large catalog, and two brands with a
 per-product lens) and designed to scale to the next 10–20 wineries.
 
-Every site is: **Astro 7 + @bonafide/storefront-kit + Sanity + Tailwind 4,
+Every site is: **Astro 7 + @bonafide/store-kit + Sanity + Tailwind 4,
 deployed as a Cloudflare Worker** (`@astrojs/cloudflare` 14). Live builds are
 **static** (every page prerendered; a Sanity publish triggers a rebuild); preview
 builds (staging, local dev) render **on demand** so Studio Presentation is live.
@@ -113,7 +113,7 @@ below), which is ahead of the others on all three. Then:
 1. Rebrand identifiers: package name, worker names in `wrangler.json`,
    `src/lib/site.ts` (`SITE_ORIGIN`, `EXTERNAL_STORE_ORIGIN`, `ROUTES`),
    Sanity project id, `.env.template`.
-2. The kit comes from npm: `"@bonafide/storefront-kit": "^0.12.0"`, plus
+2. The kit comes from npm: `"@bonafide/store-kit": "^0.14.0"`, plus
    `"@bonafide/store-ui"` at the same version if the site uses it, and the
    `minimumReleaseAgeExclude` entry from `docs/releasing.md`, "Install in a site".
    Keep `vite.resolve.dedupe: ['react', 'react-dom']` in astro.config.mjs.
@@ -250,7 +250,7 @@ RULES.md Rule 5 is the invariant; this is what the reference site does about it:
       `src/lib/site.ts`), and the route answers a prefetch request (`Sec-Purpose`,
       `Purpose` or `X-Moz` containing `prefetch`) with `204` and no cookie
 - [ ] Club-join and booking links come from the kit's `buildClubJoinUrl` and
-      `buildBookingUrl` (`@bonafide/storefront-kit/links`), never a hand-built
+      `buildBookingUrl` (`@bonafide/store-kit/links`), never a hand-built
       store URL; club and experience slugs are CMS content. The same builders
       produce legacy-URL redirect targets
 - [ ] Sanity `wine.storefrontProductSlug` matches the platform product slug

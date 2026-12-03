@@ -8,9 +8,9 @@
 // injected by the site through the `classes` slot map. Sites that need a
 // different *structure* compose Root and the parts directly instead
 // (purchase-panel-parts.tsx); both tiers share the same behavior path.
-import type { AlternativeCandidate, CartProductSeed, PurchaseLens } from '@bonafide/storefront-kit/pdp';
-import type { PurchasePanelSession } from '@bonafide/storefront-kit/react';
-import type { StorefrontApiConfig } from '@bonafide/storefront-kit/storefront-api';
+import type { AlternativeCandidate, CartProductSeed, PurchaseLens } from '@bonafide/store-kit/pdp';
+import type { PurchasePanelSession } from '@bonafide/store-kit/react';
+import type { StorefrontApiConfig } from '@bonafide/store-kit/storefront-api';
 import { PurchasePanelRoot, usePurchasePanelContext } from './purchase-panel-context.js';
 import {
   AddToCart,

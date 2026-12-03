@@ -2,14 +2,16 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { STOREFRONT_KIT } from './lib/release-core.mjs';
+import { STORE_KIT } from './lib/release-core.mjs';
 
 const wineryKitRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const workspaceRoot = resolve(wineryKitRoot, '..');
 
-// Sites on kit releases up to 0.10.0, or on a file: dependency they have not
-// renamed yet, still name the kit by its old scope; they are checked too.
-const KIT_PACKAGES = [STOREFRONT_KIT, '@pretty-good/storefront-kit'];
+// Sites on an older kit release, or on a file: dependency they have not
+// renamed yet, still name the kit by an old name: @pretty-good/storefront-kit
+// up to 0.10.0, @bonafide/storefront-kit in 0.11.0 and 0.12.0. They are
+// checked too.
+const KIT_PACKAGES = [STORE_KIT, '@bonafide/storefront-kit', '@pretty-good/storefront-kit'];
 
 const failures = [];
 

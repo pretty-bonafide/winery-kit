@@ -17,8 +17,8 @@ import {
   REPOSITORY_URL,
   releaseAssetNames,
   releaseCreateArgs,
+  STORE_KIT,
   STORE_UI,
-  STOREFRONT_KIT,
   tarballName,
   validatePublishManifest,
   validateRelease,
@@ -30,15 +30,15 @@ const publishable = (dir) => ({
   publishConfig: { access: 'public' },
 });
 const kit = (version = '0.2.0') => ({
-  name: STOREFRONT_KIT,
+  name: STORE_KIT,
   version,
-  ...publishable('storefront-kit'),
+  ...publishable('store-kit'),
 });
 const ui = (version = '0.2.0', peer = `^${version}`) => ({
   name: STORE_UI,
   version,
   ...publishable('store-ui'),
-  peerDependencies: { [STOREFRONT_KIT]: peer, react: '^19.0.0' },
+  peerDependencies: { [STORE_KIT]: peer, react: '^19.0.0' },
 });
 
 describe('isReleaseVersion', () => {
@@ -70,11 +70,11 @@ describe('applyVersion', () => {
   "version": "0.1.0",
   "files": ["dist"],
   "peerDependencies": {
-    "@bonafide/storefront-kit": "^0.1.0",
+    "@bonafide/store-kit": "^0.1.0",
     "react": "^19.0.0"
   },
   "devDependencies": {
-    "@bonafide/storefront-kit": "file:../storefront-kit",
+    "@bonafide/store-kit": "file:../store-kit",
     "react": "^19.2.7"
   }
 }
@@ -83,8 +83,8 @@ describe('applyVersion', () => {
   it('sets the version and peer range and leaves the file: devDependency', () => {
     const manifest = JSON.parse(applyVersion(uiText, '0.2.0'));
     assert.equal(manifest.version, '0.2.0');
-    assert.equal(manifest.peerDependencies[STOREFRONT_KIT], '^0.2.0');
-    assert.equal(manifest.devDependencies[STOREFRONT_KIT], 'file:../storefront-kit');
+    assert.equal(manifest.peerDependencies[STORE_KIT], '^0.2.0');
+    assert.equal(manifest.devDependencies[STORE_KIT], 'file:../store-kit');
   });
 
   it('keeps the existing formatting', () => {
@@ -93,7 +93,7 @@ describe('applyVersion', () => {
   });
 
   it('handles a manifest with no peer on the kit', () => {
-    const text = '{\n  "name": "@bonafide/storefront-kit",\n  "version": "0.1.0"\n}\n';
+    const text = '{\n  "name": "@bonafide/store-kit",\n  "version": "0.1.0"\n}\n';
     assert.equal(JSON.parse(applyVersion(text, '1.0.0-rc.1')).version, '1.0.0-rc.1');
   });
 
@@ -102,7 +102,7 @@ describe('applyVersion', () => {
   });
 
   it('throws when the patch cannot reach the peer range', () => {
-    const text = '{"name":"x","peerDependencies":{"a":{},"@bonafide/storefront-kit":"^0.1.0"}}';
+    const text = '{"name":"x","peerDependencies":{"a":{},"@bonafide/store-kit":"^0.1.0"}}';
     assert.throws(() => applyVersion(`${text.slice(0, -1)},"version":"0.1.0"}`, '0.2.0'), /patch/);
   });
 });
@@ -120,7 +120,7 @@ describe('validateRelease', () => {
 
   it('reports differing versions', () => {
     const errors = validateRelease({ manifests: [kit('0.2.0'), ui('0.3.0', '^0.2.0')] });
-    assert.deepEqual(errors, [`Versions differ: ${STOREFRONT_KIT} 0.2.0, ${STORE_UI} 0.3.0`]);
+    assert.deepEqual(errors, [`Versions differ: ${STORE_KIT} 0.2.0, ${STORE_UI} 0.3.0`]);
   });
 
   it('reports a peer range that is not exactly ^version', () => {
@@ -152,7 +152,14 @@ describe('validateRelease', () => {
     const errors = validateRelease({
       manifests: [kit(), { ...ui(), name: '@bonafide/winery-ui' }],
     });
-    assert.deepEqual(errors, [`Expected manifests for ${STOREFRONT_KIT} and ${STORE_UI}`]);
+    assert.deepEqual(errors, [`Expected manifests for ${STORE_KIT} and ${STORE_UI}`]);
+  });
+
+  it('rejects the pre-0.14.0 name @bonafide/storefront-kit', () => {
+    const errors = validateRelease({
+      manifests: [{ ...kit(), name: '@bonafide/storefront-kit' }, ui()],
+    });
+    assert.deepEqual(errors, [`Expected manifests for ${STORE_KIT} and ${STORE_UI}`]);
   });
 
   it('reports a manifest npm would not publish from this repository', () => {
@@ -168,7 +175,7 @@ describe('validatePublishManifest', () => {
   });
 
   it('rejects a name outside the @bonafide scope', () => {
-    for (const name of ['@pretty-good/storefront-kit', 'storefront-kit', '@bonafide-x/kit']) {
+    for (const name of ['@pretty-good/storefront-kit', 'store-kit', '@bonafide-x/kit']) {
       const [error] = validatePublishManifest({ ...kit(), name });
       assert.match(error, /not in the @bonafide scope/);
     }
@@ -201,7 +208,7 @@ describe('validatePublishManifest', () => {
 
 describe('validateTarballEntries', () => {
   const manifest = {
-    name: STOREFRONT_KIT,
+    name: STORE_KIT,
     exports: {
       './cart': { types: './dist/cart/index.d.ts', default: './dist/cart/index.js' },
     },
@@ -267,12 +274,12 @@ describe('findUnresolvableSpecifiers', () => {
 
 describe('asset naming', () => {
   it('matches the pnpm pack tarball name', () => {
-    assert.equal(tarballName(STOREFRONT_KIT, '0.2.0'), 'bonafide-storefront-kit-0.2.0.tgz');
+    assert.equal(tarballName(STORE_KIT, '0.2.0'), 'bonafide-store-kit-0.2.0.tgz');
   });
 
   it('lists tarballs and the checksum file', () => {
     assert.deepEqual(releaseAssetNames([kit(), ui()]), [
-      'bonafide-storefront-kit-0.2.0.tgz',
+      'bonafide-store-kit-0.2.0.tgz',
       'bonafide-store-ui-0.2.0.tgz',
       'SHA256SUMS',
     ]);
@@ -311,14 +318,14 @@ describe('releaseCreateArgs', () => {
 });
 
 describe('publishOrder', () => {
-  it('puts storefront-kit before the store-ui that peers on it, in either input order', () => {
+  it('puts store-kit before the store-ui that peers on it, in either input order', () => {
     for (const manifests of [
       [kit(), ui()],
       [ui(), kit()],
     ]) {
       assert.deepEqual(
         publishOrder(manifests).map(({ name }) => name),
-        [STOREFRONT_KIT, STORE_UI],
+        [STORE_KIT, STORE_UI],
       );
     }
   });
@@ -350,15 +357,15 @@ describe('publishOrder', () => {
 
 describe('npm view', () => {
   it("asks for one exact version's integrity, and for the latest dist-tag, as JSON", () => {
-    assert.deepEqual(npmIntegrityViewArgs(STOREFRONT_KIT, '0.11.0'), [
+    assert.deepEqual(npmIntegrityViewArgs(STORE_KIT, '0.14.0'), [
       'view',
-      '@bonafide/storefront-kit@0.11.0',
+      '@bonafide/store-kit@0.14.0',
       'dist.integrity',
       '--json',
     ]);
-    assert.deepEqual(npmLatestViewArgs(STOREFRONT_KIT), [
+    assert.deepEqual(npmLatestViewArgs(STORE_KIT), [
       'view',
-      '@bonafide/storefront-kit',
+      '@bonafide/store-kit',
       'dist-tags.latest',
       '--json',
     ]);
@@ -435,7 +442,7 @@ describe('compareVersions', () => {
 });
 
 describe('planNpmPublish', () => {
-  const name = STOREFRONT_KIT;
+  const name = STORE_KIT;
   const local = 'sha512-local==';
   const found = (value) => ({ state: 'found', value });
   const missing = { state: 'missing' };
@@ -475,7 +482,7 @@ describe('planNpmPublish', () => {
   it('refuses a stable version lower than latest', () => {
     const result = plan('0.11.1', missing, found('0.12.0'));
     assert.equal(result.action, 'error');
-    assert.match(result.message, /lower than @bonafide\/storefront-kit@0.12.0/);
+    assert.match(result.message, /lower than @bonafide\/store-kit@0.12.0/);
   });
 
   it('publishes a prerelease below latest, since it goes to the next dist-tag', () => {

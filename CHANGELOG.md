@@ -1,11 +1,91 @@
 # Changelog
 
-`@bonafide/storefront-kit` and `@bonafide/store-ui` share one version
-(`docs/releasing.md`). In 0.11.0 `store-ui` was `@bonafide/winery-ui`; up to
-0.10.0 they were `@pretty-good/storefront-kit` and `@pretty-good/winery-ui`.
-Each entry says what changed and what a site must do to take it: **must** (it
-will not compile, or it breaks), **notice** (it behaves differently with no code
-change) and **may** (opt-in).
+`@bonafide/store-kit` and `@bonafide/store-ui` share one version
+(`docs/releasing.md`). In 0.12.0 and 0.13.0 `store-kit` was
+`@bonafide/storefront-kit`; in 0.11.0 the packages were
+`@bonafide/storefront-kit` and `@bonafide/winery-ui`; up to 0.10.0 they were
+`@pretty-good/storefront-kit` and `@pretty-good/winery-ui`. Each entry says what
+changed and what a site must do to take it: **must** (it will not compile, or it
+breaks), **notice** (it behaves differently with no code change) and **may**
+(opt-in).
+
+## 0.14.0
+
+`@bonafide/storefront-kit` is renamed `@bonafide/store-kit`, to match
+`@bonafide/store-ui`. Only the name changes: the exports and the code are
+0.13.0's, so no behaviour changes.
+
+### Changed
+
+- **Package name:** `@bonafide/storefront-kit` is `@bonafide/store-kit`, with
+  the same subpath exports (`@bonafide/store-kit/react`, `/cart`, `/pdp`,
+  `/storefront-api`, …). 0.11.0 to 0.13.0 of `@bonafide/storefront-kit` stay on
+  npm, deprecated; there are no later versions of it.
+- The package's folder is `packages/store-kit`, and its release tarball is
+  `bonafide-store-kit-<version>.tgz`.
+- `store-ui`'s peer is `@bonafide/store-kit` `^0.14.0`.
+
+### Upgrading a site from 0.10.0
+
+- **must:** follow the 0.11.0 entry's "Upgrading a site from 0.10.0" steps with
+  `@bonafide/store-kit` in place of `@bonafide/storefront-kit` and
+  `@bonafide/store-ui` in place of `@bonafide/winery-ui`, at `^0.14.0`:
+
+  ```jsonc
+  "@bonafide/store-kit": "^0.14.0",
+  "@bonafide/store-ui": "^0.14.0"
+  ```
+
+  Rename `@pretty-good/storefront-kit` imports to `@bonafide/store-kit`, and
+  `@pretty-good/winery-ui` imports to `@bonafide/store-ui`. A search of the site
+  for `@pretty-good/`, `winery-ui` and `storefront-kit` should then find
+  nothing. `storefront-api` stays: it is the subpath for the Storefront API
+  clients, not the package name.
+- **notice:** the 0.13.0 entry's cart sidebar changes.
+
+### Upgrading a site from 0.11.0
+
+- **must**
+  - Replace both dependencies: `@bonafide/storefront-kit` with
+    `"@bonafide/store-kit": "^0.14.0"`, and `@bonafide/winery-ui` with
+    `"@bonafide/store-ui": "^0.14.0"`.
+  - Rename every import of `@bonafide/storefront-kit` (and its subpaths) to
+    `@bonafide/store-kit`, and of `@bonafide/winery-ui` to `@bonafide/store-ui`,
+    and any config that names them (the same places as in the 0.11.0 steps,
+    such as Vite `optimizeDeps` and `pnpm-workspace.yaml` `overrides`).
+  - Run `pnpm install` and commit `package.json` with `pnpm-lock.yaml`. A
+    search of the site for `winery-ui` and `storefront-kit` should then find
+    nothing; `storefront-api` is fine.
+- **notice:** the 0.13.0 entry's cart sidebar changes.
+- **notice:** Dependabot's `@bonafide/*` group proposes bumping only
+  `storefront-kit` to 0.13.0, its last version, as in the 0.12.0 notice.
+  Merging that leaves `winery-ui`'s `^0.11.0` peer unmet. Close it and make the
+  change above by hand.
+
+### Upgrading a site from 0.12.0 or 0.13.0
+
+- **must**
+  - Replace the `@bonafide/storefront-kit` dependency with
+    `"@bonafide/store-kit": "^0.14.0"`, and set `@bonafide/store-ui` to
+    `^0.14.0`.
+  - Rename every import of `@bonafide/storefront-kit` to `@bonafide/store-kit`,
+    subpaths included (`@bonafide/storefront-kit/react` is
+    `@bonafide/store-kit/react`, `@bonafide/storefront-kit/storefront-api` is
+    `@bonafide/store-kit/storefront-api`), and any config that names it (the
+    same places as in the 0.11.0 steps, such as Vite `optimizeDeps` and
+    `pnpm-workspace.yaml` `overrides`).
+  - Run `pnpm install` and commit `package.json` with `pnpm-lock.yaml`. A
+    search of the site for `storefront-kit` should then find nothing;
+    `storefront-api` is fine.
+- **must:** close, not merge, Dependabot's `@bonafide/*` group PR that bumps
+  `store-ui` to 0.14.0 while the site still depends on
+  `@bonafide/storefront-kit` (which has no 0.14.0; from 0.12.0 the same PR also
+  bumps it to 0.13.0). pnpm installs the missing `@bonafide/store-kit` peer by
+  itself, so the site ends up with two copies of the kit, each with its own cart
+  and customer session. Install, build and CI pass, but purchase-panel adds go
+  to a different cart from the site's cart sidebar. Make the change above by
+  hand instead.
+- **notice:** from 0.12.0, the 0.13.0 entry's cart sidebar changes.
 
 ## 0.13.0
 

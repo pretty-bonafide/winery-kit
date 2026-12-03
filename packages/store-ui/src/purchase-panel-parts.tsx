@@ -9,7 +9,7 @@ import type {
   PurchaseFormatView,
   PurchaseOptionValueView,
   PurchaseOptionView,
-} from '@bonafide/storefront-kit/pdp';
+} from '@bonafide/store-kit/pdp';
 import { usePurchasePanelContext } from './purchase-panel-context.js';
 
 interface TextPartProps {
