@@ -38,8 +38,8 @@ Sites install the kit from npm:
 ```jsonc
 // package.json
 "dependencies": {
-  "@bonafide/store-kit": "^0.14.0",
-  "@bonafide/store-ui": "^0.14.0"
+  "@bonafide/store-kit": "^0.15.0",
+  "@bonafide/store-ui": "^0.15.0"
 }
 ```
 
@@ -110,6 +110,24 @@ open a `Theme…` story — to preview any state across the reference themes in
 `src/react/cart-sidebar-example-themes.ts` (`noir`, `cellar`, `terracotta`,
 `ledger`). Those are **prototyping presets, not the production site themes** —
 copy one into a new site's `CartSidebarTheme` and retune.
+
+`packages/store-ui` has its own Storybook for `PurchasePanel`:
+
+```bash
+cd packages/store-ui
+pnpm storybook        # dev server on :6067
+pnpm build-storybook  # static build → storybook-static/ (gitignored)
+```
+
+Its stories render the real panel against a mocked Storefront API (a scripted
+`fetch` for `/products`, `/auth/session` and `/purchase-context`, plus an
+in-memory cart adapter), so there are no live calls. `PurchasePanel/Retail lens`
+and `PurchasePanel/Allocation lens` cover every purchase state of each lens.
+Controls switch between the pre-assembled panel and `Root` + parts, between two
+example looks (`cellar`, `noir`: story presets, not a shipped theme), the mock
+latency, and an alternatives link. The fixtures are pure
+(`stories/purchase-panel-fixtures.ts`); the harness that installs them is
+`stories/purchase-panel-story-harness.tsx`.
 
 **Building the next themeable component?** Follow
 [`docs/themeable-component-template.md`](docs/themeable-component-template.md) — the
