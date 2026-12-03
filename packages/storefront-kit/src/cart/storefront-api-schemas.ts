@@ -123,10 +123,18 @@ const storefrontPromotionDisplaySchema = z
   })
   .passthrough();
 
+const storefrontQuoteAppliedPromotionAmountSchema = z
+  .object({
+    promotion: z.object({ id: z.string().min(1) }).passthrough(),
+    discountAmount: z.number(),
+  })
+  .passthrough();
+
 const storefrontQuoteDraftSchema = z
   .object({
     calculation: z
       .object({
+        appliedPromotions: z.array(storefrontQuoteAppliedPromotionAmountSchema),
         promotionDisplay: storefrontPromotionDisplaySchema,
       })
       .passthrough(),
@@ -267,19 +275,26 @@ export function normalizeStorefrontQuotePromotions(response: unknown): CartPromo
 
   const displays: StorefrontPromotionDisplay[] = [];
   if (parsed.data.promotionDisplay) displays.push(parsed.data.promotionDisplay);
+  const savingsById = new Map<string, number>();
   for (const draft of parsed.data.drafts ?? []) {
     displays.push(draft.calculation.promotionDisplay);
+    for (const entry of draft.calculation.appliedPromotions) {
+      const id = entry.promotion.id;
+      savingsById.set(id, (savingsById.get(id) ?? 0) + entry.discountAmount);
+    }
   }
 
   const applied = dedupeBy(
     displays.flatMap((display) =>
-      display.appliedPromotions.map(
-        (promotion): CartPromotionView => ({
+      display.appliedPromotions.map((promotion): CartPromotionView => {
+        const savings = savingsById.get(promotion.id) ?? 0;
+        return {
           id: promotion.id,
           title: promotion.name,
           applied: true,
-        }),
-      ),
+          ...(savings > 0 ? { savings } : {}),
+        };
+      }),
     ),
     (promotion) => promotion.id,
   );

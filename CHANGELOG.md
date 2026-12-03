@@ -7,6 +7,18 @@ Each entry says what changed and what a site must do to take it: **must** (it
 will not compile, or it breaks), **notice** (it behaves differently with no code
 change) and **may** (opt-in).
 
+## 0.13.0
+
+- **notice:** the cart sidebar shows what the store's checkout quote takes off.
+  Each money-off promotion carries its amount, and whenever the quote reports a
+  saving the footer adds "You save" and a Total row: the subtotal less what the
+  promotions take off, captioned "Before shipping and tax", since shipping and
+  tax are priced at checkout. A free-shipping perk still shows with no amount,
+  and with no saving the footer is unchanged. Cart lines keep their catalog
+  prices. No code change needed. The total is worked out from the lines as the
+  sidebar shows them, so a site whose `mapLine` lowers a line's `unitPrice` for
+  a promotion the quote also counts would take that saving off twice.
+
 ## 0.12.0
 
 `@bonafide/winery-ui` is renamed `@bonafide/store-ui`. Only the name changes:

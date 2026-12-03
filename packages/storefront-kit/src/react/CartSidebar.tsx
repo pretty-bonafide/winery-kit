@@ -273,6 +273,8 @@ const STYLES = `
 .pgc-total-promo-name span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .pgc-total-promo-amt{flex:0 0 auto;font-family:var(--pgc-font-display);}
 .pgc-total-save{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px;font-weight:600;color:var(--pgc-wishlist);}
+.pgc-total-final{display:flex;flex-direction:column;gap:2px;}
+.pgc-total-final-note{font-size:11px;color:var(--pgc-text-faint);}
 .pgc-error{margin:0;padding:12px 24px;border-top:1px solid var(--pgc-border);font-size:14px;color:var(--pgc-wishlist);}
 .pgc-footer{padding:20px 24px;border-top:1px solid var(--pgc-border);background:var(--pgc-surface);display:flex;flex-direction:column;gap:16px;}
 .pgc-totals{display:flex;flex-direction:column;gap:8px;}
@@ -628,6 +630,17 @@ export function CartSidebarView({
               <div className="pgc-total-save">
                 <span>You save</span>
                 <span>{formatUsdCents(promoSavings)}</span>
+              </div>
+            ) : null}
+            {promoSavings > 0 ? (
+              <div className="pgc-total-final">
+                <div className="pgc-total-purchase">
+                  <span className="pgc-total-sub-label">Total</span>
+                  <span className="pgc-total-sub">
+                    {formatUsdCents(Math.max(0, purchaseSubtotal - promoSavings))}
+                  </span>
+                </div>
+                <span className="pgc-total-final-note">Before shipping and tax</span>
               </div>
             ) : null}
           </div>
