@@ -30,8 +30,8 @@ npm install @bonafide/store-ui @bonafide/store-kit react react-dom
 
 | Package | Version | Why |
 |---------|---------|-----|
-| `@bonafide/store-ui` | `0.14.x` | this package |
-| `@bonafide/store-kit` | **the same version** as `store-ui` (`^0.14.0` = `0.14.x`) | peer dependency |
+| `@bonafide/store-ui` | `0.15.x` | this package |
+| `@bonafide/store-kit` | **the same version** as `store-ui` (`^0.15.0` = `0.15.x`) | peer dependency |
 | `react` | `^19.0.0` | peer dependency |
 
 The two packages are released together and always carry the same version.
@@ -265,7 +265,7 @@ panel can reach.
 | `lens` | For | Who can buy |
 |--------|-----|-------------|
 | `retail` (default) | A public catalog. | Anyone, unless the store says this visitor may not (a cap, a members-only wine, sold out). Prices, permissions and memberships come from the store for whoever is signed in. |
-| `allocation` | A members-only store, where each member is allotted wines. | Only a signed-in member with an active membership and an allocation of this wine. A visitor who is not a member sees `members-only`, with a JOIN THE WAITING LIST link (to `waitingListHref`, default `/waiting-list`); a member without an allocation sees `not-allocated`, or `by-request` when the store takes requests. |
+| `allocation` | A members-only store, where each member is allotted wines. | Only a signed-in club member with an allocation of this wine. Any membership status the kit recognizes counts (a member skipping a release or on hold included); the store decides the allocation. A visitor who is not a member sees `members-only`, with a JOIN THE WAITING LIST link (to `waitingListHref`, default `/waiting-list`); a member without an allocation sees `not-allocated`, or `by-request` when the store takes requests. |
 
 Pass the same `lens` to `PurchasePanel.States` as to the panel: there it only
 decides which renderers TypeScript requires.
@@ -279,7 +279,7 @@ The panel is always in exactly one state. `store-kit` decides it; you render it.
 | `purchasable` | `purchasable` | both | The visitor can buy the selected format. |
 | `in-cart` | `inCart` | both | The selected format is already in the cart. Shows the quantity and the stepper. |
 | `unavailable` | `unavailable` | retail | Not for sale for a reason that is not the visitor's permission: sold out, or the visitor has used up their limit. |
-| `members-only` | `membersOnly` | both | Retail: the store refuses this wine to a signed-out visitor and there is no request path; shows the members sentence, SIGN IN and (with `waitingListHref`) the waiting list. Allocation: the visitor is not a signed-in member with an active membership, or the panel could not read their allocation. |
+| `members-only` | `membersOnly` | both | Retail: the store refuses this wine to a signed-out visitor and there is no request path; shows the members sentence, SIGN IN and (with `waitingListHref`) the waiting list. Allocation: the visitor is not a signed-in club member, or the panel could not read their allocation. |
 | `not-allocated` | `notAllocated` | both | A signed-in customer the store refuses this wine (allocation: a member with no allocation of it): "Not in your current allocation". On retail, also JOIN THE WAITING LIST when `waitingListHref` is set. |
 | `restricted` | `restricted` | retail | You passed `restricted: true` (Root only) and the store gave no purchase permission: "LIMITED ALLOCATION", never an enabled buy button. |
 | `by-request` | `byRequest` | both | The visitor can't buy but can ask to (the store allows a request). Shows "BY REQUEST" and, with `requestHref` (Root only), REQUEST TO PURCHASE. Retail: outranks every dead end above. Allocation: applies to members only (a non-member sees `members-only`). |

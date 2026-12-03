@@ -237,8 +237,8 @@ Add both packages with the same version range:
 ```jsonc
 // package.json
 "dependencies": {
-  "@bonafide/store-kit": "^0.14.0",
-  "@bonafide/store-ui": "^0.14.0"
+  "@bonafide/store-kit": "^0.15.0",
+  "@bonafide/store-ui": "^0.15.0"
 }
 ```
 
