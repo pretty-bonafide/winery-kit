@@ -17,12 +17,12 @@ import {
   REPOSITORY_URL,
   releaseAssetNames,
   releaseCreateArgs,
+  STORE_UI,
   STOREFRONT_KIT,
   tarballName,
   validatePublishManifest,
   validateRelease,
   validateTarballEntries,
-  WINERY_UI,
 } from './release-core.mjs';
 
 const publishable = (dir) => ({
@@ -35,9 +35,9 @@ const kit = (version = '0.2.0') => ({
   ...publishable('storefront-kit'),
 });
 const ui = (version = '0.2.0', peer = `^${version}`) => ({
-  name: WINERY_UI,
+  name: STORE_UI,
   version,
-  ...publishable('winery-ui'),
+  ...publishable('store-ui'),
   peerDependencies: { [STOREFRONT_KIT]: peer, react: '^19.0.0' },
 });
 
@@ -66,7 +66,7 @@ describe('isReleaseVersion', () => {
 
 describe('applyVersion', () => {
   const uiText = `{
-  "name": "@bonafide/winery-ui",
+  "name": "@bonafide/store-ui",
   "version": "0.1.0",
   "files": ["dist"],
   "peerDependencies": {
@@ -120,7 +120,7 @@ describe('validateRelease', () => {
 
   it('reports differing versions', () => {
     const errors = validateRelease({ manifests: [kit('0.2.0'), ui('0.3.0', '^0.2.0')] });
-    assert.deepEqual(errors, [`Versions differ: ${STOREFRONT_KIT} 0.2.0, ${WINERY_UI} 0.3.0`]);
+    assert.deepEqual(errors, [`Versions differ: ${STOREFRONT_KIT} 0.2.0, ${STORE_UI} 0.3.0`]);
   });
 
   it('reports a peer range that is not exactly ^version', () => {
@@ -146,6 +146,13 @@ describe('validateRelease', () => {
 
   it('reports a missing package', () => {
     assert.equal(validateRelease({ manifests: [kit()] }).length, 1);
+  });
+
+  it('rejects the pre-0.12.0 name @bonafide/winery-ui', () => {
+    const errors = validateRelease({
+      manifests: [kit(), { ...ui(), name: '@bonafide/winery-ui' }],
+    });
+    assert.deepEqual(errors, [`Expected manifests for ${STOREFRONT_KIT} and ${STORE_UI}`]);
   });
 
   it('reports a manifest npm would not publish from this repository', () => {
@@ -266,7 +273,7 @@ describe('asset naming', () => {
   it('lists tarballs and the checksum file', () => {
     assert.deepEqual(releaseAssetNames([kit(), ui()]), [
       'bonafide-storefront-kit-0.2.0.tgz',
-      'bonafide-winery-ui-0.2.0.tgz',
+      'bonafide-store-ui-0.2.0.tgz',
       'SHA256SUMS',
     ]);
   });
@@ -304,14 +311,14 @@ describe('releaseCreateArgs', () => {
 });
 
 describe('publishOrder', () => {
-  it('puts storefront-kit before the winery-ui that peers on it, in either input order', () => {
+  it('puts storefront-kit before the store-ui that peers on it, in either input order', () => {
     for (const manifests of [
       [kit(), ui()],
       [ui(), kit()],
     ]) {
       assert.deepEqual(
         publishOrder(manifests).map(({ name }) => name),
-        [STOREFRONT_KIT, WINERY_UI],
+        [STOREFRONT_KIT, STORE_UI],
       );
     }
   });

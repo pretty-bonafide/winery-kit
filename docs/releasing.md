@@ -6,8 +6,8 @@ Applies to: winery-kit and every winery site that installs it from npm
 Last verified: 2026-12-02
 Update trigger: any change to the release scripts, `.github/workflows/release.yml`, or how sites install the kit
 
-`@bonafide/storefront-kit` and `@bonafide/winery-ui` are versioned in lockstep:
-both always share one semver version, and `winery-ui`'s peer on `storefront-kit`
+`@bonafide/storefront-kit` and `@bonafide/store-ui` are versioned in lockstep:
+both always share one semver version, and `store-ui`'s peer on `storefront-kit`
 is always `^<version>`. Tags are `vX.Y.Z`. Each release is published to public
 npm, and as a GitHub Release with both tarballs and a `SHA256SUMS` file
 attached. npm and the GitHub Release carry the same tarballs. Sites install from
@@ -16,7 +16,10 @@ npm and need no token.
 Releases up to 0.10.0 exist only as GitHub Release tarballs, under the old names
 `@pretty-good/storefront-kit` and `@pretty-good/winery-ui`; they were never on
 npm, and the `@pretty-good` scope there belongs to someone else. A site on one of
-them moves to npm by upgrading to 0.11.0 or later (`CHANGELOG.md`, 0.11.0).
+them moves to npm by upgrading to 0.12.0 (`CHANGELOG.md`, 0.12.0).
+
+0.11.0 published `store-ui` as `@bonafide/winery-ui`. That version stays on npm,
+deprecated; from 0.12.0 the package is `@bonafide/store-ui`.
 
 ## Cut a release
 
@@ -52,12 +55,15 @@ them moves to npm by upgrading to 0.11.0 or later (`CHANGELOG.md`, 0.11.0).
   already exists.
 - `publish-npm` runs after it and publishes the downloaded tarballs, the same
   bytes as the GitHub Release, with `scripts/release-npm-publish.mjs`:
-  `storefront-kit` first, then `winery-ui`. Before publishing anything it reads
+  `storefront-kit` first, then `store-ui`. Before publishing anything it reads
   npm for both: a version npm already holds with the same bytes (its
   `dist.integrity`) is skipped, and a version npm holds with different bytes
-  fails the job. It signs in with npm trusted publishing (OIDC), so the repository holds no
-  npm token, and npm adds provenance. Trusted publishing accepts GitHub-hosted
-  runners only, so this job runs on `ubuntu-latest`, not Blacksmith.
+  fails the job. A package npm doesn't have at all reads as missing, so the
+  check passes and its publish is attempted. The first publish that fails ends
+  the job; the packages after it are not attempted. It signs in with npm
+  trusted publishing (OIDC), so the repository holds no npm token, and npm adds
+  provenance. Trusted publishing accepts GitHub-hosted runners only, so this job
+  runs on `ubuntu-latest`, not Blacksmith.
 
 A tag with a hyphen, such as `v0.12.0-rc.1`, becomes a GitHub prerelease and is
 published to npm under the `next` dist-tag, so it never becomes `latest`.
@@ -95,43 +101,68 @@ While the kit is `0.x`, a breaking change bumps the minor version (`0.11.x` to
 npm sets up a trusted publisher per package (repository
 `pretty-bonafide/winery-kit`, workflow `release.yml`), and only on a package
 that already exists: `npm trust` on an unpublished name fails with
-`404 Not Found - POST …/trust`. So an owner of the `bonafide` npm org publishes
-0.11.0 by hand once:
+`404 Not Found - POST …/trust`. So the first release of a package name that
+isn't on npm yet is published by hand once, by an owner of the `bonafide` npm
+org, and the package then gets its trusted publisher. 0.11.0 did this for both
+packages. In 0.12.0 it applies to `@bonafide/store-ui` only: `storefront-kit`
+already has a trusted publisher, so the job publishes it.
 
-1. Tag `v0.11.0`. The `release` job creates the GitHub Release, and the
-   `publish-npm` job fails because there is no trusted publisher yet.
-2. Sign in, download the release tarballs, check them against `SHA256SUMS`, and
-   publish `storefront-kit` first. `npm login` and each publish ask for
+On such a release the `publish-npm` job publishes `storefront-kit` 0.12.0, then
+fails on `store-ui`: npm's OIDC token exchange answers `404` ("package not
+found"), npm carries on with no credentials, and the publish fails with
+`ENEEDAUTH` ("This command requires you to be logged in"). npm then holds
+`storefront-kit` 0.12.0 and not `store-ui`.
+
+1. Check that every package already on npm has its trusted publisher; the
+   list should show `release.yml` in `pretty-bonafide/winery-kit`:
+
+   ```bash
+   npx -y npm@11.21.3 trust list @bonafide/storefront-kit
+   ```
+
+   If it doesn't, set it up first, as in step 4. Otherwise the job fails on
+   `storefront-kit` and never reaches the new package.
+2. Tag `v0.12.0`. The `release` job creates the GitHub Release, and the
+   `publish-npm` job fails as above.
+3. Sign in, download the release tarballs, check them against `SHA256SUMS`, and
+   publish the package the job didn't. `npm login` and each publish ask for
    two-factor approval in the browser.
 
    ```bash
    npm login
-   gh release download v0.11.0 --repo pretty-bonafide/winery-kit -p '*.tgz' -p SHA256SUMS
+   gh release download v0.12.0 --repo pretty-bonafide/winery-kit -p '*.tgz' -p SHA256SUMS
    shasum -a 256 -c SHA256SUMS
-   npm publish ./bonafide-storefront-kit-0.11.0.tgz --access public
-   npm publish ./bonafide-winery-ui-0.11.0.tgz --access public
+   npm publish ./bonafide-store-ui-0.12.0.tgz --access public
    ```
 
-   Keep the `./`: npm reads a bare `dir/file.tgz` as a GitHub repository.
-3. Set up the trusted publisher on both packages. `npm trust` needs npm 11.21
-   or later, so this runs it through `npx`:
+   Keep the `./`: npm reads a bare `dir/file.tgz` as a GitHub repository. When
+   the job published nothing, as on 0.11.0, publish `storefront-kit` first.
+4. Set up the trusted publisher on every package you published by hand. `npm
+   trust` needs npm 11.21 or later, so this runs it through `npx`:
 
    ```bash
-   npx -y npm@11.21.3 trust github @bonafide/storefront-kit --file release.yml --repo pretty-bonafide/winery-kit --allow-publish
-   npx -y npm@11.21.3 trust github @bonafide/winery-ui --file release.yml --repo pretty-bonafide/winery-kit --allow-publish
+   npx -y npm@11.21.3 trust github @bonafide/store-ui --file release.yml --repo pretty-bonafide/winery-kit --allow-publish
    ```
 
-   `npx -y npm@11.21.3 trust list @bonafide/storefront-kit` shows a package's
-   trusted publishers.
-4. Re-run the failed `publish-npm` job. It skips both versions only if npm holds
+5. Deprecate the old name, so installs of it point at the new one. Without a
+   version it covers every version, including the `0.0.0-stage` placeholder
+   npm creates when a new package is first published:
+
+   ```bash
+   npm deprecate @bonafide/winery-ui "Renamed to @bonafide/store-ui from 0.12.0"
+   ```
+
+6. Re-run the failed `publish-npm` job. It skips both versions only if npm holds
    the same bytes as the GitHub Release; if anything else was published, it
    fails and stays red.
 
 Later releases publish from the workflow alone.
 
-Once a release has published through the workflow, set each package's
-publishing access on npmjs.com to require two-factor authentication and
-disallow tokens, so trusted publishing is the only way to publish.
+Once a package has published through the workflow, set its publishing access
+on npmjs.com to require two-factor authentication and disallow tokens, so
+trusted publishing is the only way to publish it. For `storefront-kit` that is
+0.12.0. A package first published by hand, such as `store-ui` in 0.12.0, gets
+there on its next release; tighten it then.
 
 ## Check a release locally
 
@@ -194,13 +225,13 @@ Add both packages with the same version range:
 ```jsonc
 // package.json
 "dependencies": {
-  "@bonafide/storefront-kit": "^0.11.0",
-  "@bonafide/winery-ui": "^0.11.0"
+  "@bonafide/storefront-kit": "^0.12.0",
+  "@bonafide/store-ui": "^0.12.0"
 }
 ```
 
-`react` 19 is a peer of both. `storefront-kit` is a peer of `winery-ui`, so a
-site that uses `winery-ui` still lists `storefront-kit` itself: the site's entry
+`react` 19 is a peer of both. `storefront-kit` is a peer of `store-ui`, so a
+site that uses `store-ui` still lists `storefront-kit` itself: the site's entry
 is the one copy both share, which keeps a single cart store.
 
 No `.npmrc` entry or token is needed, and `pnpm-lock.yaml` records each
@@ -250,11 +281,14 @@ git -C ../winery-kit checkout v0.10.0
 ```
 
 With the sibling on `main`, the site's `@pretty-good/storefront-kit` entry
-points at a package now named `@bonafide/storefront-kit`, and `winery-ui`'s
-imports of `@bonafide/storefront-kit` don't resolve: the install fails with a
-404 for the peer, and once 0.11.0 is on npm pnpm silently installs a second
-`storefront-kit` from npm, with its own cart store. Move the site to the npm
-packages (`CHANGELOG.md`, 0.11.0), then use the overrides below.
+points at a package now named `@bonafide/storefront-kit`, and its
+`@pretty-good/winery-ui` entry points at `packages/winery-ui`, which `main` no
+longer has (it is `packages/store-ui` from 0.12.0): the install fails with
+`ERR_PNPM_LINKED_PKG_DIR_NOT_FOUND`. In a checkout that pulled the rename, git
+leaves the ignored `packages/winery-ui/dist` and `node_modules` behind, so the
+install finds a stale folder instead; remove it with
+`rm -rf ../winery-kit/packages/winery-ui`. Move the site to the npm packages
+(`CHANGELOG.md`, 0.12.0), then use the overrides below.
 
 For a site on `@bonafide/*`:
 
@@ -264,7 +298,7 @@ ranges in `package.json` untouched. In the site's `pnpm-workspace.yaml`:
 ```yaml
 overrides:
   '@bonafide/storefront-kit': link:../winery-kit/packages/storefront-kit
-  '@bonafide/winery-ui': link:../winery-kit/packages/winery-ui
+  '@bonafide/store-ui': link:../winery-kit/packages/store-ui
 ```
 
 Then build the kit and install the site:

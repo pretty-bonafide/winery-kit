@@ -101,7 +101,7 @@ and login, so orders are attributable even though checkout happens on another or
 
 One pure state machine resolves every PDP purchase panel. It is implemented once, in
 `winery-kit/packages/storefront-kit` (`src/pdp/purchase-panel-state.ts`), and consumed
-through the `usePurchasePanel` hook and the `@bonafide/winery-ui` `PurchasePanel`
+through the `usePurchasePanel` hook and the `@bonafide/store-ui` `PurchasePanel`
 compound API. Sites pick a **lens**; the lens decides which states are reachable:
 
 | Lens | Model | Reachable states |
@@ -224,7 +224,7 @@ omitting a reachable state is a **compile error**.
 **Reference:** `src/pages/wine/[slug].astro`, `src/components/pdp/<Brand>PurchasePanel.tsx`,
 `src/lib/wine-display.ts`; the state machine and data wiring live in the kit —
 `winery-kit/packages/storefront-kit/src/pdp/purchase-panel-state.ts` (+ retail/allocation
-test suites) and `winery-kit/packages/winery-ui` (PurchasePanel compound API);
+test suites) and `winery-kit/packages/store-ui` (PurchasePanel compound API);
 `docs/storefront-api-pdp-modifications.md` (decision record)
 
 ---

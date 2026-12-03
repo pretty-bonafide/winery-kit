@@ -1,6 +1,6 @@
 {
   "name": "@bonafide/storefront-kit",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "type": "module",
   "license": "SEE LICENSE IN LICENSE",
   "description": "Pretty Good storefront integration kit for winery websites: Storefront API clients, cart store, purchase-panel state machine, UTM attribution, top-of-funnel analytics, and headless React components.",

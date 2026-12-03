@@ -161,7 +161,7 @@ Kit contract (`storefront-kit/pdp`, `purchase-panel-state.ts`):
   selection with that value swapped, else the first variation carrying the
   value, else `undefined`. The `usePurchasePanel` hook exposes it as
   `selectOptionValue(optionId, optionValueId)` (a no-op on `undefined`), and
-  winery-ui renders it as `PurchasePanel.OptionSelector` — one
+  store-ui renders it as `PurchasePanel.OptionSelector` — one
   `role="radiogroup"` per option, unavailable values disabled.
 - **Cart-line title**: the cart normaliser (`storefront-kit/cart`,
   `normalizeStorefrontCartResponse`) titles a line from the platform's

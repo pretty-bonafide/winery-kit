@@ -4,10 +4,10 @@ import { isAbsolute } from 'node:path';
 
 export const NPM_SCOPE = '@bonafide';
 export const STOREFRONT_KIT = `${NPM_SCOPE}/storefront-kit`;
-export const WINERY_UI = `${NPM_SCOPE}/winery-ui`;
+export const STORE_UI = `${NPM_SCOPE}/store-ui`;
 /** npm trusted publishing requires `repository.url` to name this repository exactly. */
 export const REPOSITORY_URL = 'git+https://github.com/pretty-bonafide/winery-kit.git';
-export const PACKAGE_DIRS = ['packages/storefront-kit', 'packages/winery-ui'];
+export const PACKAGE_DIRS = ['packages/storefront-kit', 'packages/store-ui'];
 export const SUMS_FILE = 'SHA256SUMS';
 
 const IDENTIFIER = '(?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*)';
@@ -108,8 +108,8 @@ export function validatePublishManifest(manifest) {
 /** Returns one message per problem; an empty array means the release is valid. */
 export function validateRelease({ manifests, tag }) {
   const kit = manifests.find((manifest) => manifest.name === STOREFRONT_KIT);
-  const ui = manifests.find((manifest) => manifest.name === WINERY_UI);
-  if (!kit || !ui) return [`Expected manifests for ${STOREFRONT_KIT} and ${WINERY_UI}`];
+  const ui = manifests.find((manifest) => manifest.name === STORE_UI);
+  if (!kit || !ui) return [`Expected manifests for ${STOREFRONT_KIT} and ${STORE_UI}`];
 
   const errors = manifests.flatMap(validatePublishManifest);
   if (!isReleaseVersion(kit.version)) {
@@ -217,7 +217,7 @@ const DEPENDENCY_FIELDS = ['dependencies', 'peerDependencies', 'optionalDependen
 
 /**
  * The manifests in publish order: each package after the release packages it
- * depends on or peers on, so the registry never holds a winery-ui whose
+ * depends on or peers on, so the registry never holds a store-ui whose
  * storefront-kit peer is not there yet. Ties keep the input order.
  */
 export function publishOrder(manifests) {

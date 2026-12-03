@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Sets the lockstep version and the winery-ui peer range: set-version.mjs <X.Y.Z>
+// Sets the lockstep version and the store-ui peer range: set-version.mjs <X.Y.Z>
 import { readFileSync, writeFileSync } from 'node:fs';
 import { applyVersion } from './lib/release-core.mjs';
 import { exitWithErrors, manifestPath, packageDirs } from './lib/workspace.mjs';
