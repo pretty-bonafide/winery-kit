@@ -1,0 +1,111 @@
+# @bonafide/store-kit
+
+The browser toolkit for a winery storefront on Bonafide. It talks to your
+store's public Storefront API, keeps the page's one cart and one sign-in, works
+out what a product page should offer each visitor, records attribution and
+top-of-funnel analytics, and gives you React hooks over all of it. It renders
+almost nothing itself: your site keeps its own markup.
+
+For a ready-made product-page purchase panel built on this package, see
+[`@bonafide/store-ui`](https://www.npmjs.com/package/@bonafide/store-ui).
+
+## Install
+
+```bash
+npm install @bonafide/store-kit react
+```
+
+`react` (`^19.0.0`) is a peer dependency, needed for `/react` only.
+`@amplitude/analytics-browser` (`^2.48.1`) is an optional peer, needed for
+`/analytics` only. If you also use `@bonafide/store-ui`, install the same
+version of both packages: they are released together.
+
+Install it **once** per app. The cart (`cartStore`) and the sign-in
+(`customerSessionStore`) are one store per page; two copies of this package on a
+page mean two carts.
+
+## Configuration
+
+Nothing reads environment variables. Pass your store's public API to whatever
+needs it:
+
+```ts
+const storefrontApi = {
+  baseUrl: 'https://store.example.com/api/public/v1',
+  publishableKey: 'pg_pub_…', // safe in the browser
+};
+```
+
+The key only works from origins your store allows. Sign-in works only when your
+site and the store share a registrable domain (`www.example.com` and
+`store.example.com`), because the store keeps it in its own cookies.
+
+## Modules
+
+Import from a subpath; there is no root entry.
+
+| Import | What it gives you | Docs |
+|--------|-------------------|------|
+| `@bonafide/store-kit/storefront-api` | Clients for the public API: products (`fetchStorefrontProductBySlug`, `fetchStorefrontProducts`), the visitor's prices, availability and memberships (`createCustomerContextClient`, `POST /purchase-context`), sign-in (`customerSessionStore`: one session read per page, `signIn()`, `signOut()`). | [Customer sign-in](https://github.com/pretty-bonafide/winery-kit/blob/main/README.md#customer-sign-in-the-stores) |
+| `@bonafide/store-kit/cart` | The page's cart (`cartStore`): optimistic adds and quantity changes, checkout, the drawer's open state, and adapters for the Storefront API or a mock. Adds are products, gift cards or pick-your-own bundles. | [Gift cards and configured bundles](https://github.com/pretty-bonafide/winery-kit/blob/main/README.md#gift-cards-and-configured-bundles), [cart events](https://github.com/pretty-bonafide/winery-kit/blob/main/README.md#standard-cross-site-conventions) |
+| `@bonafide/store-kit/pdp` | Pure product-page logic: the purchase panel's state machine (`buildPurchasePanelView`, lenses `retail` and `allocation`) and `planCartAdd`, which turns a product and the shopper's choices into a cart add. | [Planning the add](https://github.com/pretty-bonafide/winery-kit/blob/main/README.md#planning-the-add-plancartadd-since-0100), [`@bonafide/store-ui` states](https://www.npmjs.com/package/@bonafide/store-ui#states) |
+| `@bonafide/store-kit/react` | Hooks and components: `CartRuntime` (mount once per page), `usePurchasePanel`, `useCartStore`, `useCartSidebar`, `useCartIndicator`, `useAddToCart`, `useCustomerSession`, and the themeable `CartSidebar` drawer. | [Customer sign-in](https://github.com/pretty-bonafide/winery-kit/blob/main/README.md#customer-sign-in-the-stores), [Storybook](https://github.com/pretty-bonafide/winery-kit/blob/main/README.md#storybook) |
+| `@bonafide/store-kit/utm` | Last-touch campaign attribution (UTM parameters, the ad network of a click id, the referrer's host, the landing path), kept in the browser for 30 days and carried onto links to the store and into checkout. | [UTM attribution and referrer](https://github.com/pretty-bonafide/winery-kit/blob/main/README.md#utm-attribution-and-referrer-utm) |
+| `@bonafide/store-kit/analytics` | Top-of-funnel events in your Amplitude project: page views, product views, adds to cart, checkout started, clicks through to the store (`initAnalytics`, `trackPageView`, `trackStoreLinkClicks`). No purchase events. | [Analytics](https://github.com/pretty-bonafide/winery-kit/blob/main/README.md#analytics-amplitude) |
+| `@bonafide/store-kit/analytics-proxy` | `forwardToAmplitude`: a server handler that relays analytics through your own domain, so blockers that drop third-party requests don't drop events. | [First-party endpoint](https://github.com/pretty-bonafide/winery-kit/blob/main/README.md#first-party-endpoint-serverurl--analytics-proxy) |
+| `@bonafide/store-kit/links` | URLs into the store: `buildClubJoinUrl` (club list or one club's join flow), `buildBookingUrl` (an experience's booking flow), `resolveStoreOrigin`. Pure, no requests. | below |
+| `@bonafide/store-kit/money` | `formatUsdCents(cents)`: `5200` → `$52`, `4160` → `$41.60`. | below |
+| `@bonafide/store-kit/privacy-policy` | A winery privacy policy generated from a profile (`businessName`, `contactEmail`, what the site collects), as sections or Portable Text. | below |
+| `@bonafide/store-kit/customer-auth` | Deprecated: for sites on 0.7.x that keep their own session. New sites use `customerSessionStore`. | [`CHANGELOG.md`](https://github.com/pretty-bonafide/winery-kit/blob/main/CHANGELOG.md) |
+
+### `/links`
+
+```ts
+import { buildClubJoinUrl, buildBookingUrl } from '@bonafide/store-kit/links';
+
+buildClubJoinUrl({ storeOrigin: 'https://store.example.com' });
+// https://store.example.com/clubs
+buildClubJoinUrl({ storeOrigin: 'https://store.example.com', club: 'reserve' });
+// https://store.example.com/clubs/reserve/join
+buildBookingUrl({ storeOrigin: 'https://store.example.com', experience: 'estate-tasting' });
+```
+
+Campaign attribution is added to these links by the `/utm` link forwarder at
+run time, not here.
+
+### `/money`
+
+```ts
+import { formatUsdCents } from '@bonafide/store-kit/money';
+formatUsdCents(5200); // "$52"
+```
+
+Whole dollars drop the cents. Every price the kit formats goes through it.
+
+### `/privacy-policy`
+
+```ts
+import { getWineryPrivacyPolicySections } from '@bonafide/store-kit/privacy-policy';
+
+const sections = getWineryPrivacyPolicySections({
+  businessName: 'Example Winery',
+  contactEmail: 'privacy@example.com',
+  usesCustomerAccounts: true,
+});
+```
+
+`getWineryPrivacyPolicyPortableText` returns the same policy as Portable Text
+blocks. Have it reviewed for your business before you publish it.
+
+## More
+
+- The [root README](https://github.com/pretty-bonafide/winery-kit/blob/main/README.md)
+  has the long-form guides linked above.
+- What changed in each release, and what to do when upgrading:
+  [`CHANGELOG.md`](https://github.com/pretty-bonafide/winery-kit/blob/main/CHANGELOG.md).
+- Source and issues: [github.com/pretty-bonafide/winery-kit](https://github.com/pretty-bonafide/winery-kit).
+
+## License
+
+See [`LICENSE`](https://github.com/pretty-bonafide/winery-kit/blob/main/LICENSE), also included in the package. It is not an open-source
+license: read it before you use the package.
