@@ -122,13 +122,39 @@ describe('error mapping', () => {
 });
 
 describe('createCheckout', () => {
-  it('sends utm params in the session body', async () => {
+  it("records the stored touch as the session's attribution, and sends no utm key", async () => {
     const { adapter, fetcher } = createAdapter();
 
-    const result = await adapter.createCheckout({ utm: { source: 'ig', campaign: 'spring' } });
+    const result = await adapter.createCheckout({
+      utm: { source: 'ig', campaign: 'spring' },
+      acquisition: {
+        utm: { source: 'ig', campaign: 'spring' },
+        referrerDomain: 'instagram.com',
+        clickId: 'meta',
+        landingPath: '/wines',
+      },
+    });
 
-    expect(requestBody(fetcher)).toEqual({ utm: { source: 'ig', campaign: 'spring' } });
+    expect(requestBody(fetcher)).toEqual({
+      attribution: {
+        utmSource: 'ig',
+        utmCampaign: 'spring',
+        referrerDomain: 'instagram.com',
+        landingPage: '/wines',
+      },
+    });
+    expect(requestBody(fetcher)).not.toHaveProperty('utm');
     expect(result).toEqual({ url: 'https://store.example.com/checkout/abc' });
+  });
+
+  it('records UTMs handed the pre-0.15.0 way as attribution too', async () => {
+    const { adapter, fetcher } = createAdapter();
+
+    await adapter.createCheckout({ utm: { source: 'ig', campaign: 'spring' } });
+
+    expect(requestBody(fetcher)).toEqual({
+      attribution: { utmSource: 'ig', utmCampaign: 'spring' },
+    });
   });
 
   it('pins checkout redirects to the configured checkout origin', async () => {
@@ -169,6 +195,10 @@ describe('createCheckout', () => {
 
     await adapter.createCheckout({ utm: {} });
     expect(requestBody(fetcher)).toEqual({});
+
+    await adapter.createCheckout({ acquisition: { utm: null, referrerDomain: null } });
+    const [, init] = fetcher.mock.calls[1] as [string, RequestInit];
+    expect(JSON.parse(init.body as string)).toEqual({});
   });
 });
 

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { markPageSignedOut, resetPageSignOutForTests } from '../storefront-api/page-sign-out';
+import { DEFAULT_UTM_STORAGE_KEY } from '../utm/storage';
 import { cartStore } from './cart-store';
 import type {
   AddToCartInput,
@@ -9,6 +10,7 @@ import type {
   CartSnapshot,
 } from './cart-types';
 import { CartRequestError } from './cart-types';
+import { createStorefrontApiCartAdapter } from './storefront-api-cart-adapter';
 
 function snapshot(id: string, lines: CartLine[]): CartSnapshot {
   return {
@@ -1193,5 +1195,93 @@ describe('cartStore — a page that has signed out', () => {
     expect(await second).toMatchObject({ code: 'signed_out' });
     expect(cartStore.getSnapshot()).toBe(during);
     expect(window.location.href).toBe(href);
+  });
+});
+
+describe('cartStore — checkout attribution', () => {
+  const L1 = snapshot('cart', [
+    { id: 'L1', productId: 'p1', title: 'Wine', quantity: 1, unitPrice: 1000 },
+  ]);
+  const STORED_TOUCH = {
+    params: { source: 'newsletter', medium: 'email', campaign: 'spring' },
+    referrerDomain: 'mail.google.com',
+    clickId: 'google',
+    landingPath: '/wines/rose',
+    capturedAt: new Date().toISOString(),
+  };
+
+  afterEach(() => {
+    window.localStorage.removeItem(DEFAULT_UTM_STORAGE_KEY);
+    vi.restoreAllMocks();
+  });
+
+  it("sends the stored touch as the session's attribution, and keeps the UTMs on the URL", async () => {
+    window.localStorage.setItem(DEFAULT_UTM_STORAGE_KEY, JSON.stringify(STORED_TOUCH));
+    const fetcher = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            checkoutUrl: 'https://store.example.com/checkout/abc',
+            sessionId: 'session-1',
+          }),
+          { status: 200 },
+        ),
+    );
+    let cartToken: string | null = 'cart-token-1';
+    const adapter = createStorefrontApiCartAdapter({
+      baseUrl: 'https://api.example.com/public/v1',
+      publishableKey: 'pk_test',
+      tokenStorage: {
+        getCartToken: () => cartToken,
+        setCartToken: (value) => {
+          cartToken = value;
+        },
+        clearCartToken: () => {
+          cartToken = null;
+        },
+      },
+      fetcher: fetcher as unknown as typeof fetch,
+    });
+    const navigate = vi.fn();
+    vi.spyOn(window.location, 'href', 'set').mockImplementation(navigate);
+    cartStore.configure({ adapter, initialCart: L1 });
+
+    await cartStore.checkout();
+
+    const [url, init] = fetcher.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('https://api.example.com/public/v1/checkout/session');
+    const body = JSON.parse(init.body as string);
+    expect(body).toEqual({
+      attribution: {
+        utmSource: 'newsletter',
+        utmMedium: 'email',
+        utmCampaign: 'spring',
+        referrerDomain: 'mail.google.com',
+        landingPage: '/wines/rose',
+      },
+    });
+    expect(body).not.toHaveProperty('utm');
+    expect(navigate).toHaveBeenCalledWith(
+      'https://store.example.com/checkout/abc?utm_source=newsletter&utm_medium=email&utm_campaign=spring',
+    );
+  });
+
+  it('hands a custom adapter the touch, and its UTMs as before', async () => {
+    window.localStorage.setItem(DEFAULT_UTM_STORAGE_KEY, JSON.stringify(STORED_TOUCH));
+    const createCheckout = vi.fn(async () => ({ url: 'https://checkout.example/' }));
+    vi.spyOn(window.location, 'href', 'set').mockImplementation(() => {});
+    cartStore.configure({ adapter: stubAdapter({ createCheckout }), initialCart: L1 });
+
+    await cartStore.checkout();
+
+    expect(createCheckout).toHaveBeenCalledWith({
+      utm: STORED_TOUCH.params,
+      acquisition: {
+        utm: STORED_TOUCH.params,
+        referrerDomain: 'mail.google.com',
+        clickId: 'google',
+        landingPath: '/wines/rose',
+      },
+    });
   });
 });

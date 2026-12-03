@@ -342,9 +342,11 @@ test suites) and `winery-kit/packages/store-ui` (PurchasePanel compound API);
 
 ## 6. Checkout (Required)
 
-- Triggered from the cart sidebar. Flow: read stored UTM → `POST /checkout/session`
-  (body may include `{ utm }`) → receive `{ checkoutUrl, sessionId }` → redirect via
-  `window.location.href = appendUtmToUrl(checkoutUrl, utm)`.
+- Triggered from the cart sidebar. Flow: read the stored touch → `POST /checkout/session`
+  (body `{ attribution }` from `checkoutAttributionOf`, or `{}` with no touch) → receive
+  `{ checkoutUrl, sessionId }` → redirect via
+  `window.location.href = appendUtmToUrl(checkoutUrl, utm)`. The store ignores the `utm`
+  key kits before 0.15.0 sent, so those orders recorded as Direct.
 - Checkout happens entirely on the **store origin** — the marketing site never handles
   payment, shipping, or compliance.
 - On failure: surface `checkout_unavailable` in the sidebar, keep it open, allow retry.
@@ -591,7 +593,7 @@ POST   /carts/current/items          add { productVariationId, quantity }; a con
 PATCH  /carts/current/items/:id      update { quantity }
 DELETE /carts/current/items/:id      remove line (a component item answers 400
                                      `component_line_fixed`; the kit never targets one)
-POST   /checkout/session             start checkout { utm? } → { checkoutUrl, sessionId }
+POST   /checkout/session             start checkout { attribution? } → { checkoutUrl, sessionId }
 GET    /products/:slug               product + variations + prices
 POST   /purchase-context             pricing + customer availability + memberships (credentialed PDP read)
 POST   /pricing/preview              promotion-evaluated customer pricing (credentialed)

@@ -26,6 +26,7 @@ import { checkGiftCardAmount } from '../cart/gift-card-amount.js';
 import type {
   StorefrontConfiguredBundlePurchase,
   StorefrontGiftCardPurchase,
+  StorefrontNotSoldHere,
   StorefrontProduct,
   StorefrontPurchase,
 } from '../storefront-api/products.js';
@@ -75,8 +76,10 @@ export type GiftCardOrderIssue =
 export type CartAddProblem =
   /** The storefront product could not be read (network, 404, origin allowlist). */
   | { kind: 'product-unread'; slug?: string }
-  /** The store does not sell it here (a reservation, a ticket, on premise only). */
-  | { kind: 'not-sold-here'; cause: 'reservation' | 'ticket' | 'on_premise_only' }
+  /** The store does not sell it here (a reservation, a ticket, on premise
+   * only, it needs a modifier the cart add cannot send, or a descriptor the kit
+   * cannot read). */
+  | StorefrontNotSoldHere
   /** A gift card or a configured bundle, planned with no order: it needs the
    * shopper's input first (a card's list button sends them to its page). */
   | { kind: 'needs-order'; purchase: 'gift-card' | 'configured-bundle' }
@@ -132,9 +135,7 @@ export function planCartAdd(input: CartAddPlanInput): CartAddPlan;
 export function planCartAdd({ seed, product, order }: CartAddPlanInput): CartAddPlan {
   if (!product) return refuse({ kind: 'product-unread', slug: seed.slug });
   const { purchase } = product;
-  if (purchase?.kind === 'not-sold-here') {
-    return refuse({ kind: 'not-sold-here', cause: purchase.cause });
-  }
+  if (purchase?.kind === 'not-sold-here') return refuse(purchase);
 
   if (purchase?.kind === 'gift-card') {
     if (!order) return refuse({ kind: 'needs-order', purchase: purchase.kind });
@@ -160,7 +161,7 @@ export function planCartAdd({ seed, product, order }: CartAddPlanInput): CartAdd
 export type CardPurchase = (
   | { kind: 'add'; input: AddToCartInput }
   | { kind: 'open-product-page'; purchase: 'gift-card' | 'configured-bundle' }
-  | { kind: 'not-sold-here'; cause: 'reservation' | 'ticket' | 'on_premise_only' }
+  | StorefrontNotSoldHere
   | { kind: 'unavailable'; problem: CartAddProblem }
 ) & { viewedProduct?: ViewedProduct };
 
@@ -182,7 +183,7 @@ export function planCardPurchase(
     case 'needs-order':
       return { kind: 'open-product-page', purchase: problem.purchase, ...viewed };
     case 'not-sold-here':
-      return { kind: 'not-sold-here', cause: problem.cause, ...viewed };
+      return { ...problem, ...viewed };
     default:
       return { kind: 'unavailable', problem, ...viewed };
   }

@@ -1,4 +1,4 @@
-import type { UtmParams } from '../utm/core.js';
+import type { Acquisition, UtmParams } from '../utm/core.js';
 
 export type CartCurrency = 'USD';
 
@@ -325,8 +325,16 @@ export interface CartAddResult extends CartSnapshot {
   addedLineId?: string;
 }
 
+/** What the cart store hands an adapter's `createCheckout`: the visitor's
+ * stored last touch. */
 export interface CreateCheckoutInput {
+  /** The touch's UTMs, also appended to the checkout URL. Kept for adapters
+   * written before 0.15.0, which read only this. */
   utm?: UtmParams;
+  /** The whole stored touch (since 0.15.0): UTMs, referrer hostname, ad click
+   * network, landing path. The Storefront API adapter records it on the order
+   * as `attribution` (`checkoutAttributionOf`). */
+  acquisition?: Acquisition;
 }
 
 export interface CartAdapter {

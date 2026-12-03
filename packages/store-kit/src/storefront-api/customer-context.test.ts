@@ -6,6 +6,7 @@ import {
   parsePricingPreviewResponse,
   parsePurchaseContextResponse,
 } from './customer-context';
+import { isRecognizedMembership, membershipStatusOf } from './membership-status';
 import { markPageSignedOut, resetPageSignOutForTests } from './page-sign-out';
 
 const CONFIG = { baseUrl: 'https://api.example.com/public/v1/', publishableKey: 'pk_test' };
@@ -158,12 +159,81 @@ describe('parseMembershipsResponse', () => {
     ]);
   });
 
-  it('returns null on an unknown status', () => {
+  it("reads the platform's statuses, and an older build's, as themselves", () => {
+    const statuses = ['active', 'skipping_release', 'on_hold', 'paused', 'hold_manual'];
+    const result = parseMembershipsResponse({
+      memberships: statuses.map((status) => ({
+        id: `wcm_${status}`,
+        clubId: 'club_123',
+        clubName: 'Club',
+        status,
+      })),
+    });
+
+    expect(result?.map((membership) => membership.status)).toEqual(statuses);
+    expect(result?.some((membership) => 'platformStatus' in membership)).toBe(false);
+  });
+
+  it('reads a status it does not know as unrecognized, keeping the rest of the read', () => {
     expect(
       parseMembershipsResponse({
-        memberships: [{ id: 'wcm_abc', clubId: 'club_123', clubName: 'Club', status: 'cancelled' }],
+        memberships: [
+          { id: 'wcm_abc', clubId: 'club_123', clubName: 'Club', status: 'cancelled' },
+          { id: 'wcm_def', clubId: 'club_456', clubName: 'Allocation', status: 'active' },
+        ],
       }),
-    ).toBeNull();
+    ).toEqual([
+      {
+        id: 'wcm_abc',
+        clubId: 'club_123',
+        clubName: 'Club',
+        status: 'unrecognized',
+        platformStatus: 'cancelled',
+      },
+      { id: 'wcm_def', clubId: 'club_456', clubName: 'Allocation', status: 'active' },
+    ]);
+  });
+
+  it('leaves out only a membership it cannot read, keeping the others', () => {
+    expect(
+      parseMembershipsResponse({
+        memberships: [
+          { id: 'wcm_abc', clubId: 'club_123', clubName: 'Club' },
+          { id: 'wcm_def', clubId: 'club_456', clubName: '', status: 'active' },
+          { id: '', clubId: 'club_789', clubName: 'Club', status: 'active' },
+          'wcm_ghi',
+          { id: 'wcm_jkl', clubId: 'club_000', clubName: 'Library', status: 'on_hold' },
+        ],
+      }),
+    ).toEqual([{ id: 'wcm_jkl', clubId: 'club_000', clubName: 'Library', status: 'on_hold' }]);
+  });
+
+  it('still refuses a body with no memberships list', () => {
+    expect(parseMembershipsResponse({ memberships: 'none' })).toBeNull();
+    expect(parseMembershipsResponse({})).toBeNull();
+  });
+});
+
+describe('membershipStatusOf / isRecognizedMembership', () => {
+  it('never guesses an unknown status into a known one', () => {
+    expect(membershipStatusOf('skipping_release')).toEqual({ status: 'skipping_release' });
+    expect(membershipStatusOf('ACTIVE')).toEqual({
+      status: 'unrecognized',
+      platformStatus: 'ACTIVE',
+    });
+  });
+
+  it('makes every membership it recognizes a member, and none it does not', () => {
+    for (const status of [
+      'active',
+      'skipping_release',
+      'on_hold',
+      'paused',
+      'hold_manual',
+    ] as const) {
+      expect(isRecognizedMembership({ status })).toBe(true);
+    }
+    expect(isRecognizedMembership({ status: 'unrecognized' })).toBe(false);
   });
 });
 
@@ -223,6 +293,57 @@ describe('parsePurchaseContextResponse', () => {
         { id: 'wcm_abc', clubId: 'club_123', clubName: '2022 Allocation', status: 'active' },
       ],
     });
+  });
+
+  it('prices a member with a skipping, an on-hold and an unknown membership', () => {
+    const result = parsePurchaseContextResponse({
+      pricing: [
+        {
+          variationId: 'var_bottle',
+          retailPrice: 5200,
+          customerPrice: 4160,
+          savings: { amount: 1040, basisPoints: 2000 },
+          appliedPromotions: [
+            { id: 'promo_member', name: 'Club Member Discount', description: '20% off' },
+          ],
+        },
+      ],
+      availability: [
+        {
+          productVariationId: 'var_bottle',
+          status: 'available',
+          canAddToCart: true,
+          canAddToWishlist: false,
+          quantityLimit: null,
+          grant: null,
+        },
+      ],
+      memberships: [
+        { id: 'wcm_1', clubId: 'club_1', clubName: 'Red Club', status: 'skipping_release' },
+        { id: 'wcm_2', clubId: 'club_2', clubName: 'White Club', status: 'on_hold' },
+        { id: 'wcm_3', clubId: 'club_3', clubName: 'Library', status: 'lapsed' },
+        // One the kit cannot read is left out; it does not fail the read.
+        { id: 'wcm_4', clubId: 'club_4', clubName: '', status: 'active' },
+      ],
+    });
+
+    expect(result?.pricing).toEqual([
+      expect.objectContaining({ variationId: 'var_bottle', customerPrice: 4160 }),
+    ]);
+    expect(result?.availability).toEqual([
+      expect.objectContaining({ productVariationId: 'var_bottle', permission: 'purchase' }),
+    ]);
+    expect(result?.memberships).toEqual([
+      { id: 'wcm_1', clubId: 'club_1', clubName: 'Red Club', status: 'skipping_release' },
+      { id: 'wcm_2', clubId: 'club_2', clubName: 'White Club', status: 'on_hold' },
+      {
+        id: 'wcm_3',
+        clubId: 'club_3',
+        clubName: 'Library',
+        status: 'unrecognized',
+        platformStatus: 'lapsed',
+      },
+    ]);
   });
 
   it('returns null when any combined block is malformed', () => {

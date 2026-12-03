@@ -69,7 +69,7 @@ const storefrontFixedBundleComponentSchema = z
     componentProductId: z.string().min(1),
     productName: z.string(),
     variationTitle: z.string().nullable(),
-    quantity: z.number().int(),
+    quantity: z.number(),
   })
   .passthrough();
 
@@ -80,8 +80,8 @@ const storefrontChoiceCandidateSchema = z
     productSlug: z.string().min(1),
     name: z.string(),
     variationTitle: z.string().nullable(),
-    quantity: z.number().int(),
-    upchargeCents: z.number().int(),
+    quantity: z.number(),
+    upchargeCents: z.number(),
   })
   .passthrough();
 
@@ -89,9 +89,9 @@ const storefrontChoiceGroupSchema = z
   .object({
     id: z.string().min(1),
     name: z.string(),
-    minUnits: z.number().int(),
-    maxUnits: z.number().int(),
-    candidateCap: z.number().int().nullable(),
+    minUnits: z.number(),
+    maxUnits: z.number(),
+    candidateCap: z.number().nullable(),
     candidates: z.array(storefrontChoiceCandidateSchema),
   })
   .passthrough();
@@ -107,23 +107,20 @@ const storefrontPurchaseSchema = z.discriminatedUnion('kind', [
   z
     .object({
       kind: z.literal('configured_bundle'),
-      basePriceCents: z.number().int(),
+      basePriceCents: z.number(),
       choiceGroups: z.array(storefrontChoiceGroupSchema),
     })
     .passthrough(),
   z
     .object({
       kind: z.literal('gift_card'),
-      amountsCents: z.array(z.number().int()),
+      amountsCents: z.array(z.number()),
       messageMaxLength: z.number().int(),
     })
     .passthrough(),
-  z
-    .object({
-      kind: z.literal('not_sold_here'),
-      cause: z.enum(['reservation', 'ticket', 'on_premise_only']),
-    })
-    .passthrough(),
+  // Any `cause`, classified by `notSoldHereOf`: a cause this kit does not
+  // know is still a product that is never added.
+  z.object({ kind: z.literal('not_sold_here'), cause: z.unknown() }).passthrough(),
 ]);
 
 const storefrontProductsSchema = z.array(storefrontProductSchema);
@@ -216,16 +213,41 @@ export interface StorefrontGiftCardPurchase {
   messageMaxLength: number;
 }
 
+/** Why a product is not sold on this storefront (the platform's `cause`): it
+ * is booked as a `reservation`, sold beside a seat as a `ticket`, served only
+ * at the winery (`on_premise_only`), or every variation needs a modifier the
+ * cart add cannot send (`requires_modifiers`). `unrecognized`: the platform
+ * gave a cause, or a way of selling it, that this kit cannot read; the product
+ * is still never added. */
+export type StorefrontNotSoldHereCause =
+  | 'reservation'
+  | 'ticket'
+  | 'on_premise_only'
+  | 'requires_modifiers'
+  | 'unrecognized';
+
+/** A product that is never added to a cart here. */
+export interface StorefrontNotSoldHere {
+  kind: 'not-sold-here';
+  cause: StorefrontNotSoldHereCause;
+  /** Present only when `cause` is `unrecognized`: what the platform sent. Its
+   * `kind` (`not_sold_here` with a `cause` the kit does not know, or a kind the
+   * kit does not know, or one it could not read) and its `cause`, each null
+   * when it sent none. */
+  platform?: { kind: string | null; cause: string | null };
+}
+
 /** How a product is added to a cart (`GET /products/{slug}` `purchase`):
  * an ordinary product add, a fixed bundle (a product add that brings its
  * wines), a configured bundle (a product add with the shopper's choice), a
- * gift card, or not sold on this storefront. */
+ * gift card, or not sold on this storefront. A descriptor the kit cannot read
+ * is not sold here (`cause: 'unrecognized'`), never an ordinary add. */
 export type StorefrontPurchase =
   | { kind: 'product' }
   | { kind: 'fixed-bundle'; components: StorefrontFixedBundleComponent[] }
   | StorefrontConfiguredBundlePurchase
   | StorefrontGiftCardPurchase
-  | { kind: 'not-sold-here'; cause: 'reservation' | 'ticket' | 'on_premise_only' };
+  | StorefrontNotSoldHere;
 
 export interface StorefrontProduct {
   id: string;
@@ -238,8 +260,9 @@ export interface StorefrontProduct {
   /** All sellable variations in server-sorted order — render as received. */
   variations: StorefrontProductVariation[];
   /** How this product is added to a cart. Only the product detail read
-   * (`fetchStorefrontProductBySlug`) carries it; absent from the catalog list,
-   * from a server that predates it, or when it could not be read. */
+   * (`fetchStorefrontProductBySlug`) carries it; absent from the catalog list
+   * and from a server that predates it. One the kit cannot read is not sold
+   * here (`cause: 'unrecognized'`). */
   purchase?: StorefrontPurchase;
 }
 
@@ -434,12 +457,53 @@ function normalizeStorefrontProduct(product: StorefrontProductResponse): Storefr
   };
 }
 
+const KNOWN_NOT_SOLD_HERE_CAUSES: ReadonlySet<string> = new Set<StorefrontNotSoldHereCause>([
+  'reservation',
+  'ticket',
+  'on_premise_only',
+  'requires_modifiers',
+]);
+
+/** A `not_sold_here` descriptor's `cause` as the kit's: a known one as itself,
+ * anything else `unrecognized`. Not sold here either way. */
+function notSoldHereOf(cause: unknown): StorefrontNotSoldHere {
+  return typeof cause === 'string' && KNOWN_NOT_SOLD_HERE_CAUSES.has(cause)
+    ? { kind: 'not-sold-here', cause: cause as StorefrontNotSoldHereCause }
+    : unrecognizedPurchase('not_sold_here', cause);
+}
+
+function unrecognizedPurchase(kind: unknown, cause: unknown): StorefrontNotSoldHere {
+  return {
+    kind: 'not-sold-here',
+    cause: 'unrecognized',
+    platform: {
+      kind: typeof kind === 'string' ? kind : null,
+      cause: typeof cause === 'string' ? cause : null,
+    },
+  };
+}
+
+/** What a descriptor the kit cannot read means. It fails closed: a product
+ * whose way of selling the kit cannot read (an unknown kind, a gift card or
+ * configured bundle it cannot read) is not sold here, since an ordinary add
+ * is one the platform refuses. A fixed bundle it cannot read only loses its
+ * caption: the platform adds a fixed bundle with an ordinary add. */
+function unreadablePurchaseOf(value: unknown): { purchase?: StorefrontPurchase } {
+  const record =
+    typeof value === 'object' && value !== null && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : {};
+  if (record.kind === 'fixed_bundle') return {};
+  return { purchase: unrecognizedPurchase(record.kind, record.cause) };
+}
+
 /** `{ purchase }` from the read's descriptor (platform kinds in snake case,
- * the kit's in kebab case), or nothing when it is absent or unreadable. */
+ * the kit's in kebab case), nothing when it is absent, and not sold here when
+ * it cannot be read (`unreadablePurchaseOf`). */
 function purchaseOf(value: unknown): { purchase?: StorefrontPurchase } {
   if (value === undefined) return {};
   const parsed = storefrontPurchaseSchema.safeParse(value);
-  if (!parsed.success) return {};
+  if (!parsed.success) return unreadablePurchaseOf(value);
   const purchase = parsed.data;
   switch (purchase.kind) {
     case 'product':
@@ -489,7 +553,7 @@ function purchaseOf(value: unknown): { purchase?: StorefrontPurchase } {
         },
       };
     case 'not_sold_here':
-      return { purchase: { kind: 'not-sold-here', cause: purchase.cause } };
+      return { purchase: notSoldHereOf(purchase.cause) };
   }
 }
 

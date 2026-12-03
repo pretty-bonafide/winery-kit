@@ -12,6 +12,7 @@ import type {
   CreateCheckoutInput,
 } from './cart-types.js';
 import { CartRequestError } from './cart-types.js';
+import { checkoutSessionBodyOf } from './checkout-input.js';
 import {
   normalizeStorefrontCartResponse,
   normalizeStorefrontQuotePromotions,
@@ -316,9 +317,8 @@ export function createStorefrontApiCartAdapter(
 
   async function createCheckout(input?: CreateCheckoutInput) {
     const cartToken = await requireCartToken();
-    const utm = input?.utm;
     const response = await request('/checkout/session', {
-      body: utm && Object.keys(utm).length > 0 ? { utm } : {},
+      body: checkoutSessionBodyOf(input),
       cartToken,
       method: 'POST',
     });

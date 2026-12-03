@@ -299,12 +299,48 @@ describe('buildPurchasePanelView', () => {
     expect(view.scarcityCap).toBe('LIMIT 6 PER CUSTOMER');
   });
 
-  it('does not show a badge for paused memberships and falls back to members-only', () => {
+  it('lets a member skipping a release, on hold or paused buy what the store allocates them', () => {
+    for (const status of ['skipping_release', 'on_hold', 'paused', 'hold_manual'] as const) {
+      const view = buildPurchasePanelView({
+        lens: 'allocation',
+        variations: [BOTTLE],
+        isAuthenticated: true,
+        memberships: [{ id: 'wcm_1', clubId: 'club_1', clubName: 'Club', status }],
+        availability: ALLOCATED_AVAILABILITY,
+      });
+
+      expect(view.memberBadge).toBe('SIGNED IN · CLUB');
+      expect(view.state).toBe('purchasable');
+    }
+  });
+
+  it('tells an on-hold member the store does not allocate it is not in their allocation', () => {
     const view = buildPurchasePanelView({
       lens: 'allocation',
       variations: [BOTTLE],
       isAuthenticated: true,
-      memberships: [{ id: 'wcm_1', clubId: 'club_1', clubName: 'Club', status: 'paused' }],
+      memberships: [{ id: 'wcm_1', clubId: 'club_1', clubName: 'Club', status: 'on_hold' }],
+      availability: [],
+    });
+
+    expect(view.state).toBe('not-allocated');
+    expect(view.canPurchase).toBe(false);
+  });
+
+  it('gates a membership with a status it does not know as members-only', () => {
+    const view = buildPurchasePanelView({
+      lens: 'allocation',
+      variations: [BOTTLE],
+      isAuthenticated: true,
+      memberships: [
+        {
+          id: 'wcm_1',
+          clubId: 'club_1',
+          clubName: 'Club',
+          status: 'unrecognized',
+          platformStatus: 'lapsed',
+        },
+      ],
       availability: ALLOCATED_AVAILABILITY,
     });
 

@@ -49,6 +49,7 @@ import type {
   VariationAvailability,
   VariationPricing,
 } from '../storefront-api/customer-context.js';
+import { isRecognizedMembership } from '../storefront-api/membership-status.js';
 import type {
   StorefrontFixedBundleComponent,
   StorefrontProduct,
@@ -314,11 +315,11 @@ export function buildPurchasePanelView(input: PurchasePanelInput): PurchasePanel
     ? input.cartLines?.find((line) => line.purchaseOptionId === selected.id)
     : undefined;
 
-  const activeMembership = input.memberships?.find((membership) => membership.status === 'active');
-  const memberBadge = activeMembership
-    ? `SIGNED IN · ${activeMembership.clubName.toUpperCase()}`
-    : undefined;
-  const isMember = Boolean(input.isAuthenticated) && Boolean(activeMembership);
+  // Any membership the kit recognizes, skipping a release or on hold included;
+  // what the member may buy is the availability read's answer, not this.
+  const membership = input.memberships?.find(isRecognizedMembership);
+  const memberBadge = membership ? `SIGNED IN · ${membership.clubName.toUpperCase()}` : undefined;
+  const isMember = Boolean(input.isAuthenticated) && Boolean(membership);
 
   const options = buildOptionViews(input.options, input.variations, selected);
   const formats =
@@ -389,9 +390,9 @@ export function buildPurchasePanelView(input: PurchasePanelInput): PurchasePanel
           ? formatUnavailableNote(selectedAvailability)
           : undefined,
     membersOnlyNote: state === 'members-only' ? MEMBERS_ONLY_NOTE : undefined,
-    // The upsell markets the club to visitors who aren't in it; an active
-    // member sees their real promotion pricing instead, never the teaser.
-    clubUpsell: state === 'purchasable' && !activeMembership ? input.clubUpsell : undefined,
+    // The upsell markets the club to visitors who aren't in it; a member sees
+    // their real promotion pricing instead, never the teaser.
+    clubUpsell: state === 'purchasable' && !membership ? input.clubUpsell : undefined,
     // The fractal scarcity status row: public, offer-level facts that render
     // even signed out; the same slot carries entitlementStatus once personal
     // facts exist. Members-only shares the restricted framing — on an

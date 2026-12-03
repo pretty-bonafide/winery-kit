@@ -325,9 +325,9 @@ Events posted to Amplitude directly (no `serverUrl`) carry no `traffic_class`.
 `captureUtmFromLocation()` runs on every page (the site's `UtmCapture.astro`) and
 stores the visitor's **last-touch acquisition** in localStorage: the landing's
 `utm_*` params, its **external referrer's hostname**, the **type of ad click
-ID** on its URL, and its **path**. `forwardUtmToLinks` and the cart's checkout
-carry the stored UTMs to the store (RULES.md §3); analytics reports the whole
-record on every event.
+ID** on its URL, and its **path**. `forwardUtmToLinks` carries the stored UTMs
+to the store (RULES.md §3), and the cart's checkout records the touch on the
+order (below); analytics reports the whole record on every event.
 
 - **A new touch** is a landing with UTMs, an external referrer or an ad click ID
   (`gclid`, `gbraid`, `wbraid` → `google`; `msclkid` → `microsoft`; `fbclid` →
@@ -381,6 +381,23 @@ record on every event.
   a touch without UTMs), as before. `readStoredAcquisition()` returns
   `{ utm, referrerDomain, clickId?, landingPath? }` (`utm` and `referrerDomain`
   null when unknown), and `classifyChannel(acquisition)` its channel.
+- **Checkout records the touch on the order** (since 0.15.0). The cart's
+  checkout sends `POST /checkout/session` the store's `attribution`, built by
+  `checkoutAttributionOf(acquisition)`: `utmSource` … `utmContent`,
+  `referrerDomain` (the hostname, as stored) and `landingPage` (the landing's
+  path, as stored), each only when known, and no `attribution` with no touch.
+  It never sends `gclid`, `fbclid`, `msclkid`, `ttclid`, `referrerUrl` or
+  `shortCodeId`: the kit stores none of them (an ad click's network, never its
+  ID). So a paid click with no UTMs is recorded by its referrer, as Organic
+  Search from `google.com` or Organic Social from `facebook.com`, not as paid
+  (or as Direct with no referrer); tag ads with `utm_medium` (`cpc`,
+  `paid_social`) to record them as paid. It leaves `firstTouchFallback` to the
+  store, since it stores the last touch, not the first. The checkout URL still
+  carries the UTMs. A custom adapter's `createCheckout` gets
+  `{ utm?, acquisition? }`: one that posts to `/checkout/session` sends
+  `{ attribution: checkoutAttributionOf(input.acquisition) }`, never its input
+  as is (the store refuses an unknown key). Before 0.15.0 the kit sent the
+  store a `utm` key, which the store ignores.
 
 Limitations: in-app browsers (Instagram, Facebook, TikTok) and email apps often
 send no referrer, so without UTMs or a click ID those visits read as `direct`;
@@ -425,7 +442,13 @@ unchanged), a gift card, and a configured (pick-your-own) bundle. A fixed bundle
 says which a product takes: `fetchStorefrontProductBySlug` returns `purchase`,
 one of `product`, `fixed-bundle`, `configured-bundle`, `gift-card` or
 `not-sold-here`. Send a gift-card or configured add only for a product whose
-`purchase.kind` says so.
+`purchase.kind` says so. A product `not-sold-here` is never added; its `cause`
+says why: `reservation`, `ticket`, `on_premise_only`, `requires_modifiers`
+(every variation needs a modifier the cart add cannot send), or `unrecognized`
+(since 0.15.0: a cause or a way of selling the kit does not know, or a
+descriptor it cannot read, with what the store sent in `platform`). The kit
+fails closed: a descriptor it cannot read is not sold here, never an ordinary
+add, except a fixed bundle, which the store adds as one.
 
 ### Planning the add (`planCartAdd`, since 0.10.0)
 
@@ -441,7 +464,7 @@ the product and adds.
 | `fixed-bundle` | none | the same, with the bundle's wines in `display.components`, so its line is captioned at once |
 | `configured-bundle` | `{ kind: 'configured-bundle', picks, expectedUnitPriceCents? }` | a `ConfiguredBundleAddInput` from `resolveBundleChoices`, at the price the page showed (else the kit's price for the picks), captioned with the chosen wines |
 | `gift-card` | `{ kind: 'gift-card', amountCents, recipientEmail, message? }` | a `GiftCardAddInput` for one card |
-| `not-sold-here` | any | none: `problem` `not-sold-here` with its `cause` |
+| `not-sold-here` | any | none: `problem` `not-sold-here` with its `cause` (and `platform` when it is `unrecognized`) |
 
 ```tsx
 import { planCartAdd } from '@bonafide/store-kit/pdp';
@@ -634,7 +657,14 @@ if (card?.purchase?.kind === 'gift-card') {
 - UTM storage key: `pg_utm_v1` (pre-kit sites keep their original key via
   `configureUtmStorage` / the `utmStorageKey` prop on `CartRuntime`).
 - Customer commerce context: `POST /purchase-context` batches pricing,
-  availability, and memberships for visible PDP variations.
+  availability, and memberships for visible PDP variations. A membership's
+  `status` is `active`, `skipping_release`, `on_hold`, an older build's `paused`
+  or `hold_manual`, or `unrecognized` (with `platformStatus`); one the kit does
+  not know never fails the read, and one it cannot read at all is left out.
+  Every status but `unrecognized` makes the visitor a member here
+  (`isRecognizedMembership`: the signed-in badge, the allocation lens's
+  members-only gate, no club upsell); what a member may buy, and at what
+  price, is the store's answer (availability, pricing) whatever the status.
 - Who may buy (retail lens): a panel follows the page's shared session read, so for a
   visitor the platform denies with no request path it shows `members-only` (signed out:
   sentence, SIGN IN to the store, waiting list when `waitingListHref` is set) or

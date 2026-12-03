@@ -176,13 +176,31 @@ describe('buildPurchasePanelView', () => {
     });
     expect(member.clubUpsell).toBeUndefined();
 
-    // Paused membership is not an active member — the upsell still markets.
-    const lapsed = buildPurchasePanelView({
+    // A member skipping a release, on hold or paused is still in the club.
+    for (const status of ['skipping_release', 'on_hold', 'paused'] as const) {
+      const inClub = buildPurchasePanelView({
+        variations: [BOTTLE],
+        clubUpsell,
+        memberships: [{ id: 'wcm_1', clubId: 'club_1', clubName: 'Club', status }],
+      });
+      expect(inClub.clubUpsell).toBeUndefined();
+    }
+
+    // A status the kit does not know grants nothing: the upsell still markets.
+    const unknown = buildPurchasePanelView({
       variations: [BOTTLE],
       clubUpsell,
-      memberships: [{ id: 'wcm_1', clubId: 'club_1', clubName: 'Club', status: 'paused' }],
+      memberships: [
+        {
+          id: 'wcm_1',
+          clubId: 'club_1',
+          clubName: 'Club',
+          status: 'unrecognized',
+          platformStatus: 'lapsed',
+        },
+      ],
     });
-    expect(lapsed.clubUpsell).toEqual(clubUpsell);
+    expect(unknown.clubUpsell).toEqual(clubUpsell);
 
     const soldOut = buildPurchasePanelView({
       variations: [BOTTLE],
@@ -699,13 +717,64 @@ describe('buildPurchasePanelView', () => {
     expect(view.summary.promotionName).toBeUndefined();
   });
 
-  it('does not show a badge for paused memberships', () => {
+  it('badges a member skipping a release, on hold or paused', () => {
+    for (const status of ['skipping_release', 'on_hold', 'paused', 'hold_manual'] as const) {
+      const view = buildPurchasePanelView({
+        variations: [BOTTLE],
+        memberships: [{ id: 'wcm_1', clubId: 'club_1', clubName: 'Club', status }],
+      });
+
+      expect(view.memberBadge).toBe('SIGNED IN · CLUB');
+    }
+  });
+
+  it('prices every membership as the platform does, and badges none it does not know', () => {
+    for (const membership of [
+      { id: 'wcm_1', clubId: 'club_1', clubName: 'Club', status: 'skipping_release' },
+      { id: 'wcm_1', clubId: 'club_1', clubName: 'Club', status: 'on_hold' },
+      {
+        id: 'wcm_1',
+        clubId: 'club_1',
+        clubName: 'Club',
+        status: 'unrecognized',
+        platformStatus: 'lapsed',
+      },
+    ] as const) {
+      const view = buildPurchasePanelView({
+        variations: [BOTTLE],
+        pricing: MEMBER_PRICING,
+        isAuthenticated: true,
+        memberships: [membership],
+      });
+
+      expect(view.state).toBe('purchasable');
+      expect(view.memberBadge).toBe(
+        membership.status === 'unrecognized' ? undefined : 'SIGNED IN · CLUB',
+      );
+      // The member price is the platform's pricing read, never the badge's.
+      expect(view.summary.layout).toBe('member-inline');
+      expect(view.summary.price).toBe('$41.60');
+    }
+  });
+
+  it('badges the first club it recognizes, passing over one it does not', () => {
     const view = buildPurchasePanelView({
       variations: [BOTTLE],
-      memberships: [{ id: 'wcm_1', clubId: 'club_1', clubName: 'Club', status: 'paused' }],
+      isAuthenticated: true,
+      memberships: [
+        {
+          id: 'wcm_0',
+          clubId: 'club_0',
+          clubName: 'Old Club',
+          status: 'unrecognized',
+          platformStatus: 'lapsed',
+        },
+        { id: 'wcm_1', clubId: 'club_1', clubName: 'Red Club', status: 'on_hold' },
+        { id: 'wcm_2', clubId: 'club_2', clubName: 'Library', status: 'active' },
+      ],
     });
 
-    expect(view.memberBadge).toBeUndefined();
+    expect(view.memberBadge).toBe('SIGNED IN · RED CLUB');
   });
 
   it('renders the in-cart state with stepper data (scenario 03)', () => {

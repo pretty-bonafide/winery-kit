@@ -78,7 +78,9 @@ export async function createCheckout(input?: CreateCheckoutInput) {
       Accept: 'application/json',
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify(input ?? {}),
+    // The site's own checkout route keeps the body it has always had: `{ utm }`
+    // or `{}`. (`acquisition` is for adapters that speak the Storefront API.)
+    body: JSON.stringify(input?.utm ? { utm: input.utm } : {}),
   });
 
   if (!response.ok) {
