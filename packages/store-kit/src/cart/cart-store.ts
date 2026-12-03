@@ -1,6 +1,6 @@
 import { hasPageSignedOut } from '../storefront-api/page-sign-out.js';
 import { appendUtmToUrl } from '../utm/core.js';
-import { readStoredUtm } from '../utm/storage.js';
+import { readStoredAcquisition } from '../utm/storage.js';
 import {
   refuseCartAfterSignOut,
   signedOutCartAction,
@@ -17,6 +17,7 @@ import type {
   CartSnapshot,
 } from './cart-types.js';
 import { CartRequestError, toCartErrorPayload } from './cart-types.js';
+import { checkoutInputOf } from './checkout-input.js';
 import {
   applyAddItem,
   applyRemoveItem,
@@ -812,11 +813,11 @@ export const cartStore = {
     try {
       await waitForWritableCart();
       refuseCartAfterSignOut();
-      const utm = readStoredUtm();
-      const { url } = await adapter.createCheckout(utm ? { utm } : undefined);
+      const acquisition = readStoredAcquisition();
+      const { url } = await adapter.createCheckout(checkoutInputOf(acquisition));
       // A checkout answered after this page signed out is not gone to.
       refuseCartAfterSignOut();
-      window.location.href = appendUtmToUrl(url, utm);
+      window.location.href = appendUtmToUrl(url, acquisition.utm);
     } catch (error) {
       if (hasPageSignedOut()) throw error;
       setState({ error: toCartErrorPayload(error) });

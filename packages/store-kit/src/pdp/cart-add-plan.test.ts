@@ -3,7 +3,11 @@
 // configured bundle) and gift card, and maha's holiday six-pack (a fixed bundle)
 // and gift card.
 import { describe, expect, it } from 'vitest';
-import type { StorefrontProduct, StorefrontPurchase } from '../storefront-api/products';
+import {
+  fetchStorefrontProductBySlug,
+  type StorefrontProduct,
+  type StorefrontPurchase,
+} from '../storefront-api/products';
 import { checkGiftCardOrderFields, planCardPurchase, planCartAdd } from './cart-add-plan';
 import { buildStorefrontCartProduct, type CartProductSeed } from './purchase-panel-state';
 
@@ -623,6 +627,54 @@ describe('planCartAdd: not sold here', () => {
         order: { kind: 'gift-card', amountCents: 10000, recipientEmail: 'a@b.co' },
       }),
     ).toEqual({ ok: false, problem });
+  });
+});
+
+describe('planCartAdd: needs a modifier, or a descriptor the kit cannot read', () => {
+  const MODIFIED: StorefrontProduct = {
+    ...WINE,
+    slug: 'barrel-tasting',
+    purchase: { kind: 'not-sold-here', cause: 'requires_modifiers' },
+  };
+  const FUTURE: StorefrontProduct = {
+    ...WINE,
+    slug: 'barrel-tasting',
+    purchase: {
+      kind: 'not-sold-here',
+      cause: 'unrecognized',
+      platform: { kind: 'not_sold_here', cause: 'waitlist_only' },
+    },
+  };
+
+  it('has no add for either, even though each has a priced default variation', () => {
+    for (const product of [MODIFIED, FUTURE]) {
+      expect(buildStorefrontCartProduct(WINE_SEED, product)).toBeNull();
+      expect(planCartAdd({ seed: WINE_SEED, product })).toEqual({
+        ok: false,
+        problem: product.purchase,
+      });
+      expect(planCardPurchase(WINE_SEED, product)).toMatchObject({ ...product.purchase });
+      expect(planCardPurchase(WINE_SEED, product).kind).toBe('not-sold-here');
+    }
+  });
+
+  it("plans the product read's answers end to end with no add", async () => {
+    for (const purchase of [
+      { kind: 'not_sold_here', cause: 'requires_modifiers' },
+      { kind: 'not_sold_here', cause: 'waitlist_only' },
+      { kind: 'season_pass' },
+    ]) {
+      const body = { ...WINE, slug: 'barrel-tasting', variations: WINE.variations, purchase };
+      const product = await fetchStorefrontProductBySlug('barrel-tasting', {
+        baseUrl: 'https://api.example.com/public/v1',
+        publishableKey: 'pk_test',
+        fetcher: (async () => new Response(JSON.stringify(body))) as unknown as typeof fetch,
+      });
+      expect(product?.defaultVariation?.price).toBe(4800);
+      const card = planCardPurchase(WINE_SEED, product);
+      expect(card.kind).toBe('not-sold-here');
+      expect(planCartAdd({ seed: WINE_SEED, product }).ok).toBe(false);
+    }
   });
 });
 

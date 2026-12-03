@@ -1,6 +1,6 @@
 {
   "name": "@bonafide/store-kit",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "type": "module",
   "license": "SEE LICENSE IN LICENSE",
   "description": "Storefront API clients, cart store, purchase-panel state machine, UTM attribution, top-of-funnel analytics, and the headless React hooks and components a store site builds on.",

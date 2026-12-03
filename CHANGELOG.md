@@ -9,6 +9,73 @@ changed and what a site must do to take it: **must** (it will not compile, or it
 breaks), **notice** (it behaves differently with no code change) and **may**
 (opt-in).
 
+## 0.15.0
+
+Three places where the kit had drifted from the live Storefront API. It is a
+minor release because some exported types widen (the **must** below); a site
+that does not switch exhaustively on them changes only its dependency range.
+
+- **must:** set both dependencies to `^0.15.0` (`"@bonafide/store-kit":
+  "^0.15.0"`, `"@bonafide/store-ui": "^0.15.0"`): under 0.x, `^0.14.0` does not
+  take 0.15.0. Run `pnpm install` and commit `package.json` with
+  `pnpm-lock.yaml`.
+- **must,** only for a site that switches exhaustively on these types (a
+  `switch` with no `default`, or a `Record` keyed by them): add the new values
+  to `CustomerMembership['status']` and to the not-sold-here `cause`
+  (`StorefrontNotSoldHereCause`, on `StorefrontPurchase`, `CartAddProblem` and
+  `CardPurchase`), or it will not compile.
+- **notice:** club members whose membership is skipping a release or on hold
+  keep their member prices and purchase access. The store now reports those
+  memberships as `skipping_release` and `on_hold`, which the kit did not know,
+  and one such membership made it drop the shopper's whole purchase-context
+  read: member prices, purchase access and memberships, as if they were signed
+  out. The kit now reads every membership status, and a membership it cannot
+  read at all (an empty club name, say) is left out rather than failing the
+  read. Every status the kit knows makes the shopper a member: `active`,
+  `skipping_release`, `on_hold`, and `paused` and `hold_manual`, which stores on
+  an older platform build still send. A member shows the "SIGNED IN · CLUB"
+  badge, passes an allocation store's members-only gate and sees no club
+  upsell. This is new for `paused` and `hold_manual`, which until now counted
+  as no member. What a member may buy, and at what price, is still the store's
+  answer: a member skipping a release or on hold whom the store does not
+  allocate a wine sees "Not in your current allocation", not the members-only
+  gate. `CustomerMembership.status` adds `skipping_release`, `on_hold` and
+  `unrecognized` (a status the kit does not know yet, with the store's word in
+  `platformStatus`; it grants nothing). New: `isRecognizedMembership(membership)`
+  and `membershipStatusOf(status)`.
+- **notice:** a product whose every variation needs a modifier (an option the
+  cart add cannot send) no longer shows an Add button the store then refuses.
+  The product read says it is not sold here (`cause: 'requires_modifiers'`), and
+  it plans as `not-sold-here` like a reservation, a ticket or an on-premise-only
+  product. A cause or a way of selling the kit does not know, or a descriptor it
+  cannot read, is now not sold here too (`cause: 'unrecognized'`, with what the
+  store sent in `platform`), where before it was dropped and the product offered
+  as an ordinary add. A fixed bundle the kit cannot read is still an ordinary
+  add, as the store adds it. Prices, amounts and counts the spec types as
+  numbers are no longer required to be whole, so a sellable gift card or
+  bundle is not hidden by a fractional value. A site that words its own "not
+  sold here" copy by `cause` should word `requires_modifiers` and
+  `unrecognized` too.
+- **notice:** orders record where the shopper came from. Checkout sent the
+  stored UTMs under a `utm` key that the store ignores, so every order from the
+  cart was recorded as Direct. It now sends the store's `attribution`: the
+  touch's UTMs, the external referrer's hostname and the path of the page it
+  landed on (`checkoutAttributionOf`). Ad click IDs, the full referrer URL and
+  short codes are not sent: the kit stores only an ad click's network, never
+  its ID, and the referrer's hostname. So a paid click that arrives without
+  UTMs is recorded by its referrer, as Organic Search from `google.com` or
+  Organic Social from `facebook.com`, not as Paid Search or Paid Social; tag
+  ads with `utm_medium` (`cpc`, `paid_social`) to record them as paid. The
+  checkout URL still carries the UTMs.
+- **notice:** a custom cart adapter's `createCheckout` now gets
+  `{ utm?, acquisition }` (the whole stored touch) where it got `{ utm }` or
+  nothing, and gets it for a direct visitor too. An adapter that forwards its
+  input as is to `POST /checkout/session` now sends `acquisition`, which the
+  store refuses (400): send the store's `attribution` instead, built with
+  `checkoutAttributionOf(input.acquisition)` from `/utm`, or strip
+  `acquisition`. The REST adapter (`/api/cart/checkout`) sends the same body as
+  before, `{ utm }` or `{}`.
+
 ## 0.14.0
 
 `@bonafide/storefront-kit` is renamed `@bonafide/store-kit`, to match

@@ -180,16 +180,107 @@ describe("the product read's purchase descriptor", () => {
     });
   });
 
-  it('leaves purchase off when it is absent or unreadable, and keeps the product', async () => {
+  it('reads amounts, prices and counts the spec types as numbers, whole or not', async () => {
+    expect(
+      (await readWith({ kind: 'gift_card', amountsCents: [2500, 5000.5], messageMaxLength: 200 }))
+        ?.purchase,
+    ).toEqual({
+      kind: 'gift-card',
+      amountsCents: [2500, 5000.5],
+      messageMaxLength: 200,
+    });
+    const bundle = await readWith({
+      ...LIVE_HOLIDAY_PACK_PURCHASE,
+      basePriceCents: 13500.5,
+      choiceGroups: LIVE_HOLIDAY_PACK_PURCHASE.choiceGroups.map((group) => ({
+        ...group,
+        candidates: group.candidates.map((candidate) => ({
+          ...candidate,
+          quantity: 1.5,
+          upchargeCents: 99.5,
+        })),
+      })),
+    });
+    expect(bundle?.purchase).toMatchObject({ kind: 'configured-bundle', basePriceCents: 13500.5 });
+    expect(
+      (
+        await readWith({
+          kind: 'fixed_bundle',
+          components: [
+            {
+              componentVariationId: 'cv',
+              componentProductId: 'cp',
+              productName: 'Wine',
+              variationTitle: null,
+              quantity: 2.5,
+            },
+          ],
+        })
+      )?.purchase,
+    ).toMatchObject({ kind: 'fixed-bundle' });
+  });
+
+  it('reads a product that needs a modifier the cart add cannot send as not sold here', async () => {
+    expect(
+      (await readWith({ kind: 'not_sold_here', cause: 'requires_modifiers' }))?.purchase,
+    ).toEqual({ kind: 'not-sold-here', cause: 'requires_modifiers' });
+  });
+
+  it('reads a cause it does not know as not sold here, with what the platform said', async () => {
+    expect(
+      (await readWith({ kind: 'not_sold_here', cause: 'sold_out_forever' }))?.purchase,
+    ).toEqual({
+      kind: 'not-sold-here',
+      cause: 'unrecognized',
+      platform: { kind: 'not_sold_here', cause: 'sold_out_forever' },
+    });
+    expect((await readWith({ kind: 'not_sold_here' }))?.purchase).toEqual({
+      kind: 'not-sold-here',
+      cause: 'unrecognized',
+      platform: { kind: 'not_sold_here', cause: null },
+    });
+  });
+
+  it('leaves purchase off when it is absent, and keeps the product', async () => {
     const absent = await readWith(undefined);
     expect(absent?.slug).toBe('2026-holiday-pack');
     expect(absent).not.toHaveProperty('purchase');
+  });
 
+  it('fails closed on a descriptor it cannot read: not sold here, never an ordinary add', async () => {
     const unknownKind = await readWith({ kind: 'subscription' });
     expect(unknownKind?.slug).toBe('2026-holiday-pack');
-    expect(unknownKind).not.toHaveProperty('purchase');
+    expect(unknownKind?.purchase).toEqual({
+      kind: 'not-sold-here',
+      cause: 'unrecognized',
+      platform: { kind: 'subscription', cause: null },
+    });
 
-    const malformed = await readWith({ kind: 'gift_card', amountsCents: 'lots' });
-    expect(malformed).not.toHaveProperty('purchase');
+    const malformedCard = await readWith({ kind: 'gift_card', amountsCents: 'lots' });
+    expect(malformedCard?.purchase).toEqual({
+      kind: 'not-sold-here',
+      cause: 'unrecognized',
+      platform: { kind: 'gift_card', cause: null },
+    });
+
+    const malformedBundle = await readWith({ kind: 'configured_bundle', basePriceCents: 100 });
+    expect(malformedBundle?.purchase).toMatchObject({
+      kind: 'not-sold-here',
+      cause: 'unrecognized',
+    });
+
+    for (const unreadable of [null, 'product', ['product'], {}]) {
+      expect((await readWith(unreadable))?.purchase).toEqual({
+        kind: 'not-sold-here',
+        cause: 'unrecognized',
+        platform: { kind: null, cause: null },
+      });
+    }
+  });
+
+  it('keeps a fixed bundle it cannot read an ordinary add, as the platform adds it', async () => {
+    const product = await readWith({ kind: 'fixed_bundle', components: 'six wines' });
+    expect(product?.slug).toBe('2026-holiday-pack');
+    expect(product).not.toHaveProperty('purchase');
   });
 });

@@ -10,6 +10,7 @@
 // lens's designed anonymous state and never block on these.
 import { z } from 'zod';
 import type { StorefrontApiConfig } from './config.js';
+import { type MembershipStatus, membershipStatusOf } from './membership-status.js';
 import { hasPageSignedOut } from './page-sign-out.js';
 
 const savingsSchema = z.object({
@@ -66,23 +67,27 @@ const availabilityResponseSchema = z.object({
   availability: z.array(availabilityEntrySchema),
 });
 
+// Memberships are read one by one (`normalizeMembershipEntries`): one the kit
+// cannot read is left out, and never fails the whole read (and with it the
+// shopper's member pricing and purchase access). Left out, it grants nothing.
+// `status` is read as any string and classified by `membershipStatusOf`.
 const membershipSchema = z
   .object({
     id: z.string().min(1),
     clubId: z.string().min(1),
     clubName: z.string().min(1),
-    status: z.enum(['active', 'paused', 'hold_manual']),
+    status: z.string(),
   })
   .passthrough();
 
 const membershipsResponseSchema = z.object({
-  memberships: z.array(membershipSchema),
+  memberships: z.array(z.unknown()),
 });
 
 const purchaseContextResponseSchema = z.object({
   pricing: z.array(pricingEntrySchema),
   availability: z.array(availabilityEntrySchema),
-  memberships: z.array(membershipSchema),
+  memberships: z.array(z.unknown()),
 });
 
 export interface VariationPricing {
@@ -118,7 +123,13 @@ export interface CustomerMembership {
   id: string;
   clubId: string;
   clubName: string;
-  status: 'active' | 'paused' | 'hold_manual';
+  /** Any status but `unrecognized` makes the shopper a member on this site
+   * (the badge, the allocation lens's member gate, no club upsell): see
+   * `isRecognizedMembership`. */
+  status: MembershipStatus;
+  /** The status the platform sent, present only when `status` is
+   * `unrecognized`. */
+  platformStatus?: string;
 }
 
 export interface CustomerPurchaseContext {
@@ -264,15 +275,20 @@ export function parseMembershipsResponse(body: unknown): CustomerMembership[] | 
   return normalizeMembershipEntries(parsed.data.memberships);
 }
 
-function normalizeMembershipEntries(
-  entries: z.output<typeof membershipSchema>[],
-): CustomerMembership[] {
-  return entries.map((membership) => ({
-    id: membership.id,
-    clubId: membership.clubId,
-    clubName: membership.clubName,
-    status: membership.status,
-  }));
+function normalizeMembershipEntries(entries: unknown[]): CustomerMembership[] {
+  return entries.flatMap((entry) => {
+    const parsed = membershipSchema.safeParse(entry);
+    if (!parsed.success) return [];
+    const membership = parsed.data;
+    return [
+      {
+        id: membership.id,
+        clubId: membership.clubId,
+        clubName: membership.clubName,
+        ...membershipStatusOf(membership.status),
+      },
+    ];
+  });
 }
 
 export function parsePurchaseContextResponse(body: unknown): CustomerPurchaseContext | null {
