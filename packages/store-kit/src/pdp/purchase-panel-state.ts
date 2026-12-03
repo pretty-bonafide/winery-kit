@@ -158,9 +158,6 @@ export interface PurchasePanelView {
   cartLine?: { id: string; quantity: number };
   cartNote?: string;
   entitlementStatus?: string;
-  /** Release/grant name from the entitlement (e.g. "2024 Release"); never the
-   * platform's system "universal" grant. Allocation lens only. */
-  grantName?: string;
   unavailableNote?: string;
   /** Members-only status copy for anonymous / non-member visitors. */
   membersOnlyNote?: string;
@@ -253,6 +250,7 @@ export const WAITING_LIST_CTA_LABEL = 'JOIN THE WAITING LIST';
 export const SIGN_IN_CTA_LABEL = 'SIGN IN';
 export const NOT_ALLOCATED_NOTE = 'Not in your current allocation';
 export const UNAVAILABLE_NOTE = 'This wine is not currently available for purchase.';
+export const LIMIT_REACHED_NOTE = "You've reached your allocation limit.";
 export const DEFAULT_WAITING_LIST_HREF = '/waiting-list';
 export const RESTRICTED_STATUS = 'LIMITED ALLOCATION';
 export const RESTRICTED_NOTE = 'Reserved for select members. Sign in to check your availability.';
@@ -350,14 +348,19 @@ export function buildPurchasePanelView(input: PurchasePanelInput): PurchasePanel
   const quantityCap = resolveQuantityCap(selectedAvailability, input.errorQuantityLimit);
   const cartQuantity = cartLine?.quantity ?? 0;
 
+  // A blocked panel's row and note read the same limit, so they never disagree.
+  // A purchasable panel's row stays on the read: the state ignores a cart
+  // error there, and "0 OF 6" beside an enabled add would contradict it.
+  const quantityLimit = resolveQuantityLimit(selectedAvailability, input.errorQuantityLimit);
   const entitlementStatus =
     lens === 'allocation'
-      ? (state === 'purchasable' || state === 'not-allocated') &&
-        selectedAvailability?.quantityLimit
+      ? state === 'purchasable' && selectedAvailability?.quantityLimit
         ? formatEntitlementStatus(selectedAvailability.quantityLimit, unitNoun)
-        : undefined
-      : state === 'unavailable' && selectedAvailability?.quantityLimit
-        ? formatEntitlementStatus(selectedAvailability.quantityLimit, unitNoun)
+        : state === 'not-allocated' && quantityLimit
+          ? formatEntitlementStatus(quantityLimit, unitNoun)
+          : undefined
+      : state === 'unavailable' && quantityLimit
+        ? formatEntitlementStatus(quantityLimit, unitNoun)
         : undefined;
 
   return {
@@ -379,15 +382,11 @@ export function buildPurchasePanelView(input: PurchasePanelInput): PurchasePanel
     cartLine: cartLine ? { id: cartLine.id, quantity: cartLine.quantity } : undefined,
     cartNote: cartLine ? formatCartNote(cartLine.quantity, unitNoun) : undefined,
     entitlementStatus,
-    grantName:
-      lens === 'allocation' && (state === 'purchasable' || state === 'not-allocated')
-        ? resolveGrantName(selectedAvailability)
-        : undefined,
     unavailableNote:
       state === 'not-allocated'
-        ? formatNotAllocatedNote(selectedAvailability, lens)
+        ? formatNotAllocatedNote(quantityLimit)
         : state === 'unavailable'
-          ? formatUnavailableNote(selectedAvailability)
+          ? formatUnavailableNote(quantityLimit)
           : undefined,
     membersOnlyNote: state === 'members-only' ? MEMBERS_ONLY_NOTE : undefined,
     // The upsell markets the club to visitors who aren't in it; a member sees
@@ -738,7 +737,7 @@ function resolveRetailPanelState(context: {
 // Allocation ladder: in-cart wins (the line is already held), then membership
 // gates everything (members-only store), then the member's entitlement decides
 // purchasable vs not-allocated. A member with no entitlement row in a LOADED
-// availability response is not-allocated — there are no universal grants on an
+// availability response is not-allocated — there are no public grants on an
 // allocation store. But when the availability read failed (or hasn't arrived),
 // we have no affirmative entitlement fact: asserting "Not in your current
 // allocation" would be fabricating one, so degrade to members-only instead.
@@ -864,34 +863,32 @@ function formatRequestCap(cap: number | undefined): string | undefined {
   return `LIMIT ${cap} ${cap === 1 ? 'REQUEST' : 'REQUESTS'} PER CUSTOMER`;
 }
 
-// "universal" is the platform's system name for ungranted public
-// availability, not a release name — never render it as display copy.
-function resolveGrantName(availability?: VariationAvailability): string | undefined {
-  const grantName = availability?.grantContext?.name;
-  return grantName && grantName !== 'universal' ? grantName : undefined;
+// The quantity limit is the only per-customer fact the row and the notes read:
+// the store merges a customer's purchase grants on a variation into one limit,
+// and its grant name is a source code, not a release name. A cart error's limit
+// is newer than the read, so it wins.
+function resolveQuantityLimit(
+  availability: VariationAvailability | undefined,
+  errorQuantityLimit: QuantityLimit | null | undefined,
+): QuantityLimit | undefined {
+  return errorQuantityLimit ?? availability?.quantityLimit ?? undefined;
 }
 
-// Allocation: a grant name means the member's allocation ran out. Retail: a named
-// grant says nothing about a visitor the platform merely denies, so the grant
-// sentence needs a quantity limit that is actually used up.
-function formatNotAllocatedNote(
-  availability: VariationAvailability | undefined,
-  lens: PurchaseLens,
-): string {
-  const grantName = resolveGrantName(availability);
-  const isLimitUsedUp = lens === 'allocation' || availability?.quantityLimit?.available === 0;
-  return grantName && isLimitUsedUp
-    ? `You've reached your allocation limit for the ${grantName}.`
-    : NOT_ALLOCATED_NOTE;
+// A limit of 0 was never an allocation, so it is not "used up".
+function isQuantityLimitUsedUp(quantityLimit: QuantityLimit | undefined): boolean {
+  return quantityLimit != null && quantityLimit.limit > 0 && quantityLimit.available === 0;
+}
+
+// A member whose limit is used up has an allocation, just none left; otherwise
+// (no entitlement row, or a denial) the wine is not in their allocation.
+function formatNotAllocatedNote(quantityLimit: QuantityLimit | undefined): string {
+  return isQuantityLimitUsedUp(quantityLimit) ? LIMIT_REACHED_NOTE : NOT_ALLOCATED_NOTE;
 }
 
 // The mock's waitlist sentence is deferred with the waitlist CTA — see
 // winery-kit/docs/storefront-api-pdp-modifications.md §4.
-function formatUnavailableNote(availability?: VariationAvailability): string {
-  const grantName = resolveGrantName(availability);
-  return grantName
-    ? `You've reached your allocation limit for the ${grantName}.`
-    : UNAVAILABLE_NOTE;
+function formatUnavailableNote(quantityLimit: QuantityLimit | undefined): string {
+  return isQuantityLimitUsedUp(quantityLimit) ? LIMIT_REACHED_NOTE : UNAVAILABLE_NOTE;
 }
 
 function pluralize(noun: string, count: number): string {

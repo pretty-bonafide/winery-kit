@@ -68,7 +68,6 @@ const PURCHASE_CONTEXT = {
       canAddToCart: true,
       canAddToWishlist: false,
       quantityLimit: null,
-      grantContext: null,
     },
   ],
 };
@@ -83,7 +82,6 @@ const DENIED_CONTEXT = {
       canAddToCart: false,
       canAddToWishlist: false,
       quantityLimit: null,
-      grantContext: null,
     },
   ],
 };

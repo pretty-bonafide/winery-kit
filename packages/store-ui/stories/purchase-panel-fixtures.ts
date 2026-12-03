@@ -133,7 +133,6 @@ function availabilityRow(availability: StoryAvailability) {
         canAddToCart: true,
         canAddToWishlist: false,
         quantityLimit: { limit: 6, redeemed: 2, available: 4 },
-        grant: { name: '2024 Release', endsAt: null },
       };
     case 'limit-reached':
       return {

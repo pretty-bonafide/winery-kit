@@ -46,10 +46,14 @@ const quantityLimitSchema = z.object({
   available: z.number(),
 });
 
-// Wire contract for POST /availability/customer: the store speaks `status` +
-// `grant` (openapi.json). parseAvailabilityResponse translates these into the
-// panel's domain model (`permission` + `grantContext`) at this boundary, so the
-// pure view-model in pdp/purchase-panel-state.ts never sees the wire vocabulary.
+// Wire contract for POST /availability/customer: the store speaks `status`
+// (openapi.json). parseAvailabilityResponse translates it into the panel's
+// domain model (`permission`) at this boundary, so the pure view-model in
+// pdp/purchase-panel-state.ts never sees the wire vocabulary. The store's `grant`
+// is not read: its `name` is the entitlement's source code (`public`, `offer`, …),
+// not a release name, and the store merges a customer's purchase grants on a
+// variation into one limit, named after the first, so `quantityLimit` is the
+// only per-customer fact the panel uses.
 const availabilityStatusSchema = z.enum(['available', 'sold_out', 'restricted', 'by_request']);
 
 const availabilityEntrySchema = z
@@ -59,7 +63,6 @@ const availabilityEntrySchema = z
     canAddToCart: z.boolean(),
     canAddToWishlist: z.boolean(),
     quantityLimit: quantityLimitSchema.nullable(),
-    grant: z.object({ name: z.string(), endsAt: z.string().nullable() }).nullable().optional(),
   })
   .passthrough();
 
@@ -116,7 +119,6 @@ export interface VariationAvailability {
   canAddToCart: boolean;
   canAddToWishlist: boolean;
   quantityLimit: QuantityLimit | null;
-  grantContext: { name: string; endsAt: string | null } | null;
 }
 
 export interface CustomerMembership {
@@ -264,7 +266,6 @@ function normalizeAvailabilityEntries(
     canAddToCart: entry.canAddToCart,
     canAddToWishlist: entry.canAddToWishlist,
     quantityLimit: entry.quantityLimit,
-    grantContext: entry.grant ?? null,
   }));
 }
 

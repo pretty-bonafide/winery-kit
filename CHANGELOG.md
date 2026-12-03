@@ -9,6 +9,34 @@ changed and what a site must do to take it: **must** (it will not compile, or it
 breaks), **notice** (it behaves differently with no code change) and **may**
 (opt-in).
 
+## 0.16.0
+
+The kit stops reading the store's `grant`. Its `name` is the entitlement's source
+code (`public`, `offer`, `request`, `release`, `manual`), not a release name, and
+the store merges a customer's purchase grants on a wine into one limit, named
+after the first grant only. The purchase panel's notes now read the quantity
+limit alone. It is a minor release because exports are removed (the **must**
+below).
+
+- **must:** set both dependencies to `^0.16.0` (`"@bonafide/store-kit":
+  "^0.16.0"`, `"@bonafide/store-ui": "^0.16.0"`).
+- **must:** `VariationAvailability` has no `grantContext`. Delete
+  `grantContext: …` from any object you type as `VariationAvailability`, such as
+  a test fixture.
+- **must:** `PurchasePanel.GrantName` and `PurchasePanelView.grantName` are
+  removed. A release name for display belongs in the CMS.
+- **notice:** a shopper whose quantity limit is used up (the read says
+  `available: 0` on a limit above 0, or a newer cart error does) reads "You've
+  reached your allocation limit." on both lenses, under the "0 OF 6 BOTTLES
+  REMAINING" row. When the panel can't be bought, that row now also follows a
+  cart error's limit, as the note does, so the two never disagree. Before,
+  the sentence named the grant, so shoppers read "…for the public." or "…for the
+  offer."; with no name they read "This wine is not currently available for
+  purchase." (retail) or "Not in your current allocation" (allocation). Every
+  other unavailable or not-allocated case keeps its copy.
+- **may:** `LIMIT_REACHED_NOTE` is exported from `@bonafide/store-kit/pdp` with
+  the panel's other copy.
+
 ## 0.15.0
 
 Three places where the kit had drifted from the live Storefront API. It is a
