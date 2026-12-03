@@ -335,7 +335,9 @@ export interface CartAdapter {
   getCart(signal?: AbortSignal): Promise<CartSnapshot>;
   /** Order-level promotions for the current cart, fetched on demand (only
    * while the cart sheet is open and the cart has lines). Optional: an adapter
-   * without it may still carry `promotions` on the snapshots it returns. */
+   * without it may still carry `promotions` on the snapshots it returns; the
+   * store shows those from a write response by name and nudge, with no
+   * `savings`, since only a quote is priced for the displayed contents. */
   getPromotions?(signal?: AbortSignal): Promise<CartPromotionView[]>;
   addItem(input: CartAddInput): Promise<CartAddResult>;
   updateItem(lineId: string, quantity: number): Promise<CartSnapshot>;

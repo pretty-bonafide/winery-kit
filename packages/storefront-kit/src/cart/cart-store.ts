@@ -218,19 +218,14 @@ function withLines(cart: CartSnapshot, lines: CartLine[]): CartSnapshot {
 }
 
 /** For adapters without `getPromotions`, promotions ride on write responses.
- * A response's amounts are for the displayed contents only when it answers the
- * last outstanding write (its own drain is the one still running). */
+ * A write response is not tied to the displayed contents: responses can land
+ * out of order, and a failed write leaves the display ahead of the server. Its
+ * promotions keep their names and nudges and carry no amount. */
 function mergeServerPromotions(serverCart: CartSnapshot) {
   if (adapter.getPromotions) return;
   if (!('promotions' in serverCart)) return;
-  const promotions = serverCart.promotions ?? [];
-  const answersLastWrite =
-    pendingQuantity.size === 0 && drainTimers.size === 0 && drainingLines.size <= 1;
   setState({
-    cart: {
-      ...currentCart(),
-      promotions: answersLastWrite ? promotions : withoutQuotedSavings(promotions),
-    },
+    cart: { ...currentCart(), promotions: withoutQuotedSavings(serverCart.promotions ?? []) },
   });
 }
 

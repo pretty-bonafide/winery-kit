@@ -795,7 +795,7 @@ describe('cartStore — lazy promotion quote', () => {
     expect(cartStore.getSnapshot().cart?.promotions).toEqual([SIX_OFF]);
   });
 
-  it('shows a write response saving only when no other write is still pending', async () => {
+  it('shows a write response promotion by name and never with an amount', async () => {
     const SIX_OFF = { id: 'promo_six', title: '$6 off six bottles', applied: true };
     const twoLines = snapshot('cart', [
       { id: 'L1', productId: 'p1', title: 'Wine', quantity: 1, unitPrice: 1000 },
@@ -814,14 +814,15 @@ describe('cartStore — lazy promotion quote', () => {
     await flushDebouncedCartWork();
     expect(updateItem).toHaveBeenCalledTimes(2);
 
-    // Answers the cart before the second write: its amount is out of date.
-    first.resolve({ ...twoLines, promotions: [{ ...SIX_OFF, savings: 400 }] });
+    // The later write answers first, then the earlier one: neither response
+    // says which contents its amount was priced for.
+    second.resolve({ ...twoLines, promotions: [{ ...SIX_OFF, savings: 600 }] });
     await flush();
     expect(cartStore.getSnapshot().cart?.promotions).toEqual([SIX_OFF]);
 
-    second.resolve({ ...twoLines, promotions: [{ ...SIX_OFF, savings: 600 }] });
+    first.resolve({ ...twoLines, promotions: [{ ...SIX_OFF, savings: 400 }] });
     await flush();
-    expect(cartStore.getSnapshot().cart?.promotions).toEqual([{ ...SIX_OFF, savings: 600 }]);
+    expect(cartStore.getSnapshot().cart?.promotions).toEqual([SIX_OFF]);
   });
 
   it('ignores a quote from a replaced adapter, and drops its promotions', async () => {

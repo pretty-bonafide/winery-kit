@@ -16,10 +16,14 @@ change) and **may** (opt-in).
   tax are priced at checkout. While the cart is being edited, the saving and
   the Total are withheld until the quote for the edited cart arrives. A
   free-shipping perk still shows with no amount, and with no saving the footer
-  is unchanged. Cart lines keep their catalog
-  prices. No code change needed. The total is worked out from the lines as the
-  sidebar shows them, so a site whose `mapLine` lowers a line's `unitPrice` for
-  a promotion the quote also counts would take that saving off twice.
+  is unchanged. Cart lines keep their catalog prices. No code change needed.
+  The total is worked out from the lines as the sidebar shows them, so a site
+  whose `mapLine` lowers a line's `unitPrice` for a promotion the quote also
+  counts would take that saving off twice.
+- **notice:** a custom cart adapter without `getPromotions` shows the
+  promotions on its write responses by name and nudge, with no amount. An
+  amount comes only from a quote (`getPromotions`) or the `promotions` prop.
+  The kit's storefront API adapter quotes, so sites on it see no change.
 
 ## 0.12.0
 
