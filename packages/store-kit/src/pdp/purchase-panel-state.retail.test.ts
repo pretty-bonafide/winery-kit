@@ -52,7 +52,6 @@ const EXHAUSTED_AVAILABILITY: VariationAvailability[] = [
     canAddToCart: false,
     canAddToWishlist: false,
     quantityLimit: { limit: 6, redeemed: 6, available: 0 },
-    grantContext: { name: '2022 release', endsAt: null },
   },
 ];
 
@@ -252,7 +251,6 @@ describe('buildPurchasePanelView', () => {
           canAddToCart: true,
           canAddToWishlist: false,
           quantityLimit: { limit: 6, redeemed: 0, available: 6 },
-          grantContext: null,
         },
       ],
     });
@@ -269,7 +267,6 @@ describe('buildPurchasePanelView', () => {
         canAddToCart: false,
         canAddToWishlist: true,
         quantityLimit: null,
-        grantContext: null,
       },
     ];
 
@@ -312,7 +309,6 @@ describe('buildPurchasePanelView', () => {
         canAddToCart: false,
         canAddToWishlist: false,
         quantityLimit: null,
-        grantContext: null,
       },
     ];
 
@@ -330,6 +326,15 @@ describe('buildPurchasePanelView', () => {
 
         expect(view.state).toBe('unavailable');
         expect(view.signInCta).toBeUndefined();
+        // The read has no limit; the cart error's limit drives row and note.
+        // (Signed in only: an anonymous visitor has redeemed nothing, so the
+        // store reports no used-up limit to one. A sign-out reloads the page,
+        // so a signed-in visitor's cart error never reaches the signed-out
+        // panel, which reads only the public grants.)
+        if (visitor === 'signed-in') {
+          expect(view.entitlementStatus).toBe('0 OF 6 BOTTLES REMAINING');
+          expect(view.unavailableNote).toBe("You've reached your allocation limit.");
+        }
       }
     });
 
@@ -433,14 +438,14 @@ describe('buildPurchasePanelView', () => {
       expect(buildPurchasePanelView({ ...base, visitor: 'signed-in' }).signInCta).toBeUndefined();
     });
 
-    it('does not read a named grant as a used-up allocation for a retail denial', () => {
-      const granted: VariationAvailability[] = [
-        { ...DENIED[0], grantContext: { name: '2024 Release', endsAt: null } },
+    it('does not call a retail denial with bottles left on the limit a used-up limit', () => {
+      const limited: VariationAvailability[] = [
+        { ...DENIED[0], quantityLimit: { limit: 6, redeemed: 2, available: 4 } },
       ];
       expect(
         buildPurchasePanelView({
           variations: [BOTTLE],
-          availability: granted,
+          availability: limited,
           visitor: 'signed-in',
         }).unavailableNote,
       ).toBe('Not in your current allocation');
@@ -524,7 +529,10 @@ describe('buildPurchasePanelView', () => {
             visitor,
             signInHref: '/api/auth/login',
           }),
-        ).toMatchObject({ state: 'unavailable' });
+        ).toMatchObject({
+          state: 'unavailable',
+          unavailableNote: 'This wine is not currently available for purchase.',
+        });
       }
       // The wire status `restricted` is the denial.
       const restricted: VariationAvailability[] = [{ ...DENIED[0], status: 'restricted' }];
@@ -556,7 +564,8 @@ describe('buildPurchasePanelView', () => {
   });
 
   describe('a view built without the opt-in has exactly the 0.7.1 keys', () => {
-    // The keys of buildPurchasePanelView's result in 0.7.1, pinned.
+    // The keys of buildPurchasePanelView's result in 0.7.1, pinned, less
+    // `grantName`, which 0.16.0 removed.
     const KEYS_0_7_1 = [
       'canIncrement',
       'canPurchase',
@@ -565,7 +574,6 @@ describe('buildPurchasePanelView', () => {
       'clubUpsell',
       'entitlementStatus',
       'formats',
-      'grantName',
       'memberBadge',
       'membersOnlyNote',
       'options',
@@ -585,7 +593,6 @@ describe('buildPurchasePanelView', () => {
       canAddToCart: false,
       canAddToWishlist: false,
       quantityLimit: null,
-      grantContext: null,
     };
 
     const cases: [string, Parameters<typeof buildPurchasePanelView>[0]][] = [
@@ -797,24 +804,41 @@ describe('buildPurchasePanelView', () => {
 
     expect(view.state).toBe('unavailable');
     expect(view.entitlementStatus).toBe('0 OF 6 BOTTLES REMAINING');
-    expect(view.unavailableNote).toBe("You've reached your allocation limit for the 2022 release.");
+    expect(view.unavailableNote).toBe("You've reached your allocation limit.");
     expect(view.canPurchase).toBe(false);
   });
 
-  it('never renders the system "universal" grant name in the unavailable note', () => {
-    const view = buildPurchasePanelView({
-      variations: [BOTTLE],
-      availability: [
-        {
-          ...EXHAUSTED_AVAILABILITY[0],
-          quantityLimit: { limit: 0, redeemed: 0, available: 0 },
-          grantContext: { name: 'universal', endsAt: null },
-        },
-      ],
-    });
+  // The quantity limit alone says the limit is used up: the store merges every
+  // grant on a wine into one limit, whatever kind of grant it is.
+  it('says the limit is reached for every visitor once the limit is used up', () => {
+    for (const visitor of [undefined, 'anonymous', 'signed-in'] as const) {
+      const view = buildPurchasePanelView({
+        variations: [BOTTLE],
+        availability: EXHAUSTED_AVAILABILITY,
+        visitor,
+      });
 
-    expect(view.state).toBe('unavailable');
-    expect(view.unavailableNote).toBe('This wine is not currently available for purchase.');
+      expect(view.state).toBe('unavailable');
+      expect(view.entitlementStatus).toBe('0 OF 6 BOTTLES REMAINING');
+      expect(view.unavailableNote).toBe("You've reached your allocation limit.");
+    }
+  });
+
+  // An anonymous read has redeemed 0, so available 0 there means a limit of 0:
+  // the visitor never had an allocation to use up.
+  it('does not call a limit of 0 used up, for any visitor', () => {
+    for (const visitor of [undefined, 'anonymous', 'signed-in'] as const) {
+      const view = buildPurchasePanelView({
+        variations: [BOTTLE],
+        availability: [
+          { ...EXHAUSTED_AVAILABILITY[0], quantityLimit: { limit: 0, redeemed: 0, available: 0 } },
+        ],
+        visitor,
+      });
+
+      expect(view.state).toBe('unavailable');
+      expect(view.unavailableNote).toBe('This wine is not currently available for purchase.');
+    }
   });
 
   it('prefers in-cart over unavailable for an already-carted variation', () => {

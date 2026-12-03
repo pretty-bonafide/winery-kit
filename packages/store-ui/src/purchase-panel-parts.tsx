@@ -80,13 +80,6 @@ export function EntitlementStatus({ className, as: Tag = 'p' }: TextPartProps) {
   return <Tag className={className}>{view.entitlementStatus}</Tag>;
 }
 
-/** Release/grant name behind the entitlement (never the system "universal"). */
-export function GrantName({ className, as: Tag = 'p' }: TextPartProps) {
-  const { view } = usePurchasePanelContext();
-  if (!view.grantName) return null;
-  return <Tag className={className}>{view.grantName}</Tag>;
-}
-
 /** Unavailable / not-allocated explanation copy. */
 export function UnavailableNote({ className, as: Tag = 'p' }: TextPartProps) {
   const { view } = usePurchasePanelContext();

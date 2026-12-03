@@ -15,7 +15,7 @@ an older site up" at the end and `PLAYBOOK.md`, "Current reference practices".
 
 ```jsonc
 // package.json dependencies
-"@bonafide/store-kit": "^0.15.0"
+"@bonafide/store-kit": "^0.16.0"
 ```
 
 Add `minimumReleaseAgeExclude` to `pnpm-workspace.yaml` and run `pnpm install`

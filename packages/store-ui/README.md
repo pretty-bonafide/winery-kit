@@ -278,9 +278,9 @@ The panel is always in exactly one state. `store-kit` decides it; you render it.
 |-------|-------------------|------|------|
 | `purchasable` | `purchasable` | both | The visitor can buy the selected format. |
 | `in-cart` | `inCart` | both | The selected format is already in the cart. Shows the quantity and the stepper. |
-| `unavailable` | `unavailable` | retail | Not for sale for a reason that is not the visitor's permission: sold out, or the visitor has used up their limit. |
+| `unavailable` | `unavailable` | retail | Not for sale for a reason that is not the visitor's permission: sold out ("This wine is not currently available for purchase."), or the visitor has used up their limit ("You've reached your allocation limit."). |
 | `members-only` | `membersOnly` | both | Retail: the store refuses this wine to a signed-out visitor and there is no request path; shows the members sentence, SIGN IN and (with `waitingListHref`) the waiting list. Allocation: the visitor is not a signed-in club member, or the panel could not read their allocation. |
-| `not-allocated` | `notAllocated` | both | A signed-in customer the store refuses this wine (allocation: a member with no allocation of it): "Not in your current allocation". On retail, also JOIN THE WAITING LIST when `waitingListHref` is set. |
+| `not-allocated` | `notAllocated` | both | A signed-in customer the store refuses this wine (allocation: a member with no allocation of it): "Not in your current allocation", or "You've reached your allocation limit." for a member who has used theirs up. On retail, also JOIN THE WAITING LIST when `waitingListHref` is set. |
 | `restricted` | `restricted` | retail | You passed `restricted: true` (Root only) and the store gave no purchase permission: "LIMITED ALLOCATION", never an enabled buy button. |
 | `by-request` | `byRequest` | both | The visitor can't buy but can ask to (the store allows a request). Shows "BY REQUEST" and, with `requestHref` (Root only), REQUEST TO PURCHASE. Retail: outranks every dead end above. Allocation: applies to members only (a non-member sees `members-only`). |
 | `degraded` | `degraded` | both | Nothing refused the purchase, but the panel could not build an add for it: the product read failed, it has no priced variation, or the store does not sell it as a product here, or it is a gift card or pick-your-own bundle (which need your own form: see `purchase` from `usePurchasePanel` and `planCartAdd` in `@bonafide/store-kit/pdp`). Shows the price with the add button disabled and labelled UNAVAILABLE. |
@@ -464,7 +464,6 @@ Text parts take `className` and `as` (the element to render).
 | `PurchasePanel.SavingsNote` | "You save $6.50 (12.5%)" | a promotion saved money | `className`, `as` (`p`) |
 | `PurchasePanel.MemberBadge` | "SIGNED IN · CELLAR CLUB" | the visitor has an active membership | `className`, `as` (`p`) |
 | `PurchasePanel.EntitlementStatus` | "2 OF 6 BOTTLES REMAINING" | the store reports a limit (allocation: `purchasable`, `not-allocated`; retail: `unavailable`) | `className`, `as` (`p`) |
-| `PurchasePanel.GrantName` | the release the allocation comes from, e.g. "2024 Release" | allocation, `purchasable` or `not-allocated`, with a named release | `className`, `as` (`p`) |
 | `PurchasePanel.UnavailableNote` | why it can't be bought | `unavailable`, `not-allocated` | `className`, `as` (`p`) |
 | `PurchasePanel.MembersOnlyNote` | the members sentence | `members-only` | `className`, `as` (`p`) |
 | `PurchasePanel.CartNote` | "✓ 2 bottles in your cart" | in cart | `className`, `iconClassName`, `icon` (replaces the check; `null` for none) |

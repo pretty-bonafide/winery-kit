@@ -316,7 +316,6 @@ function ComposedPanel({ scenario, storefrontApi, withAlternative }: PanelProps)
       className={c.root}
     >
       <PurchasePanel.MemberBadge className={c.memberBadge} />
-      <PurchasePanel.GrantName className={c.formatsLabel} />
       <PurchasePanel.FormatSelector
         label="Format"
         classes={{

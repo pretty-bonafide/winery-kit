@@ -1,6 +1,6 @@
 {
   "name": "@bonafide/store-ui",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "type": "module",
   "license": "SEE LICENSE IN LICENSE",
   "description": "Purchase panel components for the product page, built on @bonafide/store-kit's React hooks and styled by the site through class slots.",
@@ -27,7 +27,7 @@
     "build-storybook": "storybook build"
   },
   "peerDependencies": {
-    "@bonafide/store-kit": "^0.15.0",
+    "@bonafide/store-kit": "^0.16.0",
     "react": "^19.0.0"
   },
   "devDependencies": {

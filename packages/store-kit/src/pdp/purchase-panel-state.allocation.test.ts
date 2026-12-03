@@ -60,7 +60,6 @@ const ALLOCATED_AVAILABILITY: VariationAvailability[] = [
     canAddToCart: true,
     canAddToWishlist: false,
     quantityLimit: { limit: 6, redeemed: 2, available: 4 },
-    grantContext: { name: '2024 Release', endsAt: null },
   },
 ];
 
@@ -71,7 +70,6 @@ const EXHAUSTED_AVAILABILITY: VariationAvailability[] = [
     canAddToCart: false,
     canAddToWishlist: false,
     quantityLimit: { limit: 6, redeemed: 6, available: 0 },
-    grantContext: { name: '2022 release', endsAt: null },
   },
 ];
 
@@ -204,7 +202,6 @@ describe('buildPurchasePanelView', () => {
     expect(view.state).toBe('purchasable');
     expect(view.memberBadge).toBe('SIGNED IN · RESERVE ALLOCATION');
     expect(view.entitlementStatus).toBe('4 OF 6 BOTTLES REMAINING');
-    expect(view.grantName).toBe('2024 Release');
     expect(view.membersOnlyNote).toBeUndefined();
     expect(view.waitingListCta).toBeUndefined();
     expect(view.canPurchase).toBe(true);
@@ -267,7 +264,6 @@ describe('buildPurchasePanelView', () => {
           canAddToCart: false,
           canAddToWishlist: true,
           quantityLimit: null,
-          grantContext: { name: 'Spring 2026 Release', endsAt: null },
         },
       ],
       requestCap: 2,
@@ -376,8 +372,8 @@ describe('buildPurchasePanelView', () => {
 
     expect(view.state).toBe('not-allocated');
     expect(view.entitlementStatus).toBe('0 OF 6 BOTTLES REMAINING');
-    expect(view.unavailableNote).toBe("You've reached your allocation limit for the 2022 release.");
-    expect(view.grantName).toBe('2022 release');
+    expect(view.unavailableNote).toBe("You've reached your allocation limit.");
+    expect(view).not.toHaveProperty('grantName');
     expect(view.waitingListCta).toBeUndefined();
     expect(view.canPurchase).toBe(false);
   });
@@ -413,26 +409,53 @@ describe('buildPurchasePanelView', () => {
     });
 
     expect(view.state).toBe('not-allocated');
+    // Bottles remain on the limit, so the wine is outside the allocation.
+    expect(view.unavailableNote).toBe('Not in your current allocation');
     expect(view.canPurchase).toBe(false);
   });
 
-  it('never renders the system "universal" grant name in the not-allocated note', () => {
+  it('says the limit is reached when a cart error used it up', () => {
+    const view = buildPurchasePanelView({
+      lens: 'allocation',
+      variations: [BOTTLE],
+      isAuthenticated: true,
+      memberships: ACTIVE_MEMBERSHIPS,
+      availability: [{ ...ALLOCATED_AVAILABILITY[0], permission: 'wishlist', canAddToCart: false }],
+      errorQuantityLimit: { limit: 6, redeemed: 6, available: 0 },
+    });
+
+    expect(view.state).toBe('not-allocated');
+    // The row follows the newer cart error too, so it agrees with the note.
+    expect(view.entitlementStatus).toBe('0 OF 6 BOTTLES REMAINING');
+    expect(view.unavailableNote).toBe("You've reached your allocation limit.");
+  });
+
+  it('keeps a purchasable row on the read when a cart error says the limit is used up', () => {
+    const view = buildPurchasePanelView({
+      lens: 'allocation',
+      variations: [BOTTLE],
+      isAuthenticated: true,
+      memberships: ACTIVE_MEMBERSHIPS,
+      availability: ALLOCATED_AVAILABILITY,
+      errorQuantityLimit: { limit: 6, redeemed: 6, available: 0 },
+    });
+
+    expect(view.state).toBe('purchasable');
+    expect(view.entitlementStatus).toBe('4 OF 6 BOTTLES REMAINING');
+  });
+
+  it('does not call a limit of 0 used up: it was never an allocation', () => {
     const view = buildPurchasePanelView({
       lens: 'allocation',
       variations: [BOTTLE],
       isAuthenticated: true,
       memberships: ACTIVE_MEMBERSHIPS,
       availability: [
-        {
-          ...EXHAUSTED_AVAILABILITY[0],
-          quantityLimit: { limit: 0, redeemed: 0, available: 0 },
-          grantContext: { name: 'universal', endsAt: null },
-        },
+        { ...EXHAUSTED_AVAILABILITY[0], quantityLimit: { limit: 0, redeemed: 0, available: 0 } },
       ],
     });
 
     expect(view.state).toBe('not-allocated');
-    expect(view.grantName).toBeUndefined();
     expect(view.unavailableNote).toBe('Not in your current allocation');
   });
 

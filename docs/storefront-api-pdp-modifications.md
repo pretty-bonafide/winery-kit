@@ -265,8 +265,9 @@ Contract notes:
 ### M4 — Customer-scoped availability — **no API change**
 
 `POST /availability/customer` **already** resolves the authenticated customer's
-availability when called with the customer's credentials, falling back
-to guest/universal availability for anonymous callers. The earlier "needs
+availability when called with the customer's credentials, falling back, for
+anonymous callers, to grants that belong to no customer (most of them the public
+offer's). The earlier "needs
 customer-scoped resolution" claim described our client usage, not the server.
 Response shape per variation:
 
@@ -283,14 +284,20 @@ Response shape per variation:
         "redeemed": 6,
         "available": 0
       },
-      "grant": { "name": "2022 release", "endsAt": null }
+      "grant": { "name": "offer", "endsAt": null }   // not read by the kit
     }
   ]
 }
 ```
 
-Scenario 04 renders "0 OF 6 BOTTLES REMAINING" from `quantityLimit` and the
-release name from `grant.name`. `quantityLimit.available === 0` or
+Scenario 04 renders "0 OF 6 BOTTLES REMAINING" and "You've reached your
+allocation limit." from `quantityLimit` alone. The kit does not read `grant`: its
+`name` is the entitlement's source code (`public`, `offer`, `request`, `release`,
+`manual`), not a release name, and the store merges a customer's purchase grants
+on a variation into one limit (any unlimited grant makes it `null`), named after
+the first. A limit of 0 is never "used up". A cart error's `quantityLimit` is
+newer than the read and wins for both the row and the note. A release
+name for display belongs in the CMS. `quantityLimit.available === 0` or
 `status: 'sold_out'` triggers the **unavailable** purchase state preemptively.
 `status: 'by_request'` routes to the request/wishlist state. On the retail lens a
 `restricted` answer (or `canAddToCart: false` without a cap or `sold_out`) — what the
@@ -301,8 +308,8 @@ waiting-list CTA) or **not-allocated** (signed in: allocation copy, waiting-list
 credentialed read never emits `sold_out` and cannot say why a wine is not public, so the
 copy never promises that signing in unlocks it. `VariationAvailability.status` (optional)
 carries the wire status the coarser `permission` was collapsed from. The kit normalizes
-this wire vocabulary to its panel model (`permission` + `grantContext`) at the
-storefront boundary.
+this wire vocabulary to its panel model (`permission`) at the storefront
+boundary.
 
 ### M5 — Structured cart error codes — mostly existed; `quantityLimit` added
 

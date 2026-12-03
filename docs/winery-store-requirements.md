@@ -128,7 +128,8 @@ compound API. Sites pick a **lens**; the lens decides which states are reachable
   purchase CTA. The anonymous read cannot say *why* a wine is not public, so the state
   never promises that signing in unlocks it.
 - `not-allocated` — a signed-in visitor the platform denies. Allocation: member without
-  (or with exhausted) entitlement, no CTA. Retail: the same denial as above — muted
+  (or with exhausted) entitlement, no CTA; an exhausted one reads "You've reached your
+  allocation limit." instead. Retail: the same denial as above — muted
   price, "Not in your current allocation", the waiting-list CTA (when supplied), no
   sign-in action.
 - `restricted` (retail) — entitlement-gated wine on a public catalog: visible to
@@ -199,7 +200,7 @@ omitting a reachable state is a **compile error**.
   `cta`). Ships dark until a site passes the input.
 - **Customer availability and badges.** The same `purchase-context` response
   drives the unavailable / not-allocated states (muted price, "N OF M BOTTLES REMAINING"
-  from `quantityLimit`, release name from `grantContext.name`, no CTA — waitlist/wishlist
+  and "You've reached your allocation limit." from `quantityLimit`, no CTA — waitlist/wishlist
   is deferred) and the signed-in member badge (`clubName` rendered verbatim).
 - **In-cart state.** A cart line matching the selected variation (`purchaseOptionId`)
   swaps the CTA to a quantity stepper + VIEW CART; `allocation_exceeded` errors carry

@@ -65,7 +65,7 @@ describe('parseAvailabilityResponse', () => {
     ]);
   });
 
-  it('translates the wire status/grant into the panel domain model', () => {
+  it('translates the wire status into the panel domain model and leaves out the grant', () => {
     const result = parseAvailabilityResponse({
       availability: [
         {
@@ -88,7 +88,6 @@ describe('parseAvailabilityResponse', () => {
         canAddToCart: true,
         canAddToWishlist: false,
         quantityLimit: { limit: 6, redeemed: 6, available: 0 },
-        grantContext: { name: '2022 release', endsAt: null },
       },
     ]);
   });
@@ -113,20 +112,23 @@ describe('parseAvailabilityResponse', () => {
     expect(permissionFor('sold_out')).toBe('unavailable');
   });
 
-  it('defaults a missing grant to null', () => {
+  it('reads an entry whether the store sends a grant or not', () => {
+    const entry = {
+      productVariationId: 'var_bottle',
+      status: 'restricted',
+      canAddToCart: false,
+      canAddToWishlist: false,
+      quantityLimit: null,
+    };
     const result = parseAvailabilityResponse({
-      availability: [
-        {
-          productVariationId: 'var_bottle',
-          status: 'restricted',
-          canAddToCart: false,
-          canAddToWishlist: false,
-          quantityLimit: null,
-        },
-      ],
+      availability: [entry, { ...entry, grant: null }, { ...entry, grant: { name: 'offer' } }],
     });
 
-    expect(result?.[0]?.grantContext).toBeNull();
+    expect(result).toHaveLength(3);
+    for (const availability of result ?? []) {
+      expect(availability).not.toHaveProperty('grant');
+      expect(availability).not.toHaveProperty('grantContext');
+    }
   });
 
   it('returns null on an unknown status', () => {
@@ -286,7 +288,6 @@ describe('parsePurchaseContextResponse', () => {
           canAddToCart: true,
           canAddToWishlist: false,
           quantityLimit: { limit: 6, redeemed: 1, available: 5 },
-          grantContext: { name: '2022 release', endsAt: null },
         },
       ],
       memberships: [
