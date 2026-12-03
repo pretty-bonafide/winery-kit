@@ -8,8 +8,8 @@ per-winery site repos.
 
 | Path | Purpose |
 |------|---------|
-| `packages/storefront-kit` | `@pretty-good/storefront-kit` — Storefront API clients (products, auth, customer context), cart store + adapters, the unified PDP purchase-panel state machine (retail + allocation lenses), UTM attribution, top-of-funnel analytics (Amplitude), and headless React components/hooks |
-| `packages/winery-ui` | `@pretty-good/winery-ui` — presentational components over the headless hooks (PurchasePanel). Structure + behavior shared; ALL visual styling injected per-brand via `classes` slot maps. `react` and `@pretty-good/storefront-kit` are PEERS so the site's cart-store singleton is shared — never list them as deps |
+| `packages/storefront-kit` | `@bonafide/storefront-kit` — Storefront API clients (products, auth, customer context), cart store + adapters, the unified PDP purchase-panel state machine (retail + allocation lenses), UTM attribution, top-of-funnel analytics (Amplitude), and headless React components/hooks |
+| `packages/winery-ui` | `@bonafide/winery-ui` — presentational components over the headless hooks (PurchasePanel). Structure + behavior shared; ALL visual styling injected per-brand via `classes` slot maps. `react` and `@bonafide/storefront-kit` are PEERS so the site's cart-store singleton is shared — never list them as deps |
 | `docs/` | Canonical cross-site docs: `winery-store-requirements.md`, `storefront-api-pdp-modifications.md` (the Storefront API wire contract), product page architecture, themeable component conventions |
 | `PLAYBOOK.md` | The end-to-end playbook for onboarding a new winery website |
 
@@ -33,24 +33,22 @@ per-winery site repos.
 
 ## Consuming from a site repo
 
-Site repos are siblings of this folder and consume the kit via `file:` deps:
+Sites install the kit from npm:
 
 ```jsonc
 // package.json
 "dependencies": {
-  "@pretty-good/storefront-kit": "file:../winery-kit/packages/storefront-kit"
+  "@bonafide/storefront-kit": "^0.11.0",
+  "@bonafide/winery-ui": "^0.11.0"
 }
 ```
 
-Build the kit before installing/building a site:
-
-```bash
-cd winery-kit && pnpm install && pnpm build
-```
-
-Versioned releases are also published as GitHub Release tarballs that a site can
-install by URL with no token. See [`docs/releasing.md`](docs/releasing.md) for
-how to cut a release, install, upgrade and develop against a local kit.
+Releases up to 0.10.0 were GitHub Release tarballs named
+`@pretty-good/storefront-kit` and `@pretty-good/winery-ui`, and some sites still
+point at a sibling checkout with a `file:` dependency. See
+[`docs/releasing.md`](docs/releasing.md) for how to cut a release, install,
+upgrade and develop against a local kit, and `CHANGELOG.md` 0.11.0 for moving a
+site to the npm packages.
 
 ### Keeping `dist/` fresh in dev
 
@@ -58,7 +56,7 @@ Sites consume the kit as built `dist/`, not source. So **editing kit `src/`
 without rebuilding leaves a site running against stale `dist/`.** The failure is
 nastier than a missed change: a stale/rebuilt dist churns the consuming site's
 Vite **optimized-deps** hash, so an already-served island chunk imports
-`…/.vite/deps/@pretty-good_winery-ui.js?v=<old-hash>` which now **404s**. The
+`…/.vite/deps/@bonafide_winery-ui.js?v=<old-hash>` which now **404s**. The
 dynamic import fails, the React island never hydrates, and any SSR-rendered
 button silently does nothing (this is exactly how the PDP "add to cart" went
 inert). Console shows: `Failed to fetch dynamically imported module`.
@@ -117,7 +115,7 @@ reusable View/Theme/Storybook conventions, with `CartSidebar` as the worked exam
 
 ## Analytics (Amplitude)
 
-`@pretty-good/storefront-kit/analytics` sends a fixed top-of-funnel schema to
+`@bonafide/storefront-kit/analytics` sends a fixed top-of-funnel schema to
 the winery's own Amplitude project (one project, one browser API key, per
 winery). Purchases and orders are out of scope.
 
@@ -184,7 +182,7 @@ so a shop card that never attaches `viewRef` drops out of the funnel at
 
    ```astro
    <script>
-     import { initAnalytics, trackPageView } from '@pretty-good/storefront-kit/analytics';
+     import { initAnalytics, trackPageView } from '@bonafide/storefront-kit/analytics';
 
      void initAnalytics({ apiKey: import.meta.env.PUBLIC_AMPLITUDE_API_KEY, site: 'example' });
      // Client Router sites: astro:page-load fires on the first load and every
@@ -208,7 +206,7 @@ with the store origin(s), as for `forwardUtmToLinks`:
 
 ```astro
 <script>
-  import { initAnalytics, trackPageView, trackStoreLinkClicks } from '@pretty-good/storefront-kit/analytics';
+  import { initAnalytics, trackPageView, trackStoreLinkClicks } from '@bonafide/storefront-kit/analytics';
 
   void initAnalytics({ apiKey: import.meta.env.PUBLIC_AMPLITUDE_API_KEY, site: 'example', serverUrl: '/api/e' });
   trackStoreLinkClicks({ origins: import.meta.env.PUBLIC_STORE_ORIGIN });
@@ -265,7 +263,7 @@ endpoint forwards the upload to Amplitude.
 resolved against the page's origin, or an absolute `https://` URL. Anything else
 throws. Leave it unset to post to Amplitude directly.
 
-`@pretty-good/storefront-kit/analytics-proxy` is server-only and never loads the
+`@bonafide/storefront-kit/analytics-proxy` is server-only and never loads the
 SDK. It exports `forwardToAmplitude(request, { serverZone?, fetch? })`, which
 posts the body to Amplitude's HTTP V2 API (`api2.amplitude.com`, or
 `api.eu.amplitude.com` for `serverZone: 'EU'`) and returns Amplitude's status
@@ -280,7 +278,7 @@ On Astro with the Cloudflare adapter, add an on-demand endpoint:
 
 ```ts
 // src/pages/api/e.ts
-import { forwardToAmplitude } from '@pretty-good/storefront-kit/analytics-proxy';
+import { forwardToAmplitude } from '@bonafide/storefront-kit/analytics-proxy';
 import type { APIRoute } from 'astro';
 
 export const prerender = false;
@@ -444,9 +442,9 @@ the product and adds.
 | `not-sold-here` | any | none: `problem` `not-sold-here` with its `cause` |
 
 ```tsx
-import { planCartAdd } from '@pretty-good/storefront-kit/pdp';
-import { useAddToCart } from '@pretty-good/storefront-kit/react';
-import { fetchStorefrontProductBySlug } from '@pretty-good/storefront-kit/storefront-api';
+import { planCartAdd } from '@bonafide/storefront-kit/pdp';
+import { useAddToCart } from '@bonafide/storefront-kit/react';
+import { fetchStorefrontProductBySlug } from '@bonafide/storefront-kit/storefront-api';
 
 const { addToCart, error } = useAddToCart();
 // `seed` is CMS content: the join key, the line's title and an image fallback.
@@ -560,9 +558,9 @@ if (event) track(event);
 ### By hand
 
 ```tsx
-import { checkGiftCardAmount, resolveBundleChoices } from '@pretty-good/storefront-kit/cart';
-import { useAddToCart } from '@pretty-good/storefront-kit/react';
-import { fetchStorefrontProductBySlug } from '@pretty-good/storefront-kit/storefront-api';
+import { checkGiftCardAmount, resolveBundleChoices } from '@bonafide/storefront-kit/cart';
+import { useAddToCart } from '@bonafide/storefront-kit/react';
+import { fetchStorefrontProductBySlug } from '@bonafide/storefront-kit/storefront-api';
 
 const { addToCart, error, status } = useAddToCart();
 
@@ -658,8 +656,8 @@ calls the public storefront API on the store's host with
 ```tsx
 // A header account link: the same read, no request of its own.
 import { useState } from 'react';
-import { customerSessionStore } from '@pretty-good/storefront-kit/storefront-api';
-import { useCustomerSession } from '@pretty-good/storefront-kit/react';
+import { customerSessionStore } from '@bonafide/storefront-kit/storefront-api';
+import { useCustomerSession } from '@bonafide/storefront-kit/react';
 
 export function AccountLink({ storefrontApi }) {
   const { status, customer } = useCustomerSession(storefrontApi);

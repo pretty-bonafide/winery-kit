@@ -1,6 +1,6 @@
 # Themeable Component Template & Conventions
 
-How to build a **shared presentational component** in `@pretty-good/storefront-kit`
+How to build a **shared presentational component** in `@bonafide/storefront-kit`
 that every winery site reuses but themes with its own tokens. `CartSidebar` is the
 reference implementation — copy its shape for the next component (cart drawer line,
 header indicator, mini-cart, checkout summary, …).
@@ -15,7 +15,7 @@ header indicator, mini-cart, checkout summary, …).
 ## Why this pattern (the two hard constraints)
 
 1. **The kit can't use Tailwind classes.** No site's Tailwind `content`/`@source`
-   globs scan `node_modules/@pretty-good/**`, and the sites' token vocabularies are
+   globs scan `node_modules/@bonafide/**`, and the sites' token vocabularies are
    disjoint (`text-primary` / `store-fg` / `ink` / `--color-ink`). A class shipped
    from the kit would be purged or unmapped. → **Style from CSS custom properties
    set by a `theme` prop.**
@@ -51,7 +51,7 @@ Site wrapper      thin — passes the site's theme + copy, mounts the component
 ### 3. Site wrapper — thin
 ```tsx
 // <site>/src/components/.../<Site><Name>.tsx
-import { <Name> } from '@pretty-good/storefront-kit/react';
+import { <Name> } from '@bonafide/storefront-kit/react';
 import { <site><Name>Theme } from './<site>-<name>-theme';
 export default () => <<Name> theme={<site><Name>Theme} brandEyebrow="…" … />;
 ```

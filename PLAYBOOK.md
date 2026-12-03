@@ -11,7 +11,7 @@ Pretty Good platform." Grounded in the first production sites (retail, allocatio
 club, club-first, hospitality with a large catalog, and two brands with a
 per-product lens) and designed to scale to the next 10–20 wineries.
 
-Every site is: **Astro 7 + @pretty-good/storefront-kit + Sanity + Tailwind 4,
+Every site is: **Astro 7 + @bonafide/storefront-kit + Sanity + Tailwind 4,
 deployed as a Cloudflare Worker** (`@astrojs/cloudflare` 14). Live builds are
 **static** (every page prerendered; a Sanity publish triggers a rebuild); preview
 builds (staging, local dev) render **on demand** so Studio Presentation is live.
@@ -113,8 +113,9 @@ below), which is ahead of the others on all three. Then:
 1. Rebrand identifiers: package name, worker names in `wrangler.json`,
    `src/lib/site.ts` (`SITE_ORIGIN`, `EXTERNAL_STORE_ORIGIN`, `ROUTES`),
    Sanity project id, `.env.template`.
-2. The kit comes via `"@pretty-good/storefront-kit": "file:../winery-kit/packages/storefront-kit"` —
-   build the kit first (`cd ../winery-kit && pnpm install && pnpm build`).
+2. The kit comes from npm: `"@bonafide/storefront-kit": "^0.11.0"`, plus
+   `"@bonafide/winery-ui"` at the same version if the site uses it, and the
+   `minimumReleaseAgeExclude` entry from `docs/releasing.md`, "Install in a site".
    Keep `vite.resolve.dedupe: ['react', 'react-dom']` in astro.config.mjs.
 3. Site-local shims stay thin (this is the whole architecture):
    - `src/lib/storefront-api/config.ts` — reads `PUBLIC_PG_*` env
@@ -249,7 +250,7 @@ RULES.md Rule 5 is the invariant; this is what the reference site does about it:
       `src/lib/site.ts`), and the route answers a prefetch request (`Sec-Purpose`,
       `Purpose` or `X-Moz` containing `prefetch`) with `204` and no cookie
 - [ ] Club-join and booking links come from the kit's `buildClubJoinUrl` and
-      `buildBookingUrl` (`@pretty-good/storefront-kit/links`), never a hand-built
+      `buildBookingUrl` (`@bonafide/storefront-kit/links`), never a hand-built
       store URL; club and experience slugs are CMS content. The same builders
       produce legacy-URL redirect targets
 - [ ] Sanity `wine.storefrontProductSlug` matches the platform product slug

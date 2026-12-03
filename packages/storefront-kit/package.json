@@ -1,9 +1,17 @@
 {
-  "name": "@pretty-good/storefront-kit",
-  "version": "0.10.0",
+  "name": "@bonafide/storefront-kit",
+  "version": "0.11.0",
   "type": "module",
-  "license": "UNLICENSED",
+  "license": "SEE LICENSE IN LICENSE",
   "description": "Pretty Good storefront integration kit for winery websites: Storefront API clients, cart store, purchase-panel state machine, UTM attribution, top-of-funnel analytics, and headless React components.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/pretty-bonafide/winery-kit.git",
+    "directory": "packages/storefront-kit"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "files": ["dist"],
   "exports": {
     "./analytics": {

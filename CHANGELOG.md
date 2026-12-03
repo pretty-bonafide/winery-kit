@@ -1,9 +1,64 @@
 # Changelog
 
-`@pretty-good/storefront-kit` and `@pretty-good/winery-ui` share one version
-(`docs/releasing.md`). Each entry says what changed and what a site must do to
+`@bonafide/storefront-kit` and `@bonafide/winery-ui` share one version
+(`docs/releasing.md`); up to 0.10.0 they were `@pretty-good/storefront-kit` and
+`@pretty-good/winery-ui`. Each entry says what changed and what a site must do to
 take it: **must** (it will not compile, or it breaks), **notice** (it behaves
 differently with no code change) and **may** (opt-in).
+
+## 0.11.0
+
+The kit is published on public npm as `@bonafide/storefront-kit` and
+`@bonafide/winery-ui`. The packages were `@pretty-good/storefront-kit` and
+`@pretty-good/winery-ui`, installed by GitHub Release tarball URL; the
+`@pretty-good` scope on npm is not ours. Only the names and the install path
+change: the code is 0.10.0's, so no behaviour changes. Releases up to 0.10.0
+stay on GitHub Releases under the old names and are not on npm.
+
+### Changed
+
+- **Package names:** `@pretty-good/storefront-kit` is `@bonafide/storefront-kit`,
+  `@pretty-good/winery-ui` is `@bonafide/winery-ui`. Subpath exports are
+  unchanged (`@bonafide/storefront-kit/react`, `/cart`, `/pdp`, …).
+- **Install:** from npm by version range. Each release is still a GitHub Release
+  with the same tarballs (`bonafide-storefront-kit-<version>.tgz`,
+  `bonafide-winery-ui-<version>.tgz`) and `SHA256SUMS`.
+- `winery-ui`'s peer is `@bonafide/storefront-kit` `^0.11.0`.
+- The packages' `license` field is `SEE LICENSE IN LICENSE`, the file each
+  tarball already carries; the terms are unchanged.
+
+### Upgrading a site from 0.10.0
+
+- **must**
+  - Replace both dependency entries (a release URL or a `file:` path) with npm
+    ranges, and remove the old names:
+
+    ```jsonc
+    "@bonafide/storefront-kit": "^0.11.0",
+    "@bonafide/winery-ui": "^0.11.0"
+    ```
+
+    A site that uses `winery-ui` keeps listing `storefront-kit` itself.
+  - Rename every import of `@pretty-good/storefront-kit` and
+    `@pretty-good/winery-ui` (and their subpaths) to `@bonafide/…`, in `src`,
+    tests, stories and scripts.
+  - Rename them in any config that names the packages: Vite `optimizeDeps`,
+    `ssr.noExternal` and `resolve.dedupe` (in `astro.config.mjs` or
+    `vite.config.*`), vitest config (`server.deps.inline`, aliases, mocks),
+    Storybook config (`.storybook/main.ts`, `preview.ts`), Tailwind `@source`
+    globs over `node_modules/@pretty-good/**`, and `pnpm-workspace.yaml`
+    `overrides`.
+  - Add to `pnpm-workspace.yaml`, so pnpm installs a kit release the day it is
+    published instead of a day later (`minimumReleaseAge`):
+
+    ```yaml
+    minimumReleaseAgeExclude:
+      - '@bonafide/*'
+    ```
+
+  - Run `pnpm install` and commit `package.json` with `pnpm-lock.yaml`. A
+    search of the site for `@pretty-good/` should then find nothing.
+- **notice:** nothing; the code is unchanged.
 
 ## 0.10.0
 

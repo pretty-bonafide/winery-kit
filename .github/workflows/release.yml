@@ -59,8 +59,65 @@ jobs:
       - name: Pack release tarballs
         run: pnpm release:pack
 
+      - name: Upload tarballs
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-tarballs
+          path: release-artifacts/
+          if-no-files-found: error
+          overwrite: true
+
       - name: Create GitHub Release
         run: pnpm release:publish "$RELEASE_TAG"
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+
+  publish-npm:
+    name: Publish to npm
+    needs: release
+    # npm trusted publishing (OIDC) accepts only GitHub-hosted runners, not
+    # self-hosted or third-party ones such as Blacksmith.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      RELEASE_TAG: ${{ github.ref_name }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      # No registry-url: it only writes an .npmrc that reads a placeholder
+      # NODE_AUTH_TOKEN, which turns a trusted-publishing failure into a
+      # misleading E401 or E404. npm's default registry is registry.npmjs.org.
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      - name: Require npm 11.5.1 or later
+        run: |
+          required=11.5.1
+          current="$(npm --version)"
+          if [ "$(printf '%s\n' "$required" "$current" | sort -V | head -n 1)" != "$required" ]; then
+            echo "::error title=npm too old::Trusted publishing needs npm $required or later; this runner has npm $current."
+            exit 1
+          fi
+          echo "npm $current"
+
+      - name: Download tarballs
+        uses: actions/download-artifact@v8
+        with:
+          name: release-tarballs
+          path: release-artifacts
+
+      # The release scripts use only Node built-ins, so this job installs nothing.
+      - name: Publish to npm
+        run: node scripts/release-npm-publish.mjs "$RELEASE_TAG" release-artifacts
+        env:
+          # Shows npm's trusted-publishing (OIDC) steps and why one failed.
+          NPM_CONFIG_LOGLEVEL: verbose

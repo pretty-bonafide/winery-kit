@@ -6,9 +6,13 @@ inputs:
     description: GitHub token with read access to pretty-bonafide/winery-kit.
     required: true
   winery-kit-ref:
-    description: winery-kit ref to check out.
+    description: >-
+      winery-kit ref to check out. Defaults to v0.10.0, the last release whose
+      packages are named @pretty-good/*: the sites this action serves depend on
+      those names through file:../winery-kit/..., and from 0.11.0 the packages
+      are @bonafide/*. A site that has renamed its imports can pass a later ref.
     required: false
-    default: main
+    default: v0.10.0
   site-path:
     description: Checkout path for the caller site repository.
     required: false

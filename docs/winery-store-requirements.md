@@ -101,7 +101,7 @@ and login, so orders are attributable even though checkout happens on another or
 
 One pure state machine resolves every PDP purchase panel. It is implemented once, in
 `winery-kit/packages/storefront-kit` (`src/pdp/purchase-panel-state.ts`), and consumed
-through the `usePurchasePanel` hook and the `@pretty-good/winery-ui` `PurchasePanel`
+through the `usePurchasePanel` hook and the `@bonafide/winery-ui` `PurchasePanel`
 compound API. Sites pick a **lens**; the lens decides which states are reachable:
 
 | Lens | Model | Reachable states |
@@ -360,8 +360,8 @@ own HttpOnly cookies. A site's pages call the public storefront API on that host
 (`PUBLIC_PG_STOREFRONT_API_URL`; every call carries `X-Publishable-Key` and
 `credentials: 'include'`), and the browser attaches the sign-in. Page script never sees,
 holds or stores a customer token. The kit owns the client: `customerSessionStore`
-(`@pretty-good/storefront-kit/storefront-api`) and `useCustomerSession`
-(`@pretty-good/storefront-kit/react`).
+(`@bonafide/storefront-kit/storefront-api`) and `useCustomerSession`
+(`@bonafide/storefront-kit/react`).
 
 **Sign-in works only where the page and the store share a registrable domain**
 (`www.example.com` and `store.example.com`). The browser attaches the store's cookies

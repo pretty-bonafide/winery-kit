@@ -2,11 +2,14 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { STOREFRONT_KIT } from './lib/release-core.mjs';
 
 const wineryKitRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const workspaceRoot = resolve(wineryKitRoot, '..');
 
-const KIT_PACKAGE = '@pretty-good/storefront-kit';
+// Sites on kit releases up to 0.10.0, or on a file: dependency they have not
+// renamed yet, still name the kit by its old scope; they are checked too.
+const KIT_PACKAGES = [STOREFRONT_KIT, '@pretty-good/storefront-kit'];
 
 const failures = [];
 
@@ -43,8 +46,8 @@ function rel(path) {
 }
 
 function dependsOnKit(manifest) {
-  return ['dependencies', 'devDependencies', 'peerDependencies'].some(
-    (field) => manifest[field]?.[KIT_PACKAGE] !== undefined,
+  return ['dependencies', 'devDependencies', 'peerDependencies'].some((field) =>
+    KIT_PACKAGES.some((name) => manifest[field]?.[name] !== undefined),
   );
 }
 
