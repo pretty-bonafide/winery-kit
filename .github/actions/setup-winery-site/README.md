@@ -27,8 +27,8 @@ published on npm (`docs/releasing.md`).
 The same holds for local development: until a site has moved to `@bonafide/*`,
 keep its sibling kit checkout at `v0.10.0`
 (`git -C ../winery-kit checkout v0.10.0`). On `main`, the site's
-`@pretty-good/storefront-kit` entry points at a package named
-`@bonafide/storefront-kit`, and its `@pretty-good/winery-ui` entry at
+`@pretty-good/storefront-kit` entry points at `packages/storefront-kit`, which
+is `packages/store-kit` from 0.14.0, and its `@pretty-good/winery-ui` entry at
 `packages/winery-ui`, which is `packages/store-ui` from 0.12.0: the install
 fails. `docs/releasing.md`, "Develop against a local kit", has the details.
 

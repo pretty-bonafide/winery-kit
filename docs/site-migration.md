@@ -1,4 +1,4 @@
-# Migrating a site repo onto @bonafide/storefront-kit
+# Migrating a site repo onto @bonafide/store-kit
 
 Status: canonical
 Owner: Pretty Good engineering
@@ -15,7 +15,7 @@ an older site up" at the end and `PLAYBOOK.md`, "Current reference practices".
 
 ```jsonc
 // package.json dependencies
-"@bonafide/storefront-kit": "^0.12.0"
+"@bonafide/store-kit": "^0.14.0"
 ```
 
 Add `minimumReleaseAgeExclude` to `pnpm-workspace.yaml` and run `pnpm install`
@@ -50,14 +50,14 @@ wine-display helpers, etc.
 
 | Old | New |
 |-----|-----|
-| `…/lib/cart/cart-store`, `cart-types`, `rest-cart-client`, `storefront-api-cart-adapter`, `storefront-api-schemas`, `cart-indicator-state`, `mock-cart-store`, `mock-api` | `@bonafide/storefront-kit/cart` |
-| `…/lib/cart/use-add-to-cart`, `use-cart-store`, `use-cart-indicator`, `use-cart-sidebar` | `@bonafide/storefront-kit/react` |
-| `…/lib/pdp/purchase-panel-state` | `@bonafide/storefront-kit/pdp` |
-| `…/lib/storefront-api/products`, `auth`, `customer-context` | `@bonafide/storefront-kit/storefront-api` |
+| `…/lib/cart/cart-store`, `cart-types`, `rest-cart-client`, `storefront-api-cart-adapter`, `storefront-api-schemas`, `cart-indicator-state`, `mock-cart-store`, `mock-api` | `@bonafide/store-kit/cart` |
+| `…/lib/cart/use-add-to-cart`, `use-cart-store`, `use-cart-indicator`, `use-cart-sidebar` | `@bonafide/store-kit/react` |
+| `…/lib/pdp/purchase-panel-state` | `@bonafide/store-kit/pdp` |
+| `…/lib/storefront-api/products`, `auth`, `customer-context` | `@bonafide/store-kit/storefront-api` |
 | `…/lib/storefront-api/config` | unchanged (stays site-local) |
-| `…/lib/utm/core`, `utm/storage` | `@bonafide/storefront-kit/utm` |
-| `…/lib/money` | `@bonafide/storefront-kit/money` |
-| `…/components/cart/headless/CartItemsIndicator` | `@bonafide/storefront-kit/react` |
+| `…/lib/utm/core`, `utm/storage` | `@bonafide/store-kit/utm` |
+| `…/lib/money` | `@bonafide/store-kit/money` |
+| `…/components/cart/headless/CartItemsIndicator` | `@bonafide/store-kit/react` |
 
 ## 4. Site shims (imperative shell)
 
@@ -68,10 +68,10 @@ re-exporting kit fetchers bound to site config:
 import {
   createConfiguredStorefrontProductFetchers,
   type FetchStorefrontProductOptions,
-} from '@bonafide/storefront-kit/storefront-api';
+} from '@bonafide/store-kit/storefront-api';
 import { getStorefrontApiConfig } from './config';
 
-export type { StorefrontProduct, StorefrontProductVariation } from '@bonafide/storefront-kit/storefront-api';
+export type { StorefrontProduct, StorefrontProductVariation } from '@bonafide/store-kit/storefront-api';
 
 const productFetchers = createConfiguredStorefrontProductFetchers({
   getConfig: getStorefrontApiConfig,
@@ -90,7 +90,7 @@ export const isStorefrontProductApiConfigured = productFetchers.isStorefrontProd
 destination once, re-exports route helpers):
 
 ```ts
-import { configureMockCarts } from '@bonafide/storefront-kit/cart';
+import { configureMockCarts } from '@bonafide/store-kit/cart';
 import { EXTERNAL_STORE_ORIGIN } from '../site';
 
 configureMockCarts({ checkoutUrl: EXTERNAL_STORE_ORIGIN });
@@ -103,7 +103,7 @@ export {
   readJsonBody,
   removeMockCartLine,
   updateMockCartLine,
-} from '@bonafide/storefront-kit/cart';
+} from '@bonafide/store-kit/cart';
 ```
 
 API routes under `src/pages/api/cart/` import from `…/lib/cart/mock` instead
@@ -121,10 +121,10 @@ key so returning visitors' attribution survives:
 ## 6. Cart runtime + events
 
 `<Brand>CartRuntime.tsx` is replaced by the kit's `CartRuntime`
-(`@bonafide/storefront-kit/react`), keeping the site's island mount:
+(`@bonafide/store-kit/react`), keeping the site's island mount:
 
 ```tsx
-import { CartRuntime } from '@bonafide/storefront-kit/react';
+import { CartRuntime } from '@bonafide/store-kit/react';
 // <CartRuntime client:load storefrontApi={config} utmStorageKey="<brand>_utm_v1" />
 ```
 

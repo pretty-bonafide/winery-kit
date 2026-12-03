@@ -100,7 +100,7 @@ and login, so orders are attributable even though checkout happens on another or
 **Purchase-state ladder (canonical)**
 
 One pure state machine resolves every PDP purchase panel. It is implemented once, in
-`winery-kit/packages/storefront-kit` (`src/pdp/purchase-panel-state.ts`), and consumed
+`winery-kit/packages/store-kit` (`src/pdp/purchase-panel-state.ts`), and consumed
 through the `usePurchasePanel` hook and the `@bonafide/store-ui` `PurchasePanel`
 compound API. Sites pick a **lens**; the lens decides which states are reachable:
 
@@ -223,7 +223,7 @@ omitting a reachable state is a **compile error**.
 
 **Reference:** `src/pages/wine/[slug].astro`, `src/components/pdp/<Brand>PurchasePanel.tsx`,
 `src/lib/wine-display.ts`; the state machine and data wiring live in the kit —
-`winery-kit/packages/storefront-kit/src/pdp/purchase-panel-state.ts` (+ retail/allocation
+`winery-kit/packages/store-kit/src/pdp/purchase-panel-state.ts` (+ retail/allocation
 test suites) and `winery-kit/packages/store-ui` (PurchasePanel compound API);
 `docs/storefront-api-pdp-modifications.md` (decision record)
 
@@ -335,7 +335,7 @@ test suites) and `winery-kit/packages/store-ui` (PurchasePanel compound API);
 - Errors render inline in the sidebar (typed error payload, see §9); recoverable errors keep
   buttons enabled for retry.
 
-**Reference:** `packages/storefront-kit/src/cart/` (store, types, adapters), `src/components/cart/`,
+**Reference:** `packages/store-kit/src/cart/` (store, types, adapters), `src/components/cart/`,
 `docs/themeable-component-template.md` (presentation layer)
 
 ---
@@ -360,8 +360,8 @@ own HttpOnly cookies. A site's pages call the public storefront API on that host
 (`PUBLIC_PG_STOREFRONT_API_URL`; every call carries `X-Publishable-Key` and
 `credentials: 'include'`), and the browser attaches the sign-in. Page script never sees,
 holds or stores a customer token. The kit owns the client: `customerSessionStore`
-(`@bonafide/storefront-kit/storefront-api`) and `useCustomerSession`
-(`@bonafide/storefront-kit/react`).
+(`@bonafide/store-kit/storefront-api`) and `useCustomerSession`
+(`@bonafide/store-kit/react`).
 
 **Sign-in works only where the page and the store share a registrable domain**
 (`www.example.com` and `store.example.com`). The browser attaches the store's cookies
@@ -546,11 +546,11 @@ exports stay, each marked `@deprecated`. The 0.7.x flow, for those sites:
 - The secret key is a runtime server secret (`PRIVATE_PG_SECRET`), never a build variable
   or a `PUBLIC_` value.
 
-**Reference:** `packages/storefront-kit/src/storefront-api/customer-session-store.ts`,
-`packages/storefront-kit/src/react/use-customer-session.ts`,
-`packages/storefront-kit/src/storefront-api/page-sign-out.ts`,
-`packages/storefront-kit/src/cart/cart-token-sign-out.ts`; 0.7.x sites:
-`packages/storefront-kit/src/customer-auth/` (deprecated), `src/pages/api/auth/`,
+**Reference:** `packages/store-kit/src/storefront-api/customer-session-store.ts`,
+`packages/store-kit/src/react/use-customer-session.ts`,
+`packages/store-kit/src/storefront-api/page-sign-out.ts`,
+`packages/store-kit/src/cart/cart-token-sign-out.ts`; 0.7.x sites:
+`packages/store-kit/src/customer-auth/` (deprecated), `src/pages/api/auth/`,
 `src/pages/api/store/[...path].ts`
 
 ---

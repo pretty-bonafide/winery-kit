@@ -11,7 +11,7 @@
 // The `lens` prop only narrows the prop type (which renderers are required);
 // runtime dispatch reads the resolved state off the Root context.
 import type { ReactNode } from 'react';
-import type { PurchasePanelView } from '@bonafide/storefront-kit/pdp';
+import type { PurchasePanelView } from '@bonafide/store-kit/pdp';
 import { usePurchasePanelContext } from './purchase-panel-context.js';
 
 export type PurchaseStateRenderer = (view: PurchasePanelView) => ReactNode;

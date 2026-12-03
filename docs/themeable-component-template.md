@@ -1,6 +1,6 @@
 # Themeable Component Template & Conventions
 
-How to build a **shared presentational component** in `@bonafide/storefront-kit`
+How to build a **shared presentational component** in `@bonafide/store-kit`
 that every winery site reuses but themes with its own tokens. `CartSidebar` is the
 reference implementation — copy its shape for the next component (cart drawer line,
 header indicator, mini-cart, checkout summary, …).
@@ -51,7 +51,7 @@ Site wrapper      thin — passes the site's theme + copy, mounts the component
 ### 3. Site wrapper — thin
 ```tsx
 // <site>/src/components/.../<Site><Name>.tsx
-import { <Name> } from '@bonafide/storefront-kit/react';
+import { <Name> } from '@bonafide/store-kit/react';
 import { <site><Name>Theme } from './<site>-<name>-theme';
 export default () => <<Name> theme={<site><Name>Theme} brandEyebrow="…" … />;
 ```
@@ -141,7 +141,7 @@ consuming sites don't gain an extra `dist` file they must reinstall to resolve.
 ## Storybook convention
 
 The kit ships a React-Vite Storybook (the sites' Storybook is Astro-SSR and can't
-render React islands). Run: `cd packages/storefront-kit && pnpm storybook` (`:6066`).
+render React islands). Run: `cd packages/store-kit && pnpm storybook` (`:6066`).
 
 - **Stories live in `stories/`, outside `src/`**, so `tsc -p tsconfig.build.json`
   (which builds `src/`) never compiles them into `dist`. This keeps tsconfig untouched.

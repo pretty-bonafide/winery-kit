@@ -60,7 +60,7 @@ jobs:
       # Runs npm's own checks on each tarball without publishing or logging in.
       # A version already on npm is skipped, so this only checks a new version.
       - name: npm publish dry run
-        run: pnpm release:npm "v$(node -p "require('./packages/storefront-kit/package.json').version")" --dry-run
+        run: pnpm release:npm "v$(node -p "require('./packages/store-kit/package.json').version")" --dry-run
 
       - name: Upload tarballs
         uses: actions/upload-artifact@v7

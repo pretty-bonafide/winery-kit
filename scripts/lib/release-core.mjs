@@ -3,11 +3,11 @@
 import { isAbsolute } from 'node:path';
 
 export const NPM_SCOPE = '@bonafide';
-export const STOREFRONT_KIT = `${NPM_SCOPE}/storefront-kit`;
+export const STORE_KIT = `${NPM_SCOPE}/store-kit`;
 export const STORE_UI = `${NPM_SCOPE}/store-ui`;
 /** npm trusted publishing requires `repository.url` to name this repository exactly. */
 export const REPOSITORY_URL = 'git+https://github.com/pretty-bonafide/winery-kit.git';
-export const PACKAGE_DIRS = ['packages/storefront-kit', 'packages/store-ui'];
+export const PACKAGE_DIRS = ['packages/store-kit', 'packages/store-ui'];
 export const SUMS_FILE = 'SHA256SUMS';
 
 const IDENTIFIER = '(?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*)';
@@ -53,14 +53,14 @@ function replaceOnce(text, pattern, value) {
 function withVersion(manifest, version) {
   const next = structuredClone(manifest);
   next.version = version;
-  if (next.peerDependencies?.[STOREFRONT_KIT] !== undefined) {
-    next.peerDependencies[STOREFRONT_KIT] = peerRangeFor(version);
+  if (next.peerDependencies?.[STORE_KIT] !== undefined) {
+    next.peerDependencies[STORE_KIT] = peerRangeFor(version);
   }
   return next;
 }
 
 /**
- * Returns the manifest text with the version and the storefront-kit peer range
+ * Returns the manifest text with the version and the store-kit peer range
  * set. Edits the text rather than re-serializing so the file's formatting is
  * kept; the result is compared with the expected manifest so a patch that
  * touched the wrong field (the `file:` devDependency, say) throws.
@@ -74,7 +74,7 @@ export function applyVersion(manifestText, version) {
   const patched = replaceOnce(
     versioned,
     new RegExp(
-      `("peerDependencies"\\s*:\\s*\\{[^}]*?"${escapeRegExp(STOREFRONT_KIT)}"\\s*:\\s*")[^"]*(")`,
+      `("peerDependencies"\\s*:\\s*\\{[^}]*?"${escapeRegExp(STORE_KIT)}"\\s*:\\s*")[^"]*(")`,
     ),
     peerRangeFor(version),
   );
@@ -107,9 +107,9 @@ export function validatePublishManifest(manifest) {
 
 /** Returns one message per problem; an empty array means the release is valid. */
 export function validateRelease({ manifests, tag }) {
-  const kit = manifests.find((manifest) => manifest.name === STOREFRONT_KIT);
+  const kit = manifests.find((manifest) => manifest.name === STORE_KIT);
   const ui = manifests.find((manifest) => manifest.name === STORE_UI);
-  if (!kit || !ui) return [`Expected manifests for ${STOREFRONT_KIT} and ${STORE_UI}`];
+  if (!kit || !ui) return [`Expected manifests for ${STORE_KIT} and ${STORE_UI}`];
 
   const errors = manifests.flatMap(validatePublishManifest);
   if (!isReleaseVersion(kit.version)) {
@@ -118,7 +118,7 @@ export function validateRelease({ manifests, tag }) {
   if (kit.version !== ui.version) {
     errors.push(`Versions differ: ${kit.name} ${kit.version}, ${ui.name} ${ui.version}`);
   }
-  const peerRange = ui.peerDependencies?.[STOREFRONT_KIT];
+  const peerRange = ui.peerDependencies?.[STORE_KIT];
   if (peerRange !== peerRangeFor(kit.version)) {
     errors.push(
       `${ui.name} peer on ${kit.name} is "${peerRange}", expected "${peerRangeFor(kit.version)}"`,
@@ -218,7 +218,7 @@ const DEPENDENCY_FIELDS = ['dependencies', 'peerDependencies', 'optionalDependen
 /**
  * The manifests in publish order: each package after the release packages it
  * depends on or peers on, so the registry never holds a store-ui whose
- * storefront-kit peer is not there yet. Ties keep the input order.
+ * store-kit peer is not there yet. Ties keep the input order.
  */
 export function publishOrder(manifests) {
   const names = new Set(manifests.map(({ name }) => name));

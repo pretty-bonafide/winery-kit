@@ -1,6 +1,6 @@
 /**
  * Visual class contract for commerce actions supplied by a host site. The
- * storefront kit owns commerce state and lifecycle labels; sites own the class
+ * store kit owns commerce state and lifecycle labels; sites own the class
  * recipe that makes list buttons, PDP actions, and quantity steppers look
  * cohesive across wildly different visual systems.
  */

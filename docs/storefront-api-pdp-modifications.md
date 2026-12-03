@@ -136,7 +136,7 @@ variation has `unitName: null`, `volumeMl: null`, `derivedTitle: "Navy + Mesh"`
 with `title: "750"`, `unitName: "750 mL bottle"`. A multi-option product may be
 a partial grid — not every combination has a variation.
 
-Kit contract (`storefront-kit/pdp`, `purchase-panel-state.ts`):
+Kit contract (`store-kit/pdp`, `purchase-panel-state.ts`):
 
 - **Label precedence**: a variation with non-empty `optionValues` is named
   `(unitName ?? derivedTitle ?? title ?? '')` uppercased; every other
@@ -163,7 +163,7 @@ Kit contract (`storefront-kit/pdp`, `purchase-panel-state.ts`):
   `selectOptionValue(optionId, optionValueId)` (a no-op on `undefined`), and
   store-ui renders it as `PurchasePanel.OptionSelector` — one
   `role="radiogroup"` per option, unavailable values disabled.
-- **Cart-line title**: the cart normaliser (`storefront-kit/cart`,
+- **Cart-line title**: the cart normaliser (`store-kit/cart`,
   `normalizeStorefrontCartResponse`) titles a line from the platform's
   `storedName` (its composed display name: `"2022 Estate Reserve Magnum 1.5 L"`
   for a wine, `"Anniversary Logo Hat — Black"` for an option

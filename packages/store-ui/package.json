@@ -1,9 +1,9 @@
 {
   "name": "@bonafide/store-ui",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "type": "module",
   "license": "SEE LICENSE IN LICENSE",
-  "description": "Purchase panel components for the product page, built on @bonafide/storefront-kit's React hooks and styled by the site through class slots.",
+  "description": "Purchase panel components for the product page, built on @bonafide/store-kit's React hooks and styled by the site through class slots.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/pretty-bonafide/winery-kit.git",
@@ -25,11 +25,11 @@
     "test": "tsc -p tsconfig.json && vitest run --passWithNoTests"
   },
   "peerDependencies": {
-    "@bonafide/storefront-kit": "^0.13.0",
+    "@bonafide/store-kit": "^0.14.0",
     "react": "^19.0.0"
   },
   "devDependencies": {
-    "@bonafide/storefront-kit": "file:../storefront-kit",
+    "@bonafide/store-kit": "file:../store-kit",
     "@types/react": "^19.2.7",
     "react": "^19.2.7",
     "typescript": "^6.0.3",

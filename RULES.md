@@ -98,7 +98,7 @@ Concretely:
   brand owns (including the marketing → store hop) must not set `utm_source`,
   `utm_medium`, or `utm_campaign` to describe itself. Its job is **propagation**:
   forward the visitor's captured acquisition unchanged. The kit's
-  `captureUtmFromLocation` + `forwardUtmToLinks` (storefront-kit `/utm`) does this
+  `captureUtmFromLocation` + `forwardUtmToLinks` (store-kit `/utm`) does this
   — store-bound links carry the *stored* acquisition, which outranks any per-link
   value, so the store sees where the visitor really came from.
 - **Per-link differentiation is limited to `utm_content`** (placement/variant:

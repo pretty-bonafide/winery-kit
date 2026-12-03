@@ -10,7 +10,8 @@ inputs:
       winery-kit ref to check out. Defaults to v0.10.0, the last release whose
       packages are named @pretty-good/*: the sites this action serves depend on
       those names through file:../winery-kit/..., and from 0.11.0 the packages
-      are @bonafide/* (and packages/winery-ui is packages/store-ui from 0.12.0).
+      are @bonafide/* (packages/winery-ui is packages/store-ui from 0.12.0,
+      and packages/storefront-kit is packages/store-kit from 0.14.0).
       A site should move to the npm packages rather than pass a later ref.
     required: false
     default: v0.10.0
