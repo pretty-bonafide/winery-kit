@@ -113,8 +113,8 @@ below), which is ahead of the others on all three. Then:
 1. Rebrand identifiers: package name, worker names in `wrangler.json`,
    `src/lib/site.ts` (`SITE_ORIGIN`, `EXTERNAL_STORE_ORIGIN`, `ROUTES`),
    Sanity project id, `.env.template`.
-2. The kit comes from npm: `"@bonafide/storefront-kit": "^0.11.0"`, plus
-   `"@bonafide/winery-ui"` at the same version if the site uses it, and the
+2. The kit comes from npm: `"@bonafide/storefront-kit": "^0.12.0"`, plus
+   `"@bonafide/store-ui"` at the same version if the site uses it, and the
    `minimumReleaseAgeExclude` entry from `docs/releasing.md`, "Install in a site".
    Keep `vite.resolve.dedupe: ['react', 'react-dom']` in astro.config.mjs.
 3. Site-local shims stay thin (this is the whole architecture):

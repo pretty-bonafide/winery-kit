@@ -9,7 +9,7 @@ per-winery site repos.
 | Path | Purpose |
 |------|---------|
 | `packages/storefront-kit` | `@bonafide/storefront-kit` — Storefront API clients (products, auth, customer context), cart store + adapters, the unified PDP purchase-panel state machine (retail + allocation lenses), UTM attribution, top-of-funnel analytics (Amplitude), and headless React components/hooks |
-| `packages/winery-ui` | `@bonafide/winery-ui` — presentational components over the headless hooks (PurchasePanel). Structure + behavior shared; ALL visual styling injected per-brand via `classes` slot maps. `react` and `@bonafide/storefront-kit` are PEERS so the site's cart-store singleton is shared — never list them as deps |
+| `packages/store-ui` | `@bonafide/store-ui` — presentational components over the headless hooks (PurchasePanel). Structure + behavior shared; ALL visual styling injected per-brand via `classes` slot maps. `react` and `@bonafide/storefront-kit` are PEERS so the site's cart-store singleton is shared — never list them as deps |
 | `docs/` | Canonical cross-site docs: `winery-store-requirements.md`, `storefront-api-pdp-modifications.md` (the Storefront API wire contract), product page architecture, themeable component conventions |
 | `PLAYBOOK.md` | The end-to-end playbook for onboarding a new winery website |
 
@@ -38,17 +38,17 @@ Sites install the kit from npm:
 ```jsonc
 // package.json
 "dependencies": {
-  "@bonafide/storefront-kit": "^0.11.0",
-  "@bonafide/winery-ui": "^0.11.0"
+  "@bonafide/storefront-kit": "^0.12.0",
+  "@bonafide/store-ui": "^0.12.0"
 }
 ```
 
 Releases up to 0.10.0 were GitHub Release tarballs named
 `@pretty-good/storefront-kit` and `@pretty-good/winery-ui`, and some sites still
-point at a sibling checkout with a `file:` dependency. See
-[`docs/releasing.md`](docs/releasing.md) for how to cut a release, install,
-upgrade and develop against a local kit, and `CHANGELOG.md` 0.11.0 for moving a
-site to the npm packages.
+point at a sibling checkout with a `file:` dependency. 0.11.0 published
+`store-ui` as `@bonafide/winery-ui`. See [`docs/releasing.md`](docs/releasing.md)
+for how to cut a release, install, upgrade and develop against a local kit, and
+`CHANGELOG.md` 0.12.0 for moving a site to the npm packages.
 
 ### Keeping `dist/` fresh in dev
 
@@ -56,7 +56,7 @@ Sites consume the kit as built `dist/`, not source. So **editing kit `src/`
 without rebuilding leaves a site running against stale `dist/`.** The failure is
 nastier than a missed change: a stale/rebuilt dist churns the consuming site's
 Vite **optimized-deps** hash, so an already-served island chunk imports
-`…/.vite/deps/@bonafide_winery-ui.js?v=<old-hash>` which now **404s**. The
+`…/.vite/deps/@bonafide_store-ui.js?v=<old-hash>` which now **404s**. The
 dynamic import fails, the React island never hydrates, and any SSR-rendered
 button silently does nothing (this is exactly how the PDP "add to cart" went
 inert). Console shows: `Failed to fetch dynamically imported module`.
@@ -168,7 +168,7 @@ in `src/utm/channel.ts`.
 `product_viewed` counts wines the visitor saw, not panels or cards that
 mounted: a one-page site mounts every wine's panel on load, and a shop page
 mounts every card. Attach the hook's `viewRef` to the element that shows the
-wine: the panel (winery-ui's `PurchasePanelRoot` does this for you) or the
+wine: the panel (store-ui's `PurchasePanelRoot` does this for you) or the
 whole card, not just its button. A card's view waits for its `input`; a panel's
 waits for the product read. Anything with nothing attached reports no views,
 so a shop card that never attaches `viewRef` drops out of the funnel at

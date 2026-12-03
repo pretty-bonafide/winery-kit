@@ -1,10 +1,55 @@
 # Changelog
 
-`@bonafide/storefront-kit` and `@bonafide/winery-ui` share one version
-(`docs/releasing.md`); up to 0.10.0 they were `@pretty-good/storefront-kit` and
-`@pretty-good/winery-ui`. Each entry says what changed and what a site must do to
-take it: **must** (it will not compile, or it breaks), **notice** (it behaves
-differently with no code change) and **may** (opt-in).
+`@bonafide/storefront-kit` and `@bonafide/store-ui` share one version
+(`docs/releasing.md`). In 0.11.0 `store-ui` was `@bonafide/winery-ui`; up to
+0.10.0 they were `@pretty-good/storefront-kit` and `@pretty-good/winery-ui`.
+Each entry says what changed and what a site must do to take it: **must** (it
+will not compile, or it breaks), **notice** (it behaves differently with no code
+change) and **may** (opt-in).
+
+## 0.12.0
+
+`@bonafide/winery-ui` is renamed `@bonafide/store-ui`. Only the name changes:
+the exports and the code are 0.11.0's, so no behaviour changes.
+
+### Changed
+
+- **Package name:** `@bonafide/winery-ui` is `@bonafide/store-ui`, with the same
+  exports. 0.11.0 of `@bonafide/winery-ui` stays on npm, deprecated; there are
+  no later versions of it.
+- The release tarball is `bonafide-store-ui-<version>.tgz`.
+- `store-ui`'s peer is `@bonafide/storefront-kit` `^0.12.0`.
+
+### Upgrading a site from 0.10.0
+
+- **must:** follow the 0.11.0 steps below with `@bonafide/store-ui` in place of
+  `@bonafide/winery-ui`, at `^0.12.0`:
+
+  ```jsonc
+  "@bonafide/storefront-kit": "^0.12.0",
+  "@bonafide/store-ui": "^0.12.0"
+  ```
+
+  Rename `@pretty-good/storefront-kit` imports to `@bonafide/storefront-kit`,
+  and `@pretty-good/winery-ui` imports to `@bonafide/store-ui`. A search of the
+  site for `@pretty-good/` and for `winery-ui` should then find nothing.
+- **notice:** nothing; the code is unchanged.
+
+### Upgrading a site from 0.11.0
+
+- **must**
+  - Replace the `@bonafide/winery-ui` dependency with
+    `"@bonafide/store-ui": "^0.12.0"`, and set `@bonafide/storefront-kit` to
+    `^0.12.0`.
+  - Rename every import of `@bonafide/winery-ui` to `@bonafide/store-ui`, and
+    any config that names it (the same places as in the 0.11.0 steps, such as
+    Vite `optimizeDeps` and `pnpm-workspace.yaml` `overrides`).
+  - Run `pnpm install` and commit `package.json` with `pnpm-lock.yaml`. A
+    search of the site for `winery-ui` should then find nothing.
+- **notice:** Dependabot's `@bonafide/*` group proposes bumping only
+  `storefront-kit` to 0.12.0, because `@bonafide/winery-ui` has no 0.12.0.
+  Merging that leaves `winery-ui`'s `^0.11.0` peer unmet. Close it and make the
+  change above by hand.
 
 ## 0.11.0
 
