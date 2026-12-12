@@ -66,12 +66,15 @@ export interface BuildBookingUrlOptions {
 }
 
 /**
- * Builds a deep link into the store's hosted booking flow, opened on the date
- * picker for one experience, e.g.
- * `https://store.example.com/visit?step=visit&experience=flagship-tasting`.
- * The store falls back to its experience picker when the slug is unknown or
- * not bookable online. `storeOrigin` is used for its origin only. Throws on a
- * blank `experience`.
+ * Builds a deep link into the store's hosted booking flow for one experience,
+ * e.g. `https://store.example.com/visit?step=visit&experience=flagship-tasting`.
+ * The store looks the slug up among the experiences it lists online: a match
+ * opens the "Plan your visit" step (date, time and party) with that experience
+ * chosen, and the store swaps the slug in the URL for the experience's id. A
+ * slug that is unknown or not bookable online chooses nothing, so the store
+ * opens its experience picker. Pass the slug, never the platform's experience
+ * id, which differs between environments. `storeOrigin` is used for its origin
+ * only. Throws on a blank `experience`.
  */
 export function buildBookingUrl({ storeOrigin, experience }: BuildBookingUrlOptions): string {
   const url = new URL('/visit', storeOrigin);

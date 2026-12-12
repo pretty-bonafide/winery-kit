@@ -68,7 +68,17 @@ buildClubJoinUrl({ storeOrigin: 'https://store.example.com' });
 buildClubJoinUrl({ storeOrigin: 'https://store.example.com', club: 'reserve' });
 // https://store.example.com/clubs/reserve/join
 buildBookingUrl({ storeOrigin: 'https://store.example.com', experience: 'estate-tasting' });
+// https://store.example.com/visit?step=visit&experience=estate-tasting
 ```
+
+The store looks the slug up among the experiences it lists online. When it
+finds one, the booking flow opens on its "Plan your visit" step (date, time and
+party) with that experience already chosen, and the URL changes to carry the
+experience's id in place of the slug. When the slug is unknown, or names an
+experience that can't be booked online, nothing is chosen and the flow opens on
+its experience picker. Always pass the experience's slug: the winery sets it,
+and it is the same in every environment. Never pass the platform's experience
+id, which differs between environments.
 
 Campaign attribution is added to these links by the `/utm` link forwarder at
 run time, not here.
