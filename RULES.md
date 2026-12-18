@@ -37,22 +37,24 @@ the site's decision (see "One owner per field").
 Concretely:
 
 - **Live catalog reads happen at build time only.** For a live (production)
-  build, a site reads the Bonafide catalog and collection endpoints while it
-  builds, to prerender static pages. Those pages stay fresh by rebuilding:
-  Hookdeck Outpost delivers a `digest` of `product.changed`,
-  `product-collection.changed` and `club.changed` events and triggers the
-  rebuild. Editorial content rebuilds the same way from the Sanity publish
-  webhook (`PLAYBOOK.md` §5).
-- **No Store API calls during live page rendering; preview builds read on
+  build, a site that has adopted Bonafide catalog metadata reads the Bonafide
+  catalog and collection endpoints while it builds, to prerender static pages
+  (sites that have not adopted read only Sanity at build time). Those pages stay
+  fresh by rebuilding: Hookdeck Outpost delivers a `digest` of
+  `product.changed`, `product-collection.changed` and `club.changed` events and
+  triggers the rebuild. Editorial content rebuilds the same way from the Sanity
+  publish webhook (`PLAYBOOK.md` §5).
+- **No Store API calls during live page requests; preview builds read on
   demand.** Production pages are prerendered static HTML, so visitor page
-  requests never call the Store API server-side. That keeps TTFB low and
-  removes the runtime blast radius when the Store API is slow or down: a slow
-  or failed catalog read can fail a build (Rule 5), never a visitor's request.
-  Reading the *public Store config* (publishable key / base URL) server-side to
-  hand to a client island is fine — that is not a network call. Preview builds
-  (staging, local dev) render pages on demand (Rule 7) and are explicitly
-  allowed to read the public catalog per request; a preview never serves
-  visitors.
+  requests never call the Store API server-side (only build-time prerendering
+  reads it on adopting sites). That keeps TTFB low and removes the runtime blast
+  radius when the Store API is slow or down: a slow or failed catalog read can
+  fail a build (Rule 5), never a visitor's request. Reading the *public Store
+  config* (publishable key / base URL) server-side to hand to a client island is
+  fine — that is not a network call. Preview builds (staging, local dev) render
+  pages on demand (Rule 7) and, on sites adopting Bonafide catalog metadata, are
+  explicitly allowed to read the public catalog per request; a preview never
+  serves visitors.
 - **Live commerce state is client-side.** The build-time catalog is a snapshot.
   Current price, live stock and availability, member entitlements, the cart and
   checkout are read by `@bonafide/store-kit` islands after hydration, from the
@@ -219,8 +221,11 @@ public Storefront catalog updates — visible on the next request).
   `site` URL; on demand it is the origin that was requested (a canonical built
   from it pointed staging at staging). Preview on-demand reads of Sanity or the
   public Storefront catalog (Rule 1) are allowed because they depend only on
-  public config and route params, never request-scoped state. Request-scoped
-  work belongs in `/api/*` routes (`prerender = false`) and client islands.
+  route params, site config, and request-independent runtime secrets (such as
+  the Sanity read token used for draft previews, read via `getSecret` below),
+  never on viewer-specific cookies, session state, or other request-scoped data.
+  Request-scoped work belongs in `/api/*` routes (`prerender = false`) and
+  client islands.
 - **A page with `getStaticPaths` also resolves its own params on demand**, since
   Astro never calls it for an on-demand request — whether those params come from
   Sanity or from the Bonafide catalog in a preview build.
