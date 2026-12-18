@@ -3,7 +3,7 @@
 Status: canonical
 Owner: Pretty Good engineering
 Applies to: all winery sites; one designated reference site is the current pattern for pipeline, config and tests
-Last verified: 2026-10-08
+Last verified: 2026-12-17
 Update trigger: the reference site's build, deploy, URL or test practice changes, or a rule in `RULES.md` changes.
 
 The repeatable process for taking a winery from "signed" to "live website on the
@@ -60,9 +60,11 @@ status (`site-delta`, `working-plan`, `exploration`, `archive`). Follow
 6. **API key** (admin UI): create the publishable
    key (`pgpk_live_…`, allowed origins = every marketing-site origin: production
    `www`, staging, `*.workers.dev` fallbacks, local dev). Server-rendered data
-   still comes only from Sanity, and commerce islands read the storefront with the
-   publishable key. That is the only key a site holds: customer sign-in is the
-   store's (§3), so a new site has no secret key, no auth Worker secret and no
+   comes from one source per domain (RULES.md Rule 1): Sanity for editorial, and,
+   once a site adopts it, the Storefront API read at build time for catalog
+   metadata. No page reads the Storefront API at request time. Commerce islands
+   read the storefront with the publishable key. That is the only key a site
+   holds: customer sign-in is the store's (§3), so a new site has no secret key, no auth Worker secret and no
    `/api/auth/*` or `/api/store/*` route. Put the store domain on the winery's
    own registrable domain (`store.example.com` beside `www.example.com`), or no
    page ever sees a customer signed in. Until the publishable key exists, local
@@ -338,6 +340,9 @@ that site's checkout.
    documents) sends a GitHub `repository_dispatch` of type `sanity-publish`, which
    rebuilds staging (`content-only`: skips CI and Storybook) and production in
    parallel.
+   A site that reads the catalog at build time also rebuilds on the Hookdeck
+   Outpost `digest` of `product.changed`, `product-collection.changed` and
+   `club.changed` (RULES.md Rule 1).
 5. **Storybook** deploys on `main` after CI as its own Worker on
    `storybook.<domain>`, in its own `storybook` environment.
 
