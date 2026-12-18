@@ -36,19 +36,23 @@ the site's decision (see "One owner per field").
 
 Concretely:
 
-- **Catalog reads happen at build time only.** A site may read the Bonafide
-  catalog and collection endpoints while it builds, to prerender pages. Those
-  pages stay fresh by rebuilding: Hookdeck Outpost delivers a `digest` of
-  `product.changed`, `product-collection.changed` and `club.changed` events and
-  triggers the rebuild. Editorial content rebuilds the same way from the Sanity
-  publish webhook (`PLAYBOOK.md` §5).
-- **No Store API calls during live request-time SSR.** Production pages are
-  prerendered static HTML. That keeps TTFB low and removes the runtime blast
-  radius when the Store API is slow or down: a slow or failed catalog read can
-  fail a build (Rule 5), never a visitor's request. Reading the *public Store
-  config* (publishable key / base URL) server-side to hand to a client island is
-  fine — that is not a network call. A preview build renders on demand (Rule 7),
-  so it reads the catalog per request; a preview never serves visitors.
+- **Live catalog reads happen at build time only.** For a live (production)
+  build, a site reads the Bonafide catalog and collection endpoints while it
+  builds, to prerender static pages. Those pages stay fresh by rebuilding:
+  Hookdeck Outpost delivers a `digest` of `product.changed`,
+  `product-collection.changed` and `club.changed` events and triggers the
+  rebuild. Editorial content rebuilds the same way from the Sanity publish
+  webhook (`PLAYBOOK.md` §5).
+- **No Store API calls during live page rendering; preview builds read on
+  demand.** Production pages are prerendered static HTML, so visitor page
+  requests never call the Store API server-side. That keeps TTFB low and
+  removes the runtime blast radius when the Store API is slow or down: a slow
+  or failed catalog read can fail a build (Rule 5), never a visitor's request.
+  Reading the *public Store config* (publishable key / base URL) server-side to
+  hand to a client island is fine — that is not a network call. Preview builds
+  (staging, local dev) render pages on demand (Rule 7) and are explicitly
+  allowed to read the public catalog per request; a preview never serves
+  visitors.
 - **Live commerce state is client-side.** The build-time catalog is a snapshot.
   Current price, live stock and availability, member entitlements, the cart and
   checkout are read by `@bonafide/store-kit` islands after hydration, from the
@@ -61,29 +65,38 @@ Concretely:
   optional; a required one follows Rule 5.
 - **Never duplicate catalog truth in the CMS.** Once a site adopts Bonafide-driven
   catalog metadata, the fields listed above leave the CMS rather than being
-  copied from it. An optional Sanity overlay holds editorial fields only, and is
-  joined to the catalog by the Bonafide product slug. A site that has not adopted
-  keeps its catalog descriptors in the CMS under the same one-owner rule.
+  copied from it. A Sanity wine record is no longer required for a product to
+  exist on the site or in the Wine-Searcher feed: an optional Sanity overlay
+  holds editorial fields only, and is joined to the catalog by the Bonafide
+  product slug. A site that has not adopted keeps its catalog descriptors in
+  the CMS under the same one-owner rule.
 
 **The one exception: the Wine-Searcher datafeed.** A site may serve a
 Wine-Searcher feed (`/winesearcher-feed.txt`) that reads the Store API
-server-side, because the feed's prices must be live and only the platform owns
-them. The exception covers that one route and nothing else. No page, sitemap or
-other endpoint may use it as a precedent; a new case needs a new, named exception
-here. Within the route:
+server-side at request time, because the feed's prices must be live and only
+the platform owns them. The exception covers that one non-`/api` route and
+nothing else. No live page, sitemap or other endpoint may use it as a precedent;
+a new case needs a new, named exception here. Within the route:
 
-- **One owner per field still holds.** The CMS owns what is listed and how it
-  is described (name, vintage, product-page URL, image, join key). The Store API
-  owns SKU, price, unit size, stock and availability. Nothing falls back across
-  sources.
+- **One owner per field still holds (conditional on catalog adoption).**
+  - *Sites adopting Bonafide catalog metadata:* the Storefront API owns which
+    wines are listed and all catalog fields (name, vintage, bottle image,
+    product slug for the product-page URL, SKU, price, unit size, stock and
+    availability). No Sanity wine record is required, and catalog metadata is
+    never duplicated in Sanity.
+  - *Sites not yet on Bonafide catalog metadata:* the CMS owns what is listed
+    and how it is described (name, vintage, product-page URL, image, join key),
+    and the Store API owns SKU, price, unit size, stock and availability.
+  Nothing falls back across sources.
 - **On demand, never prerendered**, so a crawl never gets a stale price.
 - **Public reads only**: the publishable key, sent with the site's own origin.
   No secret or customer-scoped call.
 - **List purchasable wines only.** A variation goes in only when anonymous
   `/availability` reports it `purchasable`.
-- **Fail fast, never partial.** If a Store API read fails, or a CMS wine's join
-  key has no product, the route answers `503`. An empty or partial feed would
-  remove the winery's listings (Rule 5).
+- **Fail fast, never partial.** If a Store API read fails or is incomplete (or,
+  on a site with CMS-owned wine records, a CMS wine's join key has no matching
+  product), the route answers `503`. An empty or partial feed would remove the
+  winery's listings (Rule 5).
 
 ## 2. No CMS-masking fallbacks
 
@@ -197,16 +210,20 @@ which may point local dev at `production`. The `sanity` CLI's default dataset is
 ## 7. Static and dynamic render the same
 
 A page must render identically prerendered (a live build) and on demand (a preview
-build, where Studio Presentation needs every edit visible on the next request).
+build, where Studio Presentation needs every editorial edit — and, where adopted,
+public Storefront catalog updates — visible on the next request).
 
 - **No request-scoped data in a prerenderable page or component.** Use only
   `Astro.url.pathname` and `.search`, never the origin, host, `Astro.request`,
   cookies, client address or `locals`: prerendered, `Astro.url` is the configured
   `site` URL; on demand it is the origin that was requested (a canonical built
-  from it pointed staging at staging). Request-scoped work belongs in `/api/*`
-  routes (`prerender = false`) and client islands.
+  from it pointed staging at staging). Preview on-demand reads of Sanity or the
+  public Storefront catalog (Rule 1) are allowed because they depend only on
+  public config and route params, never request-scoped state. Request-scoped
+  work belongs in `/api/*` routes (`prerender = false`) and client islands.
 - **A page with `getStaticPaths` also resolves its own params on demand**, since
-  Astro never calls it for an on-demand request.
+  Astro never calls it for an on-demand request — whether those params come from
+  Sanity or from the Bonafide catalog in a preview build.
 - **Secrets are read at runtime** (`getSecret` from `astro:env/server`), never
   through `import.meta.env`, which Vite inlines into the bundle that on-demand
   pages ship in.

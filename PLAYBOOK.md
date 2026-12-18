@@ -13,11 +13,17 @@ per-product lens) and designed to scale to the next 10–20 wineries.
 
 Every site is: **Astro 7 + @bonafide/store-kit + Sanity + Tailwind 4,
 deployed as a Cloudflare Worker** (`@astrojs/cloudflare` 14). Live builds are
-**static** (every page prerendered; a Sanity publish triggers a rebuild); preview
-builds (staging, local dev) render **on demand** so Studio Presentation is live.
-Only the `/api/*` routes are always on demand. The site talks to the platform's
-public Storefront API (`/api/public/v1`) from the browser, with hosted-checkout
-handoff. Older sites may still be Astro 6 SSR; `docs/site-migration.md` ("Catching an older site up") is the path.
+**static** (every page prerendered; a Sanity publish — and, where adopted, a
+Hookdeck Outpost catalog/club digest — triggers a rebuild); preview builds
+(staging, local dev) render **on demand** so Studio Presentation is live. Only
+`/api/*` routes and the optional Wine-Searcher feed (`/winesearcher-feed.txt`,
+`RULES.md` Rule 1) are always on demand. Live commerce state (prices,
+availability, entitlements, cart) talks to the platform's public Storefront API
+(`/api/public/v1`) from the browser, with hosted-checkout handoff; sites
+adopting Bonafide catalog metadata also read `/api/public/v1` server-side at
+build time for live builds and on demand in preview builds (and live on demand
+only for `/winesearcher-feed.txt`). Older sites may still be Astro 6 SSR;
+`docs/site-migration.md` ("Catching an older site up") is the path.
 
 ---
 
@@ -61,10 +67,13 @@ status (`site-delta`, `working-plan`, `exploration`, `archive`). Follow
    key (`pgpk_live_…`, allowed origins = every marketing-site origin: production
    `www`, staging, `*.workers.dev` fallbacks, local dev). Server-rendered data
    comes from one source per domain (RULES.md Rule 1): Sanity for editorial, and,
-   once a site adopts it, the Storefront API read at build time for catalog
-   metadata. No page reads the Storefront API at request time. Commerce islands
-   read the storefront with the publishable key. That is the only key a site
-   holds: customer sign-in is the store's (§3), so a new site has no secret key, no auth Worker secret and no
+   once a site adopts it, the Storefront API for catalog metadata — read at build
+   time for live builds, and on demand in preview builds (staging, local dev). No
+   live page reads the Storefront API at request time (the only live on-demand
+   Storefront API route is the optional Wine-Searcher feed in Rule 1). Commerce
+   islands read the storefront from the browser with the publishable key. That is
+   the only key a site holds: customer sign-in is the store's (§3), so a new site
+   has no secret key, no auth Worker secret and no
    `/api/auth/*` or `/api/store/*` route. Put the store domain on the winery's
    own registrable domain (`store.example.com` beside `www.example.com`), or no
    page ever sees a customer signed in. Until the publishable key exists, local
@@ -255,8 +264,13 @@ RULES.md Rule 5 is the invariant; this is what the reference site does about it:
       `buildBookingUrl` (`@bonafide/store-kit/links`), never a hand-built
       store URL; club and experience slugs are CMS content. The same builders
       produce legacy-URL redirect targets
-- [ ] Sanity `wine.storefrontProductSlug` matches the platform product slug
-      for every purchasable wine
+- [ ] Product slug join matches the platform catalog (conditional on catalog
+      adoption, `RULES.md` Rule 1): on sites adopting Bonafide catalog metadata,
+      no Sanity wine record is required, and any optional Sanity editorial
+      overlay's `storefrontProductSlug` matches its platform product slug; on
+      sites still keeping catalog descriptors in Sanity, every purchasable
+      wine's Sanity `wine.storefrontProductSlug` matches the platform product
+      slug
 - [ ] Required `PUBLIC_PG_*`, Sanity, and active provider env verified before deploy
 
 ## 5. Deploy
