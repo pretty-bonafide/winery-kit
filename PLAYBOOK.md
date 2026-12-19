@@ -230,6 +230,35 @@ RULES.md Rule 5 is the invariant; this is what the reference site does about it:
   a problem block in a preview build and throws in a production build
   (reference site: `src/lib/problems.ts`, `src/lib/content/route.ts`).
 
+### Read the Bonafide catalog
+
+For sites adopting catalog metadata, use `@bonafide/store-kit/catalog` in
+server code. Give it the configured v1 root and the **publishable key plus
+the site's allowlisted Origin** for each environment (Rule 1). Never take
+Origin, cookies, session or credentials from the viewer (Rule 7).
+
+```ts
+import { createCatalogReader } from '@bonafide/store-kit/catalog'
+
+const catalog = createCatalogReader({ baseUrl, publishableKey, origin })
+const home = await catalog.getCollection('site-home')
+if (!home?.products.length) throw new Error('Missing or empty site-home collection')
+```
+
+Run this during live prerendering only. Abort the deploy on errors or
+incomplete required content. Preview routes can run the same loader on demand
+with request-independent config and runtime secrets. Catch failures there
+and render a visible problem with HTTP 503. Never serve a partial catalog.
+Keep collection order and unlisted members. Refresh purchase state in the
+client island.
+
+The API also accepts a server-only Bearer secret without Origin. In
+`wine-turbo/apps/customer-site/server/public-api`, `auth.ts` bypasses the
+Origin check for that strategy and never falls back on invalid credentials.
+The four catalog handlers in `router.ts` use anonymous context either way.
+A secret adds no catalog fields or customer data. Keep sites on the
+publishable path above.
+
 ## 4. Commerce integration checklist
 
 - [ ] PDP renders from `usePurchasePanel` view model — all states for the lens

@@ -24,6 +24,47 @@ Install it **once** per app. The cart (`cartStore`) and the sign-in
 (`customerSessionStore`) are one store per page; two copies of this package on a
 page mean two carts.
 
+## Build-time catalog
+
+Import `createCatalogReader`, `getWineDisplayName` and `formatWineVintage`
+from `@bonafide/store-kit/catalog`. Use the reader at build time for live
+pages and on demand for preview routes, with viewer-independent config.
+
+```ts
+import { createCatalogReader } from '@bonafide/store-kit/catalog'
+
+const reader = createCatalogReader({ baseUrl, publishableKey, origin })
+const products = await reader.listProducts()
+const collections = await reader.listCollections()
+const wine = await reader.getProduct('2022-syrah')
+const home = await reader.getCollection('site-home')
+```
+
+Use the full API root ending in `/api/public/v1` and an allowlisted site
+origin. Dedicated server integrations can supply `{ baseUrl, secretKey }`
+for the same anonymous reads. Never bundle a secret into a site.
+Detail reads return null on 404. Other failures throw `BonafideCatalogError`
+with URL, HTTP status (null for transport failures) and retryability.
+Override `fetch`, `timeoutMs` (10,000 per attempt) or `retries` (two by
+default, zero to five) as needed. Only network failures and 5xx retry.
+
+For conditional reads pass `{ etag: null }` as the last argument on the
+first call. Save the returned `data` and `etag` together per site and URL.
+Pass `{ etag }` next time and reuse saved data when `notModified` is true.
+Without options the methods return data directly.
+
+Types `PublicProduct`, `PublicCollectionSummary` and `PublicCollectionDetail`
+come from the Zod schemas in `src/catalog/schemas.ts`. When updating v1,
+compare each GET 200 schema in `wine-turbo/docs/api/public-v1.openapi.json`
+(baseline `9b5e8a784b`) against those schemas and update the test fixtures
+together. Lists and members carry `kind` and `issues`, detail carries
+`purchase`. Collection detail derives its count from all returned members.
+Plain tasting and fermentation notes, `wineName` and `vintageKind` are
+optional compatibility fields. For wines, `getWineDisplayName` prefers
+an explicit wine name and otherwise removes a matching year prefix. It leaves
+other product names unchanged. `formatWineVintage` shows `Non-vintage` for
+non-vintage wines.
+
 ## Configuration
 
 Nothing reads environment variables. Pass your store's public API to whatever
