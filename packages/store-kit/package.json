@@ -30,6 +30,10 @@
       "types": "./dist/customer-auth/index.d.ts",
       "default": "./dist/customer-auth/index.js"
     },
+    "./catalog": {
+      "types": "./dist/catalog/index.d.ts",
+      "default": "./dist/catalog/index.js"
+    },
     "./cart": {
       "types": "./dist/cart/index.d.ts",
       "default": "./dist/cart/index.js"
