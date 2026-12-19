@@ -98,7 +98,8 @@ export function createCatalogReader(config: CatalogConfig) {
           headers,
           signal,
           credentials: 'omit',
-          redirect: 'error',
+          // Workers supports manual redirects. Never forward catalog keys to another URL.
+          redirect: 'manual',
         });
         const { status } = response;
         const etag = response.headers.get('etag');
@@ -165,14 +166,16 @@ export function createCatalogReader(config: CatalogConfig) {
 
 type Vintage = Pick<PublicProduct, 'vintage' | 'vintageKind'>;
 export function formatWineVintage({ vintage, vintageKind }: Vintage): string {
-  return vintageKind === 'non_vintage' ? 'NV' : vintage == null ? '' : String(vintage);
+  return vintageKind === 'non_vintage' ? 'Non-vintage' : vintage == null ? '' : String(vintage);
 }
 export function getWineDisplayName({
+  category,
   wineName,
   name,
   vintage,
   vintageKind,
-}: Vintage & Pick<PublicProduct, 'wineName' | 'name'>): string {
+}: Vintage & Pick<PublicProduct, 'category' | 'wineName' | 'name'>): string {
+  if (category !== 'wine') return name;
   if (wineName?.trim()) return wineName.trim();
   const full = name.trim();
   if (vintageKind === 'non_vintage' || vintage == null) return full;

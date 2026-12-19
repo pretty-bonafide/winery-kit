@@ -77,6 +77,7 @@ it('reads both product shapes with site config only', async () => {
     `${baseUrl}/products/syrah`,
   ]);
   const init = fetch.mock.calls[0][1];
+  expect(init?.redirect).toBe('manual');
   expect(init?.credentials).toBe('omit');
   expect(Object.fromEntries(new Headers(init?.headers))).toEqual({
     'x-publishable-key': 'pk',
@@ -132,7 +133,7 @@ it('recovers after transient failures', async () => {
   expect(await reader.listCollections()).toEqual([]);
   expect(fetch).toHaveBeenCalledTimes(3);
 });
-it.each([401, 403, 429, 503])('bounds retries for HTTP %s', async (status) => {
+it.each([302, 401, 403, 429, 503])('bounds retries for HTTP %s', async (status) => {
   const { fetch } = setup();
   fetch.mockImplementation(async () => new Response(null, { status }));
   const reader = createCatalogReader({ ...config, fetch, retries: 1 });
@@ -171,5 +172,10 @@ it('uses the explicit wine name or removes only an exact year token', () => {
   expect(formatWineVintage(common)).toBe('2022');
   expect(formatWineVintage({ ...common, vintageKind: 'year' })).toBe('2022');
   expect(formatWineVintage({ vintage: null })).toBe('');
-  expect(formatWineVintage({ ...common, vintageKind: 'non_vintage' })).toBe('NV');
+  expect(formatWineVintage({ ...common, vintageKind: 'non_vintage' })).toBe('Non-vintage');
+});
+
+it('keeps the leading year on non-wine products', () => {
+  const name = '2022 Harvest Shirt';
+  expect(getWineDisplayName({ ...common, category: 'merchandise', name })).toBe(name);
 });

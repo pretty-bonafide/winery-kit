@@ -60,8 +60,10 @@ compare each GET 200 schema in `wine-turbo/docs/api/public-v1.openapi.json`
 together. Lists and members carry `kind` and `issues`, detail carries
 `purchase`. Collection detail derives its count from all returned members.
 Plain tasting and fermentation notes, `wineName` and `vintageKind` are
-optional compatibility fields. Display helpers prefer an explicit wine name,
-otherwise remove a matching year prefix, and show NV for non-vintage wines.
+optional compatibility fields. For wines, `getWineDisplayName` prefers
+an explicit wine name and otherwise removes a matching year prefix. It leaves
+other product names unchanged. `formatWineVintage` shows `Non-vintage` for
+non-vintage wines.
 
 ## Configuration
 
