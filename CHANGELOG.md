@@ -9,6 +9,22 @@ changed and what a site must do to take it: **must** (it will not compile, or it
 breaks), **notice** (it behaves differently with no code change) and **may**
 (opt-in).
 
+## 0.18.0
+
+Sites can now read storefront clubs at build time for live pages and on
+demand for previews. Existing sites need no code changes.
+
+- **must:** set both dependencies to `^0.18.0` (`"@bonafide/store-kit":
+  "^0.18.0"`, `"@bonafide/store-ui": "^0.18.0"`).
+- **may:** use `listClubs()` and `getClub(slug)` on the reader returned by
+  `createCatalogReader` from `@bonafide/store-kit/catalog`. The same entry
+  point exports `PublicClub`, `PublicClubType`, `PublicClubReleaseCadence`
+  and `PublicClubBenefitLine`.
+- **notice:** include `club.changed` in the rebuild digest for club pages.
+  Changes to the default storefront or site domains do not yet emit this
+  event (WINE-7574). When the default storefront changes, manually rebuild
+  club pages for both the old and new default storefronts.
+
 ## 0.17.0
 
 Sites can now read products and collections from Bonafide at build time for
