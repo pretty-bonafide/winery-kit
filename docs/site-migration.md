@@ -187,7 +187,7 @@ grep -rn "<brand>:cart-" src
 
 Sections 1–8 put a site on the kit. A site that already uses the kit but predates
 the reference site's practices (2026-10) can differ from it in how it is built,
-deployed, routed and tested. Work it as staged PRs, each deployable on its own. If merging
+deployed, routed and tested. Work it as reviewed stages, each deployable on its own. If merging
 to `main` deploys production, every stage must build and be safe for production,
 so safety goes first and anything that changes rendering goes later.
 
@@ -195,25 +195,24 @@ For each stage, diff the site against the reference-site files in the `PLAYBOOK.
 reference table and copy the file, not the idea. Site-specific differences go in
 the site's own docs (`docs/README.md`, `docs/ci.md`), not in the kit docs.
 
-1. **Safety.** CI on PRs to `main` with one aggregate required check, `CI passed`,
-   plus a ruleset that requires it. Production deploy gated behind CI, a
-   `production` environment and a concurrency group. Sanity token out of the
+1. **Safety.** Review each branch and run the local gate before merging.
+   Keep the Sanity token out of the
    bundle (`getSecret`, a Worker secret). Seeds refuse any dataset but `development`
    (dry run by default); migrations require an explicit `--dataset` and, for
    `production`, `--allow-production`; `sanity.cli.ts` defaults to `development`
    (RULES.md Rule 6). Session
    auth only, with `PRIVATE_PG_SECRET` as a runtime Worker secret checked before
    deploy, and the login prefetch guard (`PLAYBOOK.md` §4). Public storefront config in
-   repository variables, not in workflows. A build-first `deploy:staging` script
-   (`CLOUDFLARE_ENV=staging pnpm build && wrangler deploy --config dist/server/wrangler.json`,
-   with the account id set in the script), replacing any `deploy` that skips the build.
-   Production deploys only through the workflow: no `package.json` script deploys
-   production from a laptop.
-2. **Pipeline.** Staging deploys from `main` after CI and production after
-   staging (`workflow_call`), `CLOUDFLARE_ENV` on the build step only, the
-   worker-config check, the post-deploy smoke, a Storybook deploy, Dependabot,
-   CODEOWNERS, a PR template, and a `docs/ci.md` (`PLAYBOOK.md` §5). A pinned
-   top-level `account_id` must move to the workflow `env`.
+   Workers Builds variables scoped to the target. Keep production releases
+   in Workers Builds and check the generated config before deployment.
+2. **Pipeline.** Compare every GitHub branch and tag with Pretty Good - Prod
+   Artifacts `default/<site>`. Preserve unique work and verify the approved
+   `artifacts-prod/main` commit. Check the Workers Builds source for each
+   environment, run smoke tests after deployment and record the process in
+   `docs/ci.md` (`PLAYBOOK.md` §5). Move Studio and schema deployment to the
+   Sanity CLI. Replace any mirror CI, dependency updates, scheduled jobs,
+   preview and Storybook deployments before requesting owner approval to
+   retire the exact repository. Keep existing automation until verified.
 3. **Edge and URLs.** `www` canonical host with the apex redirected by a zone
    rule, canonical from `Astro.site` plus the pathname, `trailingSlash: 'never'`
    with `html_handling: "drop-trailing-slash"`, `robots.txt`, security headers,
@@ -226,7 +225,7 @@ the site's own docs (`docs/README.md`, `docs/ci.md`), not in the kit docs.
    builds render every route on demand and live builds prerender; no per-request
    preview override (a prerendered page cannot read the query); dynamic pages
    resolve their own params on demand; the problem/route boundary; the empty-page
-   guard; the Sanity publish webhook and `content-rebuild.yml`; the parity test.
+   guard; the Sanity publish webhook to the Workers Builds Deploy Hook; the parity test.
 6. **Tests.** The Playwright contract project in both preview modes, axe a11y
    (report-only), published-routes integrity and loader fail-fast tests
    (`PLAYBOOK.md` §6).
@@ -235,4 +234,4 @@ the site's own docs (`docs/README.md`, `docs/ci.md`), not in the kit docs.
    `buildClubJoinUrl` and `buildBookingUrl`.
 
 Verify each stage with `pnpm build`, `pnpm test`, `pnpm test:stories` and
-`pnpm check`, and add the stage's checks to CI in the same PR.
+`pnpm check`, and add the stage's checks to the local gate in the same change.

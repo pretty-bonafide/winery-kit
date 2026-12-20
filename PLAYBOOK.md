@@ -117,9 +117,9 @@ deleted once applied.
 
 ## 3. Scaffold the site repo
 
-Fork the existing site repo closest to the lens, and take the workflows, build
-config and tests from the reference site (see "Current reference practices"
-below), which is ahead of the others on all three. Then:
+Start from the closest site and adapt the reference build config and tests.
+Create the site in Cloudflare Artifacts under Pretty Good - Prod, namespace
+`default`. Leave out mirror workflows and check the targets of copied scripts.
 
 1. Rebrand identifiers: package name, worker names in `wrangler.json`,
    `src/lib/site.ts` (`SITE_ORIGIN`, `EXTERNAL_STORE_ORIGIN`, `ROUTES`),
@@ -309,19 +309,18 @@ publishable path above.
 
 ## 5. Deploy
 
-The reference site's pipeline is the pattern; its `docs/ci.md` is the runbook and
-the workflow files are the source of truth. Paths in this section are relative to
-that site's checkout.
+For migrated sites the canonical repository is **Pretty Good - Prod →
+Cloudflare Artifacts → `default/<site>`** (remote `artifacts-prod`). Record its
+URL, Worker names, accounts, branch and build commands in the site's
+`docs/ci.md`. Site releases need no GitHub mirror. The kit itself still uses
+GitHub Actions for releases (see [Releasing](docs/releasing.md)).
 
 **Accounts and config**
 
-- **The winery owns a Cloudflare account** and every Worker (production, staging,
-  Storybook) lives on it. The account id is pinned in each deploy job's `env`, and
-  **nowhere in `wrangler.json`**: the adapter copies a top-level `account_id` into
-  the generated `dist/server/wrangler.json`, where it overrides the account the
-  deploy step targets. One API token for that account, as a **repository** secret;
-  an environment secret of the same name would silently take over production
-  deploys.
+- Verify the target account for each build and deploy. Some sites still have
+  separate staging or winery accounts. Keep `account_id` out of the top-level
+  Wrangler config because the adapter copies it into the generated config,
+  overriding the deploy target.
 - `wrangler.json`: top level is production, `env.staging` is
   `<brand>-marketing-staging` with its own `routes` and `vars`
   (`PREVIEW_MODE_DEFAULT`, dataset); `nodejs_compat`; `observability`;
@@ -334,7 +333,7 @@ that site's checkout.
   ignored. Set `CLOUDFLARE_ENV=staging` on the **build step only**: left set for
   `wrangler deploy`, wrangler applies the environment a second time and deploys
   `<brand>-marketing-staging-staging`.
-- **`.github/scripts/check-worker-config.mjs`** runs after every build, in CI and
+- **`.github/scripts/check-worker-config.mjs`** runs after every build, locally and
   in the deploys, and fails when the generated config has the wrong Worker name
   (a staging build without `CLOUDFLARE_ENV` would deploy over production), a
   pinned `account_id`, an unexpected `SANITY_DATASET` or `PREVIEW_MODE_DEFAULT`
@@ -348,10 +347,8 @@ that site's checkout.
   flag once (`src/lib/build-preview.ts`, `src/lib/preview-flag.ts`). Keep both
   until the adapter has a supported option.
 - **Public storefront config** (`PUBLIC_PG_STOREFRONT_API_URL`,
-  `PUBLIC_PG_PUBLISHABLE_KEY`, `PUBLIC_STORE_ORIGIN`) lives in repository
-  variables, never hardcoded in a workflow; production-only values sit on the
-  `production` environment (`PRODUCTION_PUBLIC_*`) so a missing one fails the run
-  instead of inheriting staging's.
+  `PUBLIC_PG_PUBLISHABLE_KEY`, `PUBLIC_STORE_ORIGIN`) belongs in the build
+  variables for each target. Fail if production values are missing.
 - **Datasets** are a per-site decision. The reference site reads `production` in
   staging and production alike and preview on/off is the only difference
   (drafts + stega vs published); `development` is the seeded fixture the test gate
@@ -359,45 +356,27 @@ that site's checkout.
   (`sanity dataset export production t.tar.gz && sanity dataset import t.tar.gz development`;
   `dataset copy` needs a paid feature).
 
-**Pipeline** (`.github/workflows/`)
+**Review and release**
 
-1. **`ci.yml`** on PRs to `main` and pushes to other branches, and called by the
-   staging deploy. One aggregate check, **`CI passed`**, is the only required
-   check (a `main` ruleset: PR required, linear history, squash or rebase only,
-   branch up to date). A `Detect changes` job skips the heavy jobs for
-   markdown-only PRs, which still report as passing. Jobs: lint (Biome + Knip),
-   `pnpm typegen` with a failure if the committed `sanity.types.ts` is stale,
-   `astro check`, unit and story tests; Storybook build; production build (no
-   Sanity token); staging build (`CLOUDFLARE_ENV=staging`); Playwright contract in
-   both preview modes (§6). Each build job starts with a **Require configuration**
-   step that names any missing secret or variable in seconds, then runs the shared
-   composite action
-   `pretty-bonafide/winery-kit/.github/actions/setup-winery-site@main`.
-2. **`deploy-staging.yml`** on push to `main`: re-runs `ci.yml` as a reusable
-   workflow, then deploys the staging site Worker and the Storybook Worker in
-   parallel, then runs the **post-deploy smoke**. Deploys queue and are never
-   cancelled mid-flight (`cancel-in-progress: false`, per job).
-3. **Production follows staging.** On a push to `main` only, job `production`
-   (`needs: site`) calls **`deploy-production.yml`**, so a merge ships only after
-   CI, the staging deploy and the staging smoke passed. A protected `production`
-   GitHub environment and guard checks in the deploy workflow restrict what can
-   ship. There is deliberately no `package.json` script for a production deploy.
-4. **`content-rebuild.yml`**: live builds are prerendered, so a Sanity publish
-   reaches the live site only through a rebuild. A Sanity webhook on the
-   `production` dataset (published documents only; no drafts, versions or asset
-   documents) sends a GitHub `repository_dispatch` of type `sanity-publish`, which
-   rebuilds staging (`content-only`: skips CI and Storybook) and production in
-   parallel.
-   A site that reads the catalog at build time also rebuilds on the Hookdeck
-   Outpost `digest` of `product.changed`, `product-collection.changed` and
-   `club.changed` (RULES.md Rule 1).
-
-   Changes to an organization's default storefront or site domains do
-   not yet emit `club.changed` (WINE-7574). When the default storefront
-   changes, manually rebuild the club pages for both the old and new
-   default storefronts.
-5. **Storybook** deploys on `main` after CI as its own Worker on
-   `storybook.<domain>`, in its own `storybook` environment.
+1. Review the branch and run §6 locally before merging. Verify the approved
+   commit fast-forwards the current `artifacts-prod/main`. Treat a push to
+   `main` as a production release. Inspect `pnpm push:artifacts` first because
+   some helpers also publish to another account or skip Prod if its remote
+   is missing.
+2. In Cloudflare Workers Builds verify the provider (`cloudflare_artifacts`),
+   account, repository and branch for each target. Use the site's build and
+   deploy scripts, check the generated Worker config and smoke test each
+   deployed origin. Separate triggers can run in parallel. Confirm staging
+   ordering explicitly if production depends on it.
+3. For prerendered sites, send published Sanity changes on the production
+   dataset to the appropriate Workers Builds Deploy Hook. Exclude drafts,
+   versions and assets. Keep the hook URL secret. For build-time catalogs,
+   route the Hookdeck Outpost digest of `product.changed`,
+   `product-collection.changed` and `club.changed` to a rebuild too (Rule 1).
+   Default storefront and site domain changes do not yet emit `club.changed`
+   (WINE-7574). Rebuild both old and new default storefront club pages manually.
+4. Document separate Studio, Storybook, preview and scheduled builds where
+   applicable. Replace any mirror-only jobs before retiring a mirror.
 
 **Runtime secrets, headers, smoke**
 
@@ -431,17 +410,17 @@ that site's checkout.
   redirect hop. Redirects are not followed; failed probes retry (rollout lag).
   Staging renders on demand, so a page that throws on its content surfaces here as
   a 500. The deployed origin comes from `scripts/deployed-origin.ts`, not from a
-  string in the workflow.
+  hardcoded string.
 - **Route mode (optional, for a zone that is not yet on the winery's account).**
   The reference site builds with an explicit `WORKER_ROUTE_ENABLED` (no default) that selects
-  workers.dev or the Custom Domain, set from repository variables
+  workers.dev or the Custom Domain, set from build variables
   (`STAGING_ROUTE_ENABLED`, `PRODUCTION_ROUTE_ENABLED`): `src/lib/worker-routing.ts`,
   `.github/scripts/route-mode.mjs`. It is not skippable after cutover: the
   integration always parses it (`parseRouteEnabled` throws when it is unset), the
-  build and deploy workflows resolve it, and `check-worker-config.mjs` requires
+  build and deploy scripts resolve it, and `check-worker-config.mjs` requires
   `--route-enabled`. So after cutover **keep it explicitly `true`**. A new site that
   starts with its zone already on the account can instead leave the integration out
-  and remove its workflow steps and the checker's flag together, never one of them.
+  and remove its build steps and the checker's flag together, never one of them.
 
 Deploy the Studio separately (`pnpm sanity:deploy`), and after any schema change
 `npx sanity schema deploy` as well (§2).
@@ -452,7 +431,7 @@ Deploy the Studio separately (`pnpm sanity:deploy`), and after any schema change
 pnpm test && pnpm check && pnpm build && pnpm test:stories
 ```
 
-(`pnpm check` is Biome plus Knip.) CI runs the same, plus the suites below.
+(`pnpm check` is Biome plus Knip.) Run the suites below locally before release.
 
 For docs or shared storefront-contract changes, also run:
 
@@ -461,7 +440,7 @@ cd ../winery-kit && pnpm docs:check
 ```
 
 - **Contract** (`pnpm test:contract`): a Playwright project with no browser, run
-  in CI against `astro preview` over a fresh build, **once per preview mode** (live
+  against `astro preview` over a fresh build, **once per preview mode** (live
   and preview) on the seeded fixture dataset. Asserts: every sitemap URL answers
   200 HTML; title, canonical and Open Graph; one `<h1>`; no problem block in a live
   build; every internal link and fragment resolves with no hop; one URL form (each
@@ -490,9 +469,9 @@ cd ../winery-kit && pnpm docs:check
   on macOS and Linux portability is unproven (`visual-linux.yml` is non-blocking).
 - **Golden re-capture policy** (reference site: `tests/visual/README.md`): a golden changes
   only for a visual change decided *before* the run, never to make a run pass. The
-  change is its own PR, titled `visual: …`, replacing only the goldens that
+  change is its own change for review, titled `visual: …`, replacing only the goldens that
   change, with before/after images, the gate green in both configurations, and
-  reviewed and merged by the maintainer; an agent opens the PR and stops.
+  reviewed and merged by the maintainer; an agent submits it for review and stops.
 
 Then a browser pass: home, wines index, one single-format PDP, one
 multi-format PDP, add to cart → sidebar → checkout handoff, sign-in
@@ -546,7 +525,7 @@ to its checkout.
 | Practice | Where |
 |---|---|
 | Rules, as the site applies them (YAGNI, fail fast, one owner per field, environments, parity) | `CLAUDE.md` |
-| CI gate, deploy pipeline, secrets, environments, ruleset, content rebuild, cutover | `docs/ci.md`, `.github/workflows/*.yml` |
+| Local checks, deployment, content rebuild, cutover | `docs/ci.md`, `package.json`, `scripts/` |
 | Worker-config, Worker-secret and route-mode checks | `.github/scripts/*.mjs` |
 | Live static / preview on-demand switch; empty-page guard; shell-env-wins | `astro.config.mjs`, `src/lib/build-preview.ts`, `src/lib/preview-flag.ts` |
 | Dynamic pages resolve their own params on demand | `src/lib/content/on-demand.ts` |
@@ -559,7 +538,6 @@ to its checkout.
 | URL policy, canonical, robots, redirects | `src/lib/site.ts`, `src/components/Head.astro`, `src/lib/robots.ts`, `src/lib/redirects.ts` |
 | Post-deploy smoke | `scripts/smoke.ts`, `scripts/deployed-origin.ts`, `tests/visual/smoke.ts` |
 | Contract, a11y and visual suites; golden policy | `playwright.config.ts`, `tests/visual/README.md` |
-| Dependabot (grouped, 1-day cooldown matching pnpm's `minimumReleaseAge`), CODEOWNERS, PR template | `.github/dependabot.yml`, `.github/CODEOWNERS`, `.github/pull_request_template.md` |
 
 ---
 

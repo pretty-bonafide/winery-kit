@@ -265,7 +265,9 @@ minimumReleaseAgeExclude:
 3. Run `pnpm install` and commit `package.json` with `pnpm-lock.yaml`.
 
 Never upgrade one package without the other: the peer range only accepts the
-matching release line. Dependabot can open both bumps as one PR by grouping
+matching release line. For an Artifacts site, review and test the paired update locally
+before releasing through Workers Builds. On sites still hosted on GitHub,
+Dependabot can open both bumps as one PR by grouping
 `@bonafide/*`:
 
 ```yaml
