@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-// Mirror the four GET 200 schemas in wine-turbo/docs/api/public-v1.openapi.json.
+// Mirror the catalog GET 200 schemas in wine-turbo/docs/api/public-v1.openapi.json.
 // Keep list-only fields and the detail purchase descriptor separate.
 
 const variation = z.object({
@@ -156,3 +156,23 @@ export const collectionDetailSchema = collectionSummarySchema
   .transform((value) => ({ ...value, productCount: value.products.length }));
 export type PublicCollectionSummary = z.infer<typeof collectionSummarySchema>;
 export type PublicCollectionDetail = z.infer<typeof collectionDetailSchema>;
+
+export const clubSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  slug: z.string(),
+  description: z.string().nullable(),
+  clubType: z.enum(['traditional', 'allocation']),
+  bottleCount: z.number().nullable(),
+  releaseCadence: z.enum(['monthly', 'quarterly', 'twice_yearly', 'yearly']).nullable(),
+  estimatedReleasePrice: z.int().nullable(),
+  benefitLines: z.array(z.object({ title: z.string(), description: z.string().nullable() })),
+  membershipTerms: z.string().nullable(),
+  membershipTermsHtml: z.string().nullable(),
+  customerCanEnroll: z.boolean(),
+  customerCanSkip: z.boolean(),
+});
+export type PublicClub = z.infer<typeof clubSchema>;
+export type PublicClubType = PublicClub['clubType'];
+export type PublicClubReleaseCadence = NonNullable<PublicClub['releaseCadence']>;
+export type PublicClubBenefitLine = PublicClub['benefitLines'][number];

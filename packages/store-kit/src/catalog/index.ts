@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  clubSchema,
   collectionDetailSchema,
   collectionSummarySchema,
   listedProductSchema,
@@ -7,7 +8,15 @@ import {
   productDetailSchema,
 } from './schemas.js';
 
-export type { PublicCollectionDetail, PublicCollectionSummary, PublicProduct } from './schemas.js';
+export type {
+  PublicClub,
+  PublicClubBenefitLine,
+  PublicClubReleaseCadence,
+  PublicClubType,
+  PublicCollectionDetail,
+  PublicCollectionSummary,
+  PublicProduct,
+} from './schemas.js';
 
 export type CatalogConfig = {
   /** Full API root ending in /api/public/v1. */
@@ -52,6 +61,8 @@ type Endpoint<Args extends string[], T> = {
 };
 
 export interface CatalogReader {
+  listClubs: Endpoint<[], z.infer<typeof clubSchema>[]>;
+  getClub: Endpoint<[slug: string], z.infer<typeof clubSchema> | null>;
   listProducts: Endpoint<[], z.infer<typeof listedProductSchema>[]>;
   getProduct: Endpoint<[slug: string], z.infer<typeof productDetailSchema> | null>;
   listCollections: Endpoint<[], z.infer<typeof collectionSummarySchema>[]>;
@@ -146,9 +157,16 @@ export function createCatalogReader(config: CatalogConfig) {
     const result = await read(path, schema, detail, options);
     return options || result.notModified ? result : result.data;
   }
+  const clubs = z.array(clubSchema);
   const products = z.array(listedProductSchema);
   const collections = z.array(collectionSummarySchema);
   return {
+    listClubs(options?: CatalogOptions) {
+      return resource('/clubs', clubs, false, options);
+    },
+    getClub(slug: string, options?: CatalogOptions) {
+      return resource(`/clubs/${slugPath(slug)}`, clubSchema, true, options);
+    },
     listProducts(options?: CatalogOptions) {
       return resource('/products', products, false, options);
     },

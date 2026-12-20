@@ -38,6 +38,8 @@ const products = await reader.listProducts()
 const collections = await reader.listCollections()
 const wine = await reader.getProduct('2022-syrah')
 const home = await reader.getCollection('site-home')
+const clubs = await reader.listClubs()
+const club = await reader.getClub('estate')
 ```
 
 Use the full API root ending in `/api/public/v1` and an allowlisted site
@@ -53,11 +55,23 @@ first call. Save the returned `data` and `etag` together per site and URL.
 Pass `{ etag }` next time and reuse saved data when `notModified` is true.
 Without options the methods return data directly.
 
+`listClubs()` returns active clubs for the key's storefront in name then ID
+order. Keep invitation-only clubs visible and show Join only when
+`customerCanEnroll` is true. `getClub(slug)` returns null for unknown,
+inactive, archived or other-site clubs. Rebuild on `club.changed` in the
+Hookdeck Outpost digest.
+
+Both methods use `PublicClub` (wine-turbo#16812 at `797e8b8163`). The
+catalog also exports `PublicClubType`, `PublicClubReleaseCadence` and
+`PublicClubBenefitLine`. Unset nullable fields are present as null.
+`estimatedReleasePrice` is a guide in integer cents. The actual price
+is determined at release.
+
 Types `PublicProduct`, `PublicCollectionSummary` and `PublicCollectionDetail`
 come from the Zod schemas in `src/catalog/schemas.ts`. When updating v1,
 compare each GET 200 schema in `wine-turbo/docs/api/public-v1.openapi.json`
 (baseline `9b5e8a784b`) against those schemas and update the test fixtures
-together. Lists and members carry `kind` and `issues`, detail carries
+together. Product lists and collection members carry `kind` and `issues`, detail carries
 `purchase`. Collection detail derives its count from all returned members.
 Plain tasting and fermentation notes, `wineName` and `vintageKind` are
 optional compatibility fields. For wines, `getWineDisplayName` prefers

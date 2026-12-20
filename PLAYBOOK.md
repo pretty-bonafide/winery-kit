@@ -252,10 +252,15 @@ and render a visible problem with HTTP 503. Never serve a partial catalog.
 Keep collection order and unlisted members. Refresh purchase state in the
 client island.
 
+For club pages, use `catalog.listClubs()` for the storefront directory and
+`catalog.getClub(slug)` for detail. Keep clubs visible when
+`customerCanEnroll` is false and omit the Join button. Include
+`club.changed` in the rebuild digest (§5).
+
 The API also accepts a server-only Bearer secret without Origin. In
 `wine-turbo/apps/customer-site/server/public-api`, `auth.ts` bypasses the
 Origin check for that strategy and never falls back on invalid credentials.
-The four catalog handlers in `router.ts` use anonymous context either way.
+The catalog handlers in `router.ts` use anonymous context either way.
 A secret adds no catalog fields or customer data. Keep sites on the
 publishable path above.
 
