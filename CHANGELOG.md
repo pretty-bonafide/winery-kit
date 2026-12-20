@@ -9,6 +9,17 @@ changed and what a site must do to take it: **must** (it will not compile, or it
 breaks), **notice** (it behaves differently with no code change) and **may**
 (opt-in).
 
+## 0.17.0
+
+Sites can now read products and collections from Bonafide at build time for
+live pages and on demand for previews. Existing sites need no code changes.
+
+- **must:** set both dependencies to `^0.17.0` (`"@bonafide/store-kit":
+  "^0.17.0"`, `"@bonafide/store-ui": "^0.17.0"`).
+- **may:** import `createCatalogReader` from `@bonafide/store-kit/catalog` to
+  list products and collections or look them up by slug. The same entry point
+  exports `getWineDisplayName` and `formatWineVintage` for display.
+
 ## 0.16.0
 
 The kit stops reading the store's `grant`. Its `name` is the entitlement's source
