@@ -59,6 +59,17 @@ wine-display helpers, etc.
 | `…/lib/money` | `@bonafide/store-kit/money` |
 | `…/components/cart/headless/CartItemsIndicator` | `@bonafide/store-kit/react` |
 
+When upgrading to a kit with club reads and a v1 API with club endpoints,
+replace site-local club fetchers with `createCatalogReader` from
+`@bonafide/store-kit/catalog` (see `PLAYBOOK.md` §3). Use `listClubs()` and
+`getClub(slug)` at build time for production and on demand for preview.
+Include `club.changed` in the Hookdeck Outpost rebuild digest.
+
+Changes to an organization's default storefront or site domains do
+not yet emit `club.changed` (WINE-7574). When the default storefront
+changes, manually rebuild the club pages for both the old and new
+default storefronts.
+
 ## 4. Site shims (imperative shell)
 
 **`src/lib/storefront-api/products.ts`** — keep page call-sites unchanged by

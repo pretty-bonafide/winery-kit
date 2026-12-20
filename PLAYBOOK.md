@@ -252,10 +252,15 @@ and render a visible problem with HTTP 503. Never serve a partial catalog.
 Keep collection order and unlisted members. Refresh purchase state in the
 client island.
 
+For club pages, use `catalog.listClubs()` for the storefront directory and
+`catalog.getClub(slug)` for detail. Keep clubs visible when
+`customerCanEnroll` is false and omit the Join button. Include
+`club.changed` in the rebuild digest (§5).
+
 The API also accepts a server-only Bearer secret without Origin. In
 `wine-turbo/apps/customer-site/server/public-api`, `auth.ts` bypasses the
 Origin check for that strategy and never falls back on invalid credentials.
-The four catalog handlers in `router.ts` use anonymous context either way.
+The catalog handlers in `router.ts` use anonymous context either way.
 A secret adds no catalog fields or customer data. Keep sites on the
 publishable path above.
 
@@ -386,6 +391,11 @@ that site's checkout.
    A site that reads the catalog at build time also rebuilds on the Hookdeck
    Outpost `digest` of `product.changed`, `product-collection.changed` and
    `club.changed` (RULES.md Rule 1).
+
+   Changes to an organization's default storefront or site domains do
+   not yet emit `club.changed` (WINE-7574). When the default storefront
+   changes, manually rebuild the club pages for both the old and new
+   default storefronts.
 5. **Storybook** deploys on `main` after CI as its own Worker on
    `storybook.<domain>`, in its own `storybook` environment.
 

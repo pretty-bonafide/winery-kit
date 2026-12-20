@@ -5,6 +5,7 @@ import {
   createCatalogReader,
   formatWineVintage,
   getWineDisplayName,
+  type PublicClub,
   type PublicProduct,
 } from './index.js';
 
@@ -178,4 +179,125 @@ it('uses the explicit wine name or removes only an exact year token', () => {
 it('keeps the leading year on non-wine products', () => {
   const name = '2022 Harvest Shirt';
   expect(getWineDisplayName({ ...common, category: 'merchandise', name })).toBe(name);
+});
+
+const club: PublicClub = {
+  id: '1',
+  name: 'Estate',
+  slug: 'estate',
+  description: 'Estate wines',
+  clubType: 'traditional',
+  bottleCount: 6,
+  releaseCadence: 'twice_yearly',
+  estimatedReleasePrice: 32000,
+  benefitLines: [{ title: 'Free tastings', description: null }],
+  membershipTerms: 'One year',
+  membershipTermsHtml: '<p>One year</p>',
+  customerCanEnroll: true,
+  customerCanSkip: false,
+};
+
+it('keeps invitation-only clubs and nullable fields in storefront order', async () => {
+  const { fetch, reader } = setup();
+  const clubs = [
+    club,
+    {
+      ...club,
+      id: '2',
+      name: 'Reserve',
+      slug: 'reserve',
+      clubType: 'allocation',
+      description: null,
+      bottleCount: null,
+      releaseCadence: null,
+      estimatedReleasePrice: null,
+      benefitLines: [],
+      membershipTerms: null,
+      membershipTermsHtml: null,
+      customerCanEnroll: false,
+      customerCanSkip: true,
+    },
+  ];
+  fetch.mockResolvedValueOnce(Response.json(clubs));
+  expect(await reader.listClubs()).toEqual(clubs);
+  const [url, init] = fetch.mock.calls[0];
+  expect(url).toBe(`${baseUrl}/clubs`);
+  expect(Object.fromEntries(new Headers(init?.headers))).toEqual({
+    'x-publishable-key': 'pk',
+    origin: config.origin,
+  });
+});
+
+it('encodes the club slug as one path segment and returns null on detail 404', async () => {
+  const { fetch, reader } = setup();
+  fetch
+    .mockResolvedValueOnce(Response.json(club))
+    .mockResolvedValueOnce(new Response(null, { status: 404 }));
+  expect(await reader.getClub('A/B #1')).toEqual(club);
+  expect(fetch.mock.calls[0][0]).toBe(`${baseUrl}/clubs/A%2FB%20%231`);
+  expect(await reader.getClub('missing')).toBeNull();
+});
+
+it.each(['list', 'detail'])('revalidates club %s reads', async (kind) => {
+  const { fetch, reader } = setup();
+  const etag = '"clubs"';
+  const data = kind === 'list' ? [club] : club;
+  const read = (etag: string | null) =>
+    kind === 'list' ? reader.listClubs({ etag }) : reader.getClub(club.slug, { etag });
+  fetch
+    .mockResolvedValueOnce(Response.json(data, { headers: { etag } }))
+    .mockResolvedValueOnce(new Response(null, { status: 304 }));
+  const first = await read(null);
+  expect(first).toEqual({ notModified: false, etag, data });
+  expect(await read(first.etag)).toEqual({ notModified: true, etag });
+  expect(new Headers(fetch.mock.calls[1][1]?.headers).get('if-none-match')).toBe(etag);
+});
+
+it('accepts an empty club list after network and server retries', async () => {
+  const { fetch, reader } = setup();
+  fetch
+    .mockRejectedValueOnce(new TypeError())
+    .mockResolvedValueOnce(new Response(null, { status: 502 }))
+    .mockResolvedValueOnce(Response.json([]));
+  expect(await reader.listClubs()).toEqual([]);
+  expect(fetch).toHaveBeenCalledTimes(3);
+});
+
+it.each([
+  302, 404, 200,
+])('rejects club list HTTP %s with an invalid body without retrying', async (status) => {
+  const { fetch, reader } = setup();
+  fetch.mockResolvedValueOnce(new Response('invalid', { status }));
+  await expect(reader.listClubs()).rejects.toMatchObject({
+    name: 'BonafideCatalogError',
+    status,
+    retryable: false,
+  });
+  expect(fetch.mock.calls[0][1]?.redirect).toBe('manual');
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it.each([403, 503])('bounds club detail retries for HTTP %s', async (status) => {
+  const { fetch } = setup();
+  const reader = createCatalogReader({ ...config, fetch, retries: 1 });
+  fetch.mockImplementation(async () => new Response(null, { status }));
+  await expect(reader.getClub(club.slug)).rejects.toMatchObject({
+    name: 'BonafideCatalogError',
+    status,
+    retryable: status === 503,
+  });
+  expect(fetch).toHaveBeenCalledTimes(status === 503 ? 2 : 1);
+});
+
+it.each([
+  { membershipTerms: undefined },
+  { benefitLines: [{ title: 'Tastings' }] },
+  { clubType: 'unknown' },
+  { releaseCadence: 'weekly' },
+  { estimatedReleasePrice: 1.5 },
+])('rejects invalid club fields %j', async (fields) => {
+  const { fetch, reader } = setup();
+  fetch.mockResolvedValueOnce(Response.json({ ...club, ...fields }));
+  await expect(reader.getClub(club.slug)).rejects.toBeInstanceOf(BonafideCatalogError);
+  expect(fetch).toHaveBeenCalledTimes(1);
 });
