@@ -61,7 +61,12 @@ order. Keep invitation-only clubs visible and show Join only when
 inactive, archived or other-site clubs. Rebuild on `club.changed` in the
 Hookdeck Outpost digest.
 
-Both methods use `PublicClub` (wine-turbo#16812 at `797e8b8163`). The
+Changes to an organization's default storefront or site domains do
+not yet emit `club.changed` (WINE-7574). When the default storefront
+changes, manually rebuild the club pages for both the old and new
+default storefronts.
+
+Both methods use `PublicClub` (wine-turbo#16812). The
 catalog also exports `PublicClubType`, `PublicClubReleaseCadence` and
 `PublicClubBenefitLine`. Unset nullable fields are present as null.
 `estimatedReleasePrice` is a guide in integer cents. The actual price

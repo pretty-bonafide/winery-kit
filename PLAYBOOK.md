@@ -391,6 +391,11 @@ that site's checkout.
    A site that reads the catalog at build time also rebuilds on the Hookdeck
    Outpost `digest` of `product.changed`, `product-collection.changed` and
    `club.changed` (RULES.md Rule 1).
+
+   Changes to an organization's default storefront or site domains do
+   not yet emit `club.changed` (WINE-7574). When the default storefront
+   changes, manually rebuild the club pages for both the old and new
+   default storefronts.
 5. **Storybook** deploys on `main` after CI as its own Worker on
    `storybook.<domain>`, in its own `storybook` environment.
 
