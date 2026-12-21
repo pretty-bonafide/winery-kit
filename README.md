@@ -38,8 +38,8 @@ Sites install the kit from npm:
 ```jsonc
 // package.json
 "dependencies": {
-  "@bonafide/store-kit": "^0.18.0",
-  "@bonafide/store-ui": "^0.18.0"
+  "@bonafide/store-kit": "^0.19.0",
+  "@bonafide/store-ui": "^0.19.0"
 }
 ```
 
