@@ -78,11 +78,18 @@ compare each GET 200 schema in `wine-turbo/docs/api/public-v1.openapi.json`
 (baseline `9b5e8a784b`) against those schemas and update the test fixtures
 together. Product lists and collection members carry `kind` and `issues`, detail carries
 `purchase`. Collection detail derives its count from all returned members.
-Plain tasting and fermentation notes, `wineName` and `vintageKind` are
-optional compatibility fields. For wines, `getWineDisplayName` prefers
-an explicit wine name and otherwise removes a matching year prefix. It leaves
-other product names unchanged. `formatWineVintage` shows `Non-vintage` for
-non-vintage wines.
+Plain tasting and fermentation notes remain optional compatibility fields.
+
+Parsed products always include `wineName: string | null` and
+`vintageKind: VintageKind | null`. The catalog exports `VintageKind` and
+`vintageKindSchema` for `year` and `non_vintage`. Both fields are null for
+packs, bundles, non-wine products and existing wines until A5 cleanup.
+Missing fields in older responses default to null.
+
+For wines, `getWineDisplayName` prefers the trimmed `wineName`, falling back
+to `name` with an exact matching year prefix removed. Other product names
+stay unchanged. `formatWineVintage` shows `Non-vintage` for `non_vintage`,
+otherwise the numeric vintage or an empty string when absent.
 
 ## Configuration
 

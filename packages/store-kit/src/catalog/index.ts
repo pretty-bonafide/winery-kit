@@ -6,6 +6,7 @@ import {
   listedProductSchema,
   type PublicProduct,
   productDetailSchema,
+  type VintageKind,
 } from './schemas.js';
 
 export type {
@@ -16,7 +17,9 @@ export type {
   PublicCollectionDetail,
   PublicCollectionSummary,
   PublicProduct,
+  VintageKind,
 } from './schemas.js';
+export { vintageKindSchema } from './schemas.js';
 
 export type CatalogConfig = {
   /** Full API root ending in /api/public/v1. */
@@ -182,7 +185,7 @@ export function createCatalogReader(config: CatalogConfig) {
   };
 }
 
-type Vintage = Pick<PublicProduct, 'vintage' | 'vintageKind'>;
+type Vintage = { vintage: number | null; vintageKind?: VintageKind | null | undefined };
 export function formatWineVintage({ vintage, vintageKind }: Vintage): string {
   return vintageKind === 'non_vintage' ? 'Non-vintage' : vintage == null ? '' : String(vintage);
 }
@@ -192,9 +195,11 @@ export function getWineDisplayName({
   name,
   vintage,
   vintageKind,
-}: Vintage & Pick<PublicProduct, 'category' | 'wineName' | 'name'>): string {
+}: Vintage &
+  Pick<PublicProduct, 'category' | 'name'> & { wineName?: string | null | undefined }): string {
   if (category !== 'wine') return name;
-  if (wineName?.trim()) return wineName.trim();
+  const canonical = wineName?.trim();
+  if (canonical) return canonical;
   const full = name.trim();
   if (vintageKind === 'non_vintage' || vintage == null) return full;
   const [first] = full.split(/\s+/, 1);

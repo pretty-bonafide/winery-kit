@@ -59,6 +59,12 @@ wine-display helpers, etc.
 | `…/lib/money` | `@bonafide/store-kit/money` |
 | `…/components/cart/headless/CartItemsIndicator` | `@bonafide/store-kit/react` |
 
+Replace site-local year stripping with `getWineDisplayName(product)` and
+`formatWineVintage(product)` from `@bonafide/store-kit/catalog`. Older
+responses parse missing `wineName` and `vintageKind` as null. Existing wines
+also return null for both until A5 cleanup. Only `vintageKind === 'non_vintage'`
+indicates an explicit non-vintage wine.
+
 When upgrading to a kit with club reads and a v1 API with club endpoints,
 replace site-local club fetchers with `createCatalogReader` from
 `@bonafide/store-kit/catalog` (see `PLAYBOOK.md` §3). Use `listClubs()` and

@@ -252,6 +252,11 @@ and render a visible problem with HTTP 503. Never serve a partial catalog.
 Keep collection order and unlisted members. Refresh purchase state in the
 client island.
 
+For separate wine titles and vintage labels, use `getWineDisplayName(product)`
+and `formatWineVintage(product)` from the catalog. They use `wineName` and
+`vintageKind` when available and fall back to `name` and `vintage` for
+existing wines whose new fields are null until A5 cleanup.
+
 For club pages, use `catalog.listClubs()` for the storefront directory and
 `catalog.getClub(slug)` for detail. Keep clubs visible when
 `customerCanEnroll` is false and omit the Join button. Include
