@@ -65,6 +65,9 @@ const purchase = z.discriminatedUnion('kind', [
     cause: z.enum(['reservation', 'ticket', 'on_premise_only', 'requires_modifiers']),
   }),
 ]);
+export const vintageKindSchema = z.enum(['year', 'non_vintage']);
+export type VintageKind = z.infer<typeof vintageKindSchema>;
+
 const product = z.object({
   id: z.string().min(1),
   slug: z.string().min(1),
@@ -89,7 +92,9 @@ const product = z.object({
   varietal: z.string().nullable(),
   ava: z.string().nullable(),
   vineyard: z.string().nullable(),
+  wineName: z.string().nullable().default(null),
   vintage: z.number().nullable(),
+  vintageKind: vintageKindSchema.nullable().default(null),
   abv: z.number().nullable(),
   ph: z.number().nullable(),
   residualSugar: z.number().nullable(),
@@ -124,8 +129,6 @@ const product = z.object({
   // Optional compatibility fields outside the pinned v1 schemas.
   tastingNotes: z.string().nullish(),
   fermentationNotes: z.string().nullish(),
-  wineName: z.string().nullish(),
-  vintageKind: z.enum(['year', 'non_vintage']).nullish(),
 });
 export const listedProductSchema = product.extend({
   issues: z.enum(['none', 'gift_card', 'reservation', 'ticket']),

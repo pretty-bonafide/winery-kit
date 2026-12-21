@@ -7,6 +7,8 @@ import {
   getWineDisplayName,
   type PublicClub,
   type PublicProduct,
+  type VintageKind,
+  vintageKindSchema,
 } from './index.js';
 
 const baseUrl = 'https://store.example/api/public/v1';
@@ -52,7 +54,8 @@ const common = {
   options: [],
   supportedFulfillmentModes: ['SHIPPING'],
 } as const;
-const product = { ...common, issues: 'none', kind: null };
+const legacy = { ...common, issues: 'none', kind: null };
+const product = { ...legacy, wineName: null, vintageKind: null };
 const collection = { id: 'c', slug: 'home', name: 'Home', revision: 3 };
 function setup() {
   const fetch = vi.fn<typeof globalThis.fetch>();
@@ -68,7 +71,7 @@ it('reads both product shapes with site config only', async () => {
     vintageKind: 'year',
   };
   fetch
-    .mockResolvedValueOnce(Response.json([{ ...product, shortName: 'ignored' }]))
+    .mockResolvedValueOnce(Response.json([{ ...legacy, shortName: 'ignored' }]))
     .mockResolvedValueOnce(Response.json(detail));
   expectTypeOf<'shortName' extends keyof PublicProduct ? true : false>().toEqualTypeOf<false>();
   expect(await reader.listProducts()).toEqual([product]);
@@ -85,6 +88,52 @@ it('reads both product shapes with site config only', async () => {
     origin: config.origin,
   });
 });
+it('normalizes missing wine fields on detail and preserves explicit nulls on lists', async () => {
+  expectTypeOf<PublicProduct['wineName']>().toEqualTypeOf<string | null>();
+  expectTypeOf<PublicProduct['vintageKind']>().toEqualTypeOf<VintageKind | null>();
+  expectTypeOf<VintageKind>().toEqualTypeOf<'year' | 'non_vintage'>();
+  expect(vintageKindSchema.safeParse('unknown').success).toBe(false);
+  const { fetch, reader } = setup();
+  const detail = { ...common, purchase: { kind: 'product' } };
+  const products = [
+    product,
+    { ...product, name: 'Mixed Pack', vintage: null, kind: 'fixed' },
+    { ...product, name: 'Build a Case', vintage: null, kind: 'configurable' },
+    { ...product, name: 'Shirt', vintage: null, category: 'merchandise' },
+  ];
+  fetch.mockResolvedValueOnce(Response.json(detail)).mockResolvedValueOnce(Response.json(products));
+  expect(await reader.getProduct('syrah')).toEqual({
+    ...detail,
+    wineName: null,
+    vintageKind: null,
+  });
+  const listed = await reader.listProducts();
+  expect(listed).toEqual(products);
+  expect(listed.map(getWineDisplayName)).toEqual(['Syrah', 'Mixed Pack', 'Build a Case', 'Shirt']);
+  expect(listed.map(formatWineVintage)).toEqual(['2022', '', '', '']);
+});
+
+it('reads year, non-vintage and legacy wines together in a collection', async () => {
+  const { fetch, reader } = setup();
+  const year = { ...product, wineName: 'Estate Syrah', vintageKind: 'year' };
+  const brut = {
+    ...product,
+    name: 'Brut Reserve',
+    wineName: 'Brut Reserve',
+    vintage: null,
+    vintageKind: 'non_vintage',
+  };
+  fetch.mockResolvedValueOnce(Response.json({ ...collection, products: [year, brut, legacy] }));
+  const result = await reader.getCollection('home');
+  expect(result?.products).toEqual([year, brut, product]);
+  expect(result?.products.map(getWineDisplayName)).toEqual([
+    'Estate Syrah',
+    'Brut Reserve',
+    'Syrah',
+  ]);
+  expect(result?.products.map(formatWineVintage)).toEqual(['2022', 'Non-vintage', '2022']);
+});
+
 it('preserves unlisted collection members and order with server auth', async () => {
   const { fetch } = setup();
   const reader = createCatalogReader({ fetch, baseUrl, secretKey: 'sk' });
