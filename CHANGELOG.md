@@ -9,6 +9,15 @@ changed and what a site must do to take it: **must** (it will not compile, or it
 breaks), **notice** (it behaves differently with no code change) and **may**
 (opt-in).
 
+## [0.19.0] - 2026-12-20
+
+- **must:** set both `@bonafide/store-kit` and `@bonafide/store-ui` to `^0.19.0`.
+- **may:** use the native `wineName` and `vintageKind` fields on catalog products.
+  `@bonafide/store-kit/catalog` exports the `VintageKind` type and
+  `vintageKindSchema` for `year` and `non_vintage` (#29).
+- **notice:** the winery site deployment guides now cover Cloudflare Artifacts
+  and Workers Builds (#28).
+
 ## 0.18.0
 
 Sites can now read storefront clubs at build time for live pages and on
