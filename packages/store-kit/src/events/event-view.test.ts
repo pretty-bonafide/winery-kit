@@ -6,13 +6,16 @@ import {
   eventView,
   instantLabel,
   isPast,
+  settledQuantities,
   startingQuantities,
   storyParagraphs,
+  type TicketQuantities,
   type TicketRead,
   whenLabel,
 } from './event-view.js';
 import {
   eventSchema,
+  type LiveEvent,
   type PublicEvent,
   type PublicEventSeatAvailability,
   type PublicEventTicketClass,
@@ -411,6 +414,26 @@ describe('eventView: seats and quantities', () => {
     const view = eventView(PAGE, read, { 'var-general': 1 }, NOW);
     expect(view.rows?.[0].price).toBe('$62.50 per ticket');
     expect(view.button?.label).toBe('Add to cart · $62.50');
+  });
+
+  it('keeps a lowered choice low when seats come back', () => {
+    const settle = (seats: number, classes: typeof THREE_CLASSES, chosen: TicketQuantities) =>
+      settledQuantities(withSeats(seats, classes) as LiveEvent, chosen);
+    const fewer = settle(3, [GENERAL], { 'var-general': 8, 'var-table-4': 1 });
+    expect(fewer).toEqual({ 'var-general': 3 });
+    expect(settle(40, [GENERAL, TABLE_FOR_FOUR], fewer)).toEqual({
+      'var-general': 3,
+      'var-table-4': 0,
+    });
+    expect(settle(0, [GENERAL], fewer)).toEqual({ 'var-general': 0 });
+  });
+
+  it('starts from the first live answer', () => {
+    const start = (classes: typeof THREE_CLASSES) =>
+      settledQuantities(withSeats(40, classes) as LiveEvent, null);
+    expect(start([GENERAL])).toEqual({ 'var-general': 1 });
+    expect(start([GENERAL, TABLE_FOR_FOUR])).toEqual({ 'var-general': 0, 'var-table-4': 0 });
+    expect(settledQuantities(withSeats(0) as LiveEvent, null)).toEqual({ 'var-general': 0 });
   });
 
   it('chooses one ticket for the shopper only when there is one class', () => {

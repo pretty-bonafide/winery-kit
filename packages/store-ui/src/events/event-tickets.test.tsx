@@ -2,7 +2,12 @@
 // The ticket panel as a shopper meets it: the live read is answered from a
 // fixture in the shape of wine-turbo's `eventOutput`, and the cart is the kit's
 // own over an adapter that records what it is asked to add.
-import { type CartAdapter, type CartAddInput, cartStore } from '@bonafide/store-kit/cart';
+import {
+  type CartAdapter,
+  type CartAddInput,
+  CartRequestError,
+  cartStore,
+} from '@bonafide/store-kit/cart';
 import { EVENT_COPY, eventPageOf, type PublicEvent } from '@bonafide/store-kit/events';
 import { act } from 'react';
 import { hydrateRoot, type Root } from 'react-dom/client';
@@ -24,8 +29,6 @@ const TABLE: TicketClass = {
   note: null,
   price: 48000,
   seatsPerUnit: 4,
-  seatAvailability: { kind: 'low', remaining: 2 },
-  maxPurchasableQuantity: 2,
 };
 const low = (left: number): Partial<PublicEvent> => ({
   seatAvailability: { kind: 'low', remaining: left },
@@ -47,6 +50,7 @@ const SOLD_OUT: Partial<PublicEvent> = {
 const eventAnswer = (over: Partial<PublicEvent> = {}) => Response.json({ ...EVENT, ...over });
 const fetcher = vi.fn<typeof fetch>();
 const added: CartAddInput[] = [];
+let refuseAdds = false;
 
 const adapter: CartAdapter = (() => {
   const cart = () => {
@@ -58,6 +62,15 @@ const adapter: CartAdapter = (() => {
     getCart: cart,
     addItem: (input) => {
       added.push(input);
+      if (refuseAdds)
+        return Promise.reject(
+          new CartRequestError({
+            code: 'ticket_refused',
+            message: 'm',
+            status: 400,
+            refusal: { reason: 'ticket_not_enough_seats', itemIds: [] },
+          }),
+        );
       return cart();
     },
     updateItem: cart,
@@ -101,6 +114,9 @@ async function openPage(event = PAGE) {
 }
 
 const text = () => container.textContent ?? '';
+const notice = () => container.querySelector('[role="status"]')?.textContent;
+const facts = () => [...container.querySelectorAll('dd')].map((fact) => fact.textContent);
+const comeBack = () => act(async () => document.dispatchEvent(new Event('visibilitychange')));
 const button = (name: string) =>
   [...container.querySelectorAll('button')].find(
     (each) => (each.getAttribute('aria-label') ?? each.textContent) === name,
@@ -121,6 +137,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', fetcher);
   fetcher.mockReset().mockImplementation(async () => eventAnswer());
   added.length = 0;
+  refuseAdds = false;
   consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 
@@ -229,9 +246,14 @@ describe('the ticket panel', () => {
 
   it('says when the chosen tickets need more seats than are left', async () => {
     const seatAvailability = { kind: 'low', remaining: 8 } as const;
-    const general: TicketClass = { ...GENERAL, seatAvailability, maxPurchasableQuantity: 8 };
     fetcher.mockImplementation(async () =>
-      eventAnswer({ seatAvailability, ticketClasses: [general, TABLE] }),
+      eventAnswer({
+        seatAvailability,
+        ticketClasses: [
+          { ...GENERAL, seatAvailability, maxPurchasableQuantity: 8 },
+          { ...TABLE, seatAvailability: { kind: 'low', remaining: 2 }, maxPurchasableQuantity: 2 },
+        ],
+      }),
     );
     await openPage();
     await press('Add one Table for four ticket');
@@ -270,7 +292,8 @@ describe('the ticket panel', () => {
   it('says sales have closed when the store no longer answers the event', async () => {
     fetcher.mockImplementation(async () => new Response(null, { status: 404 }));
     await openPage();
-    expect(text()).toBe(EVENT_COPY.closedTitle + EVENT_COPY.closedBody);
+    expect(notice()).toBe(EVENT_COPY.closedTitle + EVENT_COPY.closedBody);
+    expect(container.querySelector('ul')).toBeNull();
   });
 
   it('offers to try again after a failed read, and keeps the keyboard there', async () => {
@@ -285,13 +308,70 @@ describe('the ticket panel', () => {
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
 
-  it('says a past event has passed, and reads nothing', async () => {
+  it('says a past event has passed, on the venue clock and once hydrated', async () => {
     vi.setSystemTime(new Date('2027-05-17T07:00:00Z'));
     const built = await openPage();
     expect(built).not.toContain(EVENT_COPY.past);
-    expect(text()).toBe(EVENT_COPY.past);
-    expect(fetcher).not.toHaveBeenCalled();
+    expect(notice()).toBe(EVENT_COPY.past);
+    expect(container.querySelector('ul, button')).toBeNull();
     expect(consoleError).not.toHaveBeenCalled();
+  });
+
+  it('sells a moved event under its new date and place, from a page built before', async () => {
+    vi.setSystemTime(new Date('2027-05-18T18:00:00Z'));
+    const startsAt = '2027-05-23T19:00:00.000Z';
+    fetcher.mockImplementation(async () =>
+      eventAnswer({ startsAt, location: { id: 'b', name: 'The Barn', address: null } }),
+    );
+    const built = await openPage();
+    expect(built).toContain('Sun, May 16, 2027 · 11:00 AM');
+    expect(facts()).toEqual(['Sun, May 23, 2027 · 12:00 PM', 'The Barn']);
+    await press('Add to cart · $125');
+    expect(cartStore.getSnapshot().cart?.lines[0].event?.startsAt).toBe(startsAt);
+  });
+
+  it('reads again when the shopper comes back to the tab, keeping the rows meanwhile', async () => {
+    await openPage();
+    await press('Add one General ticket');
+    let answer: (response: Response) => void = () => {};
+    fetcher.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    await comeBack();
+    expect(quantity()).toBe('2');
+    expect(text()).not.toContain(EVENT_COPY.loading);
+    expect(container.firstElementChild?.getAttribute('aria-busy')).toBe('false');
+    const closed = { kind: 'closed', closedAt: '2027-05-08T06:59:00.000Z' } as const;
+    await act(async () => answer(eventAnswer({ salesWindow: closed })));
+    expect(notice()).toContain(EVENT_COPY.closedTitle);
+  });
+
+  it('reads again after the cart refuses one of its tickets, once per refusal', async () => {
+    await openPage();
+    refuseAdds = true;
+    fetcher.mockImplementation(async () => eventAnswer(low(2)));
+    await press('Add to cart · $125');
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(text()).toContain('Only 2 left');
+    await act(async () => cartStore.closeSidebar());
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not bring an old quantity back when seats return', async () => {
+    await openPage();
+    for (let i = 0; i < 4; i++) await press('Add one General ticket');
+    fetcher.mockImplementation(async () => eventAnswer(low(2)));
+    await comeBack();
+    expect(quantity()).toBe('2');
+    fetcher.mockImplementation(async () => eventAnswer());
+    await comeBack();
+    expect(quantity()).toBe('2');
+  });
+
+  it('starts from what is on sale now, not from what the page was built with', async () => {
+    fetcher.mockImplementation(async () => eventAnswer({ ticketClasses: [GENERAL, TABLE] }));
+    await openPage();
+    expect([quantity(), quantity('Table for four')]).toEqual(['0', '0']);
   });
 
   it('reads again when the browser brings the page back', async () => {

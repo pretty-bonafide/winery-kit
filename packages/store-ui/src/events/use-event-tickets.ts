@@ -1,14 +1,13 @@
 // Imperative shell of the ticket panel: the clock, the live read, the shopper's
 // quantities and the cart add. What to show for them is `eventView`.
 import { productAddedToCartEvent, track } from '@bonafide/store-kit/analytics';
-import { cartStore } from '@bonafide/store-kit/cart';
+import { type CartErrorPayload, cartStore } from '@bonafide/store-kit/cart';
 import {
   type EventPage,
   type EventView,
   eventView,
   fetchTicketRead,
-  isPast,
-  startingQuantities,
+  settledQuantities,
   type TicketQuantities,
   type TicketRead,
   ticketAddInput,
@@ -18,7 +17,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 
 export interface UseEventTicketsOptions {
   event: EventPage;
-  /** The public storefront API the browser reads price, seats and sales from. */
+  /** The public storefront API the browser reads the event from. */
   storefrontApi: StorefrontApiConfig;
 }
 
@@ -29,11 +28,20 @@ export interface EventTicketsState {
   setQuantity: (ticketClassId: string, quantity: number) => void;
   /** Adds every chosen ticket and opens the cart. */
   addToCart: () => void;
-  /** Reads the event again. */
+  /** Reads the event again, after a read that failed. */
   retry: () => void;
 }
 
 const LOADING: TicketRead = { kind: 'loading' };
+
+/** The refusals the cart now shows on this event's ticket lines. */
+function refusalsOf(eventId: string): CartErrorPayload[] {
+  const { cart, lineSync } = cartStore.getSnapshot();
+  return (cart?.lines ?? []).flatMap((line) => {
+    const error = line.event?.id === eventId ? lineSync[line.id]?.error : undefined;
+    return error?.code === 'ticket_refused' ? [error] : [];
+  });
+}
 
 export function useEventTickets({
   event,
@@ -43,50 +51,64 @@ export function useEventTickets({
   // Null until the browser has taken over the markup, so the page built ahead
   // of time and the first render agree.
   const [now, setNow] = useState<Date | null>(null);
-  const [chosen, setChosen] = useState<TicketQuantities>({});
+  // Null until the first live answer says what there is to choose.
+  const [chosen, setChosen] = useState<TicketQuantities | null>(null);
   const cartReady = useSyncExternalStore(
     cartStore.subscribe,
     () => cartStore.getSnapshot().isConfigured,
     () => false,
   );
 
-  const { id, startsAt, endsAt, timezone } = event;
+  const { id } = event;
   const { baseUrl, publishableKey } = storefrontApi;
   const latestRead = useRef(0);
-  const load = useCallback(() => {
+  // What is on screen stays there until the answer.
+  const load = useCallback(async () => {
     latestRead.current += 1;
     const thisRead = latestRead.current;
-    const startedAt = new Date();
-    setNow(startedAt);
-    if (isPast({ startsAt, endsAt, timezone }, startedAt)) return;
-    setRead(LOADING);
-    void fetchTicketRead(id, { baseUrl, publishableKey }).then((answer) => {
-      if (thisRead !== latestRead.current) return;
-      setNow(new Date());
-      setRead(answer);
-    });
-  }, [id, startsAt, endsAt, timezone, baseUrl, publishableKey]);
+    setNow(new Date());
+    const answer = await fetchTicketRead(id, { baseUrl, publishableKey });
+    if (thisRead !== latestRead.current) return;
+    setNow(new Date());
+    setRead(answer);
+    if (answer.kind === 'ready') setChosen((current) => settledQuantities(answer, current));
+  }, [id, baseUrl, publishableKey]);
 
   useEffect(() => {
-    load();
-    // Going back to a page the browser kept whole is a new view of it.
-    const onPageShow = ({ persisted }: PageTransitionEvent) => {
-      if (persisted) load();
+    void load();
+
+    // The store decides whether sales are open, so ask again whenever its last
+    // answer may be old: the shopper comes back to the tab, or to a page the
+    // browser kept whole, or the cart has just refused one of these tickets.
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void load();
     };
+    const onPageShow = ({ persisted }: PageTransitionEvent) => {
+      if (persisted) void load();
+    };
+    const seen = new WeakSet(refusalsOf(id));
+    const onCart = () => {
+      const fresh = refusalsOf(id).filter((refusal) => !seen.has(refusal));
+      for (const refusal of fresh) seen.add(refusal);
+      if (fresh.length > 0) void load();
+    };
+    document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('pageshow', onPageShow);
+    const leaveCart = cartStore.subscribe(onCart);
     return () => {
       latestRead.current += 1;
+      document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('pageshow', onPageShow);
+      leaveCart();
     };
-  }, [load]);
+  }, [id, load]);
 
-  const classIds =
-    read.kind === 'ready' ? read.ticketClasses.map((ticket) => ticket.productVariationId) : [];
-  const view = eventView(event, read, { ...startingQuantities(classIds), ...chosen }, now);
+  const view = eventView(event, read, chosen ?? {}, now);
 
   const addToCart = () => {
+    if (read.kind !== 'ready') return;
     for (const ticket of view.button?.chosen ?? []) {
-      const input = ticketAddInput(event, ticket);
+      const input = ticketAddInput(event, read, ticket);
       const added = productAddedToCartEvent(input);
       cartStore.addItem(input).then(
         () => {
@@ -105,6 +127,9 @@ export function useEventTickets({
     setQuantity: (ticketClassId, quantity) =>
       setChosen((current) => ({ ...current, [ticketClassId]: quantity })),
     addToCart,
-    retry: load,
+    retry: () => {
+      setRead(LOADING);
+      void load();
+    },
   };
 }

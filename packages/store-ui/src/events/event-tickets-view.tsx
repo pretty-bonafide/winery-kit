@@ -12,6 +12,12 @@ import { type CSSProperties, useRef } from 'react';
 export interface EventTicketsClasses {
   /** Outer wrapper around every state. */
   root?: string;
+  /** When and where, a `<dl>` above the tickets. */
+  facts?: string;
+  factLabel?: string;
+  factValue?: string;
+  /** The street address, inside the "Where" value. */
+  address?: string;
   /** What stands in the way of buying: not open, closed, members only, sold
    * out, past, or not loaded. */
   notice?: string;
@@ -80,7 +86,7 @@ export function EventTicketsView({
   onRetry,
 }: EventTicketsViewProps) {
   const root = useRef<HTMLDivElement>(null);
-  const { rows, pending, notice, button, problem, hint, shipping } = view;
+  const { when, where, rows, pending, notice, button, problem, hint, shipping } = view;
 
   // "Try again" goes away as it is pressed: keep a keyboard shopper's place.
   const retry = () => {
@@ -90,6 +96,15 @@ export function EventTicketsView({
 
   return (
     <div ref={root} className={classes.root} aria-busy={pending} tabIndex={-1}>
+      <dl className={classes.facts}>
+        <dt className={classes.factLabel}>{EVENT_COPY.when}</dt>
+        <dd className={classes.factValue}>{when}</dd>
+        <dt className={classes.factLabel}>{EVENT_COPY.where}</dt>
+        <dd className={classes.factValue}>
+          {where.name}
+          {where.address ? <div className={classes.address}>{where.address}</div> : null}
+        </dd>
+      </dl>
       {notice ? <Notice notice={notice} classes={classes} onRetry={retry} /> : null}
       {rows ? (
         <section className={classes.tickets} aria-label={EVENT_COPY.tickets}>

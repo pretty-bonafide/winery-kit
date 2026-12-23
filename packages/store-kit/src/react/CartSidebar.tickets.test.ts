@@ -162,7 +162,7 @@ const add = async (...inputs: Parameters<typeof cartStore.addItem>[0][]) => {
   await settle();
 };
 const tickets = (ticketClass: PublicEventTicketClass, quantity: number) =>
-  ticketAddInput(PAGE, { ticketClass, quantity });
+  ticketAddInput(PAGE, EVENT, { ticketClass, quantity });
 
 const lineOf = (text: string) => {
   const line = [...container.querySelectorAll('.pgc-item')].find((item) =>

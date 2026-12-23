@@ -3,10 +3,13 @@
 import type { AddToCartInput, CartTicketCopy } from '../cart/cart-types.js';
 import { EVENT_COPY } from './event-copy.js';
 import { type ChosenTicket, type EventPage, whenLabel } from './event-view.js';
+import type { LiveEvent } from './schemas.js';
 
-/** The cart add for one chosen ticket class (`eventView`'s `button.chosen`). */
+/** The cart add for one chosen ticket class (`eventView`'s `button.chosen`),
+ * dated by the live read it was chosen from. */
 export function ticketAddInput(
-  event: Pick<EventPage, 'id' | 'slug' | 'name' | 'imageUrl' | 'startsAt' | 'timezone'>,
+  event: Pick<EventPage, 'id' | 'slug' | 'name' | 'imageUrl'>,
+  { startsAt, timezone }: Pick<LiveEvent, 'startsAt' | 'timezone'>,
   { ticketClass, quantity }: ChosenTicket,
 ): AddToCartInput {
   return {
@@ -16,8 +19,8 @@ export function ticketAddInput(
     quantity,
     event: {
       id: event.id,
-      startsAt: event.startsAt,
-      timezone: event.timezone,
+      startsAt,
+      timezone,
       ticketClassName: ticketClass.name,
     },
     display: {
