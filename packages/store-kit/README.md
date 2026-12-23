@@ -187,7 +187,9 @@ and in the browser's first render of it.
 
 `EventTickets` from
 [`@bonafide/store-ui/events`](https://www.npmjs.com/package/@bonafide/store-ui)
-is the ready-made ticket panel. To build your own, use the same pieces:
+is the ready-made ticket panel. Publish it only once the store's cart accepts
+tickets, a separate platform release from `GET /events`: until then the cart
+refuses every one. To build your own, use the same pieces:
 
 ```tsx
 import {

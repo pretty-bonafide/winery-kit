@@ -333,8 +333,10 @@ import { CartRuntime, CartSidebar } from '@bonafide/store-kit/react';
 <CartSidebar theme={theme} ticketCopy={ticketCartCopy} />
 ```
 
-- **Before you publish a page,** the store's API must answer `GET /events`. A store
-  without that route answers 404, which the panel shows as closed sales.
+- **Before you publish a page,** the store's API must answer `GET /events`, and its
+  cart must accept tickets. The two come in separate platform releases. Without
+  the first the panel shows closed sales; without the second it offers tickets
+  and the cart refuses every one.
 - **`event`** is what `eventPageOf` from `@bonafide/store-kit/events` returns at
   build time. Your page draws the title, image and description. The panel draws
   the date and the place, because the winery may change them after the page was

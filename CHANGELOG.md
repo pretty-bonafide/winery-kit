@@ -24,7 +24,8 @@ Sites can now have event pages and sell tickets through the same cart as wine
   pages say that sales have closed.
 - **may:** sell the tickets with `EventTickets` from the new
   `@bonafide/store-ui/events`. Pass `ticketCopy={ticketCartCopy}` to `CartSidebar`,
-  and pass `event` on in a custom `mapLine`.
+  and pass `event` on in a custom `mapLine`. Publish it only once the store's cart
+  accepts tickets, a separate platform release from `GET /events`.
 - **notice:** the platform sends no change event for events yet. Rebuild event
   pages on a schedule.
 - **notice:** two adds pressed at once in a browser with no cart now share one new

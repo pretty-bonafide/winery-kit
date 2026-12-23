@@ -273,7 +273,9 @@ which the pages show as closed sales (or, once the event is over, as passed).
 
 To sell the tickets, put `EventTickets` from `@bonafide/store-ui/events` on the
 event page, and give the site's `CartSidebar` `ticketCopy={ticketCartCopy}` on
-every page. Let the panel draw the date and the place. A custom `mapLine` must
+every page. Before you publish, check that the store's cart accepts tickets: that
+is a separate platform release from `GET /events`, and until it is live every
+ticket add is refused. Let the panel draw the date and the place. A custom `mapLine` must
 pass the line's `event` on.
 
 The API also accepts a server-only Bearer secret without Origin. In
