@@ -9,7 +9,16 @@ changed and what a site must do to take it: **must** (it will not compile, or it
 breaks), **notice** (it behaves differently with no code change) and **may**
 (opt-in).
 
-## Unreleased
+## [0.20.0] - 2026-12-23
+
+To upgrade a site (details below):
+
+- **must:** set both `@bonafide/store-kit` and `@bonafide/store-ui` to `^0.20.0`.
+- **must:** in your own cart drawer or cart page, take promotions off the subtotal.
+- **must:** in code that covers every cart error, add the new ticket refusals.
+
+A site that uses the kit's `CartSidebar` as it is and doesn't cover every cart
+error changes only the two versions.
 
 Sites can now have event pages and sell tickets through the same cart as wine
 (WINE-7897, WINE-7898). A site without events ships no event page or ticket panel.
@@ -17,7 +26,7 @@ Its cart code grows a little, and the catalog reader now carries the event shape
 
 - **must:** if your code covers every `CartErrorCode` or every `CartRefusal`
   `reason` (an exhaustive `switch` or `Record`), add `ticket_refused` and the five
-  `ticket_*` reasons. Nothing else needs a code change.
+  `ticket_*` reasons. Nothing else about events needs a code change.
 - **may:** read events at build time with `listEvents()` and `getEvent(id)` on the
   reader from `@bonafide/store-kit/catalog`, and build pages from the new
   `@bonafide/store-kit/events` (`eventPageOf`, `fetchTicketRead`, `eventView`).

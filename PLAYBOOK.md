@@ -124,7 +124,7 @@ Create the site in Cloudflare Artifacts under Pretty Good - Prod, namespace
 1. Rebrand identifiers: package name, worker names in `wrangler.json`,
    `src/lib/site.ts` (`SITE_ORIGIN`, `EXTERNAL_STORE_ORIGIN`, `ROUTES`),
    Sanity project id, `.env.template`.
-2. The kit comes from npm: `"@bonafide/store-kit": "^0.19.0"`, plus
+2. The kit comes from npm: `"@bonafide/store-kit": "^0.20.0"`, plus
    `"@bonafide/store-ui"` at the same version if the site uses it, and the
    `minimumReleaseAgeExclude` entry from `docs/releasing.md`, "Install in a site".
    Keep `vite.resolve.dedupe: ['react', 'react-dom']` in astro.config.mjs.
