@@ -48,6 +48,8 @@ Its cart code grows a little, and the catalog reader now carries the event shape
   quote. When a price changed since the page read it, the line keeps the page's
   price until a reload and the amounts below are the store's. While a quote is
   pending or after it failed, the drawer adds up the lines and shows no saving.
+  If your site passes its own `promotions` to `CartSidebar`, the footer is added
+  up from the lines and those promotions' `savings`, not taken from the quote.
 - **must:** if your site has its own cart drawer or cart page, change it before you
   upgrade, or use the kit's `CartSidebar`. `line.unitPrice`, a line total made from
   it (`line.unitPrice * line.quantity`) and `cart.subtotal` are now before

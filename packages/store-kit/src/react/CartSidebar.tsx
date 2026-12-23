@@ -70,7 +70,9 @@ export interface CartSidebarProps {
   browseLabel?: string;
   /** Cart-level (order) promotions — a threshold nudge while unmet and a savings
    * line once applied. Empty/omitted renders nothing. When omitted, the
-   * connected sidebar uses promotions normalized onto `cart.promotions`. */
+   * connected sidebar uses promotions normalized onto `cart.promotions`. When
+   * given, even empty, the footer is added up from the lines and these
+   * `savings`, not taken from the checkout quote. */
   promotions?: CartPromotionView[];
   /** The caption beneath a bundle line naming what one bundle holds. Defaults
    * to `Includes: 2024 Roussanne × 3 · 2024 Garnacha × 3` (`bundleIncludesCaption`). */
