@@ -1,8 +1,8 @@
-// Imperative shell: the browser's read of one event's price, seats and sales
-// window. Every call asks the store: nothing is kept between views.
+// Imperative shell: the browser's read of one event's date, place, price, seats
+// and sales window. Every call asks the store: nothing is kept between views.
 import type { StorefrontApiConfig } from '../storefront-api/config.js';
 import type { TicketRead } from './event-view.js';
-import { eventSchema } from './schemas.js';
+import { liveEventSchema } from './schemas.js';
 
 export interface FetchTicketReadOptions extends StorefrontApiConfig {
   fetcher?: typeof fetch;
@@ -23,25 +23,37 @@ export async function fetchTicketRead(
   }: FetchTicketReadOptions,
 ): Promise<Exclude<TicketRead, { kind: 'loading' }>> {
   const url = `${baseUrl.replace(/\/+$/, '')}/events/${encodeURIComponent(eventId)}`;
-  try {
+  const controller = new AbortController();
+  const answer = async (): Promise<Exclude<TicketRead, { kind: 'loading' }>> => {
     const response = await fetcher(url, {
       cache: 'no-store',
       credentials: 'omit',
       headers: { Accept: 'application/json', 'X-Publishable-Key': publishableKey },
       redirect: 'error',
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: controller.signal,
     });
     if (response.status === 404) {
       console.error(`[storefront] event read -> 404, shown as closed ${url}`);
       return { kind: 'not-found' };
     }
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const { membersOnly, salesWindow, seatAvailability, ticketClasses } = eventSchema.parse(
-      await response.json(),
-    );
-    return { kind: 'ready', membersOnly, salesWindow, seatAvailability, ticketClasses };
+    return { kind: 'ready', ...liveEventSchema.parse(await response.json()) };
+  };
+  // One deadline for the request and its body. Not `AbortSignal.timeout`, which
+  // Safari 15 lacks.
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<never>((_, reject) => {
+    deadline = setTimeout(() => {
+      reject(new Error(`No answer within ${timeoutMs} ms.`));
+      controller.abort();
+    }, timeoutMs);
+  });
+  try {
+    return await Promise.race([answer(), timedOut]);
   } catch (error) {
     console.error(`[storefront] event read failed ${url}`, error);
     return { kind: 'failed' };
+  } finally {
+    clearTimeout(deadline);
   }
 }

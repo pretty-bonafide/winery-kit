@@ -16,12 +16,17 @@ const readWith = (fetcher: typeof fetch, timeoutMs?: number) =>
 
 it('reads by ID with the publishable key, past every cache, with no cookies', async () => {
   const fetcher = vi.fn<typeof fetch>(async () => Response.json(FIXTURE));
+  const [{ position: _position, ...general }] = FIXTURE.ticketClasses;
   expect(await readWith(fetcher)).toEqual({
     kind: 'ready',
+    startsAt: FIXTURE.startsAt,
+    endsAt: null,
+    timezone: 'America/Los_Angeles',
+    location: { name: 'Estate House', address: '100 Vineyard Road, Paso Robles, CA 93446' },
     membersOnly: false,
     salesWindow: FIXTURE.salesWindow,
     seatAvailability: { kind: 'available' },
-    ticketClasses: FIXTURE.ticketClasses,
+    ticketClasses: [general],
   });
   const [url, init] = fetcher.mock.calls[0];
   expect(url).toBe(URL_READ);
@@ -56,6 +61,24 @@ it.each<[string, typeof fetch]>([
 ])('fails, and says so in the console, on %s', async (_, fetcher) => {
   expect(await readWith(fetcher)).toEqual({ kind: 'failed' });
   expect(log).toHaveBeenCalledWith(expect.stringContaining(URL_READ), expect.anything());
+});
+
+it('shows the tickets though a field it does not use is wrong', async () => {
+  const fields = { name: ' ', slug: '', productId: '', localDate: 'May', localTime: '99:99' };
+  const fetcher = async () => Response.json({ ...FIXTURE, ...fields, description: undefined });
+  expect((await readWith(fetcher)).kind).toBe('ready');
+});
+
+it('reads in a browser without AbortSignal.timeout (Safari 15)', async () => {
+  vi.stubGlobal('AbortSignal', class {});
+  const read = await readWith(async () => Response.json(FIXTURE));
+  vi.unstubAllGlobals();
+  expect(read.kind).toBe('ready');
+});
+
+it('fails a read whose body never ends', async () => {
+  const stalls = async () => new Response(new ReadableStream());
+  expect(await readWith(stalls, 5)).toEqual({ kind: 'failed' });
 });
 
 it('fails a read that never answers', async () => {

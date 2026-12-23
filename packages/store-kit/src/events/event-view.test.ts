@@ -89,9 +89,16 @@ describe('eventPageOf', () => {
   });
 });
 
+/** When and where, as every state shows them. */
+const HELD = {
+  when: 'Sun, May 16, 2027 · 11:00 AM',
+  where: { name: 'Estate House', address: '100 Vineyard Road, Paso Robles, CA 93446' },
+};
+
 describe('eventView: the approved states', () => {
   it('on sale', () => {
     expect(eventView(PAGE, ready(), { 'var-general': 1 }, NOW)).toEqual({
+      ...HELD,
       rows: [
         {
           id: 'var-general',
@@ -202,6 +209,7 @@ describe('eventView: the approved states', () => {
     ['ready', ready()],
   ] as [string, TicketRead][])('past, whatever the live read says (%s)', (_, read) => {
     expect(eventView(PAGE, read, {}, new Date('2027-05-18T18:00:00Z'))).toEqual({
+      ...HELD,
       rows: null,
       pending: false,
       notice: { title: 'This event has passed.' },
@@ -210,6 +218,7 @@ describe('eventView: the approved states', () => {
 
   it('loading: the names the page was built with', () => {
     expect(eventView(PAGE, { kind: 'loading' }, {}, null)).toEqual({
+      ...HELD,
       rows: [{ id: 'var-general', name: 'General', note: 'This is a 21 and over event.' }],
       pending: true,
       shipping:
@@ -219,6 +228,7 @@ describe('eventView: the approved states', () => {
 
   it('did not load', () => {
     expect(eventView(PAGE, { kind: 'failed' }, {}, NOW)).toEqual({
+      ...HELD,
       rows: null,
       pending: false,
       notice: {
@@ -231,6 +241,7 @@ describe('eventView: the approved states', () => {
 
   it('no longer answered (404): closed, with no tickets', () => {
     expect(eventView(PAGE, { kind: 'not-found' }, {}, NOW)).toEqual({
+      ...HELD,
       rows: null,
       pending: false,
       notice: {
@@ -255,6 +266,54 @@ describe('eventView: the approved states', () => {
       expect(view.button).toBeUndefined();
       expect((view.rows ?? []).filter((row) => row.stepper)).toEqual([]);
     }
+  });
+});
+
+describe('eventView: an event moved after its page was built', () => {
+  // Built for May 16 at the estate; now May 23 at noon, somewhere else.
+  const MOVED = ready({
+    startsAt: '2027-05-23T19:00:00Z',
+    endsAt: '2027-05-23T22:00:00Z',
+    location: { id: 'loc-barn', name: 'The Barn', address: null },
+    salesWindow: { kind: 'open', closesAt: '2027-05-22T06:59:00Z' },
+  });
+  const viewAt = (read: TicketRead, now: string) =>
+    eventView(PAGE, read, { 'var-general': 1 }, new Date(now));
+  const NEW_WHEN = 'Sun, May 23, 2027 · 12:00 PM – 3:00 PM';
+
+  it('says where and when it was built with until the live read answers, or if it fails', () => {
+    for (const kind of ['loading', 'failed', 'not-found'] as const) {
+      const view = viewAt({ kind }, '2027-05-10T18:00:00Z');
+      expect(view).toMatchObject(HELD);
+      expect(viewAt({ kind }, '2027-05-18T18:00:00Z').notice?.title).toBe('This event has passed.');
+    }
+  });
+
+  it('sells under the new date and place, before the old date and after it', () => {
+    for (const now of ['2027-05-10T18:00:00Z', '2027-05-18T18:00:00Z']) {
+      const view = viewAt(MOVED, now);
+      expect(view.when).toBe(NEW_WHEN);
+      expect(view.where).toEqual({ name: 'The Barn', address: null });
+      expect(view.button?.enabled).toBe(true);
+      expect(view.hint).toBe('Online sales close Friday, May 21 at 11:59 PM PDT.');
+    }
+  });
+
+  it('has passed once the new date is over', () => {
+    const view = viewAt(MOVED, '2027-05-23T22:00:00Z');
+    expect(view).toMatchObject({ when: NEW_WHEN, rows: null });
+    expect(view.notice).toEqual({ title: 'This event has passed.' });
+  });
+
+  it('has passed at once when it was moved earlier', () => {
+    const earlier = ready({ startsAt: '2027-05-09T18:00:00Z' });
+    expect(viewAt(earlier, '2027-05-10T18:00:00Z').notice?.title).toBe('This event has passed.');
+  });
+
+  it("names every time in the new venue's zone", () => {
+    const view = viewAt(ready({ timezone: 'America/New_York' }), '2027-05-10T18:00:00Z');
+    expect(view.when).toBe('Sun, May 16, 2027 · 2:00 PM');
+    expect(view.hint).toBe('Online sales close Saturday, May 8 at 2:59 AM EDT.');
   });
 });
 

@@ -2,8 +2,8 @@ import { z } from 'zod';
 
 // Mirror `eventOutput` in wine-turbo's
 // apps/customer-site/server/public-api/contract/schemas.ts (`GET /events` and
-// `GET /events/{idOrSlug}`). The build-time catalog reader and the browser's
-// live read both check an answer against this one schema.
+// `GET /events/{idOrSlug}`). The build-time catalog reader checks a whole answer
+// (`eventSchema`), the browser's live read only what it uses (`liveEventSchema`).
 
 /** No answer names a seat count above ten, so none can reach a shopper. */
 const MOST_SEATS_NAMED = 10;
@@ -62,6 +62,26 @@ export const eventSchema = z.object({
   seatAvailability: eventSeatAvailabilitySchema,
   ticketClasses: z.array(ticketClass).min(1),
 });
+
+/** What an open page asks for again. A fault in any other field must not hide
+ * the tickets from a shopper. */
+export const liveEventSchema = eventSchema
+  .pick({
+    startsAt: true,
+    endsAt: true,
+    timezone: true,
+    membersOnly: true,
+    salesWindow: true,
+    seatAvailability: true,
+  })
+  .extend({
+    location: eventSchema.shape.location.pick({ name: true, address: true }),
+    ticketClasses: z.array(ticketClass.omit({ position: true })).min(1),
+  });
+
+/** An event's date, place, price, seats and sales window, read in the browser. */
+export type LiveEvent = z.infer<typeof liveEventSchema>;
+export type LiveTicketClass = LiveEvent['ticketClasses'][number];
 
 /** A published event as the public API answers it. */
 export type PublicEvent = z.infer<typeof eventSchema>;

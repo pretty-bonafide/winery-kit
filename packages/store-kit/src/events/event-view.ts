@@ -4,14 +4,15 @@
 import { formatUsdCents } from '../money.js';
 import { EVENT_COPY } from './event-copy.js';
 import type {
+  LiveEvent,
+  LiveTicketClass,
   PublicEvent,
   PublicEventSeatAvailability,
-  PublicEventTicketClass,
 } from './schemas.js';
 
 /** What a page is built with. It holds no price, seats or sales window: those
- * are read in the browser on each view. Plain JSON, so it can be an island's
- * prop. */
+ * are read in the browser on each view, and so are the date and place, in case
+ * they changed since. Plain JSON, so it can be an island's prop. */
 export interface EventPage {
   id: string;
   slug: string;
@@ -35,10 +36,7 @@ export type TicketRead =
   | { kind: 'failed' }
   /** The store no longer answers this event: paused, archived or cancelled. */
   | { kind: 'not-found' }
-  | ({ kind: 'ready' } & Pick<
-      PublicEvent,
-      'membersOnly' | 'salesWindow' | 'seatAvailability' | 'ticketClasses'
-    >);
+  | ({ kind: 'ready' } & LiveEvent);
 
 /** Tickets chosen, by the ticket class's `productVariationId`. */
 export type TicketQuantities = Readonly<Record<string, number>>;
@@ -70,11 +68,15 @@ export interface EventNotice {
 
 /** A ticket class and how many of it the add-to-cart button adds. */
 export interface ChosenTicket {
-  ticketClass: PublicEventTicketClass;
+  ticketClass: LiveTicketClass;
   quantity: number;
 }
 
 export interface EventView {
+  /** When and where the event is: the live read's answer once it is ready, so no
+   * ticket sells under an old date, and until then what the page was built with. */
+  when: string;
+  where: { name: string; address: string | null };
   /** Null when there are no tickets to show. */
   rows: TicketRow[] | null;
   /** The live read has not answered yet. */
@@ -193,17 +195,17 @@ export const startingQuantities = (ids: readonly string[]): TicketQuantities =>
 
 /** The most tickets of a class to choose, or null for no limit: while the store
  * says `available` it states none, and the cart refuses what does not fit. */
-const limitOf = (ticket: PublicEventTicketClass): number | null =>
+const limitOf = (ticket: LiveTicketClass): number | null =>
   ticket.seatAvailability.kind === 'available' ? null : ticket.maxPurchasableQuantity;
 
-function quantityOf(ticket: PublicEventTicketClass, quantities: TicketQuantities): number {
+function quantityOf(ticket: LiveTicketClass, quantities: TicketQuantities): number {
   const quantity = quantities[ticket.productVariationId] ?? 0;
   const limit = limitOf(ticket);
   return limit === null ? quantity : Math.min(quantity, limit);
 }
 
 /** A ticket class with its price and no more: what a row says off sale. */
-const priceRow = (ticket: PublicEventTicketClass): TicketRow => ({
+const priceRow = (ticket: LiveTicketClass): TicketRow => ({
   id: ticket.productVariationId,
   name: ticket.name,
   price: EVENT_COPY.perTicket(formatUsdCents(ticket.price)),
@@ -211,7 +213,7 @@ const priceRow = (ticket: PublicEventTicketClass): TicketRow => ({
   ...(ticket.note ? { note: ticket.note } : {}),
 });
 
-function saleRow(ticket: PublicEventTicketClass, quantities: TicketQuantities): TicketRow {
+function saleRow(ticket: LiveTicketClass, quantities: TicketQuantities): TicketRow {
   const row: TicketRow = { ...priceRow(ticket), seats: seatsLabel(ticket.seatAvailability) };
   if (ticket.seatAvailability.kind === 'sold_out') return row;
   const quantity = quantityOf(ticket, quantities);
@@ -242,7 +244,7 @@ function buttonFor(
   const disabled = { label: EVENT_COPY.chooseTickets, enabled: false, chosen: [] };
   if (chosen.length === 0) return { button: disabled };
 
-  const sumOf = (each: (ticket: PublicEventTicketClass) => number) =>
+  const sumOf = (each: (ticket: LiveTicketClass) => number) =>
     chosen.reduce((sum, { ticketClass, quantity }) => sum + quantity * each(ticketClass), 0);
   const { seatAvailability } = read;
   if (
@@ -255,7 +257,10 @@ function buttonFor(
   return { button: { label: EVENT_COPY.addToCart(total), enabled: true, chosen } };
 }
 
-const noticeOnly = (notice: EventNotice): EventView => ({ rows: null, pending: false, notice });
+/** An `EventView` but for when and where, which every state shows alike. */
+type TicketView = Omit<EventView, 'when' | 'where'>;
+
+const noticeOnly = (notice: EventNotice): TicketView => ({ rows: null, pending: false, notice });
 
 /** What the page shows. `now` is null where there is no clock to trust: a page
  * built ahead of time, and the browser's first render of it. */
@@ -265,8 +270,17 @@ export function eventView(
   quantities: TicketQuantities,
   now: Date | null,
 ): EventView {
-  if (now && isPast(event, now)) return noticeOnly({ title: EVENT_COPY.past });
+  const held = read.kind === 'ready' ? read : event;
+  return {
+    when: whenLabel(held),
+    where: { name: held.location.name, address: held.location.address },
+    ...(now && isPast(held, now)
+      ? noticeOnly({ title: EVENT_COPY.past })
+      : ticketView(event, read, quantities)),
+  };
+}
 
+function ticketView(event: EventPage, read: TicketRead, quantities: TicketQuantities): TicketView {
   switch (read.kind) {
     case 'loading':
       return {
@@ -295,10 +309,10 @@ function readyView(
   event: EventPage,
   read: Extract<TicketRead, { kind: 'ready' }>,
   quantities: TicketQuantities,
-): EventView {
-  const { salesWindow, ticketClasses } = read;
-  const label = (iso: string) => instantLabel(iso, event.timezone);
-  const offSale = (notice: EventNotice): EventView => ({
+): TicketView {
+  const { salesWindow, ticketClasses, timezone } = read;
+  const label = (iso: string) => instantLabel(iso, timezone);
+  const offSale = (notice: EventNotice): TicketView => ({
     rows: ticketClasses.map(priceRow),
     pending: false,
     notice,
