@@ -385,6 +385,10 @@ it.each([
   { seatAvailability: { kind: 'low', remaining: 11 } },
   { seatAvailability: { kind: 'low', remaining: 0 } },
   { ticketClasses: [] },
+  { ticketClasses: [{ ...EVENT.ticketClasses[0], price: -12500 }] },
+  { ticketClasses: [{ ...EVENT.ticketClasses[0], price: 125.5 }] },
+  { ticketClasses: [{ ...EVENT.ticketClasses[0], seatsPerUnit: 0 }] },
+  { ticketClasses: [{ ...EVENT.ticketClasses[0], seatsPerUnit: 1.5 }] },
 ])('fails the build on an event with %j', async (fields) => {
   const { fetch, reader } = setup();
   fetch.mockResolvedValueOnce(Response.json([EVENT, { ...EVENT, ...fields }]));

@@ -26,8 +26,8 @@ const ticketClass = z.object({
   name: z.string(),
   note: z.string().nullable(),
   position: z.number(),
-  price: z.number(),
-  seatsPerUnit: z.number(),
+  price: z.int().min(0),
+  seatsPerUnit: z.int().min(1),
   seatAvailability: eventSeatAvailabilitySchema,
   maxPurchasableQuantity: seatCount.min(0),
 });
