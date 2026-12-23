@@ -187,6 +187,7 @@ export function applyAddItem(
       unitPrice: input.display?.unitPrice ?? 0,
       imageUrl: input.display?.imageUrl,
       ...(input.display?.components ? { components: input.display.components } : {}),
+      ...(input.event ? { event: input.event } : {}),
     });
   }
 

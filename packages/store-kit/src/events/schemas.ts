@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isTimeZone } from '../time-zone.js';
 
 // Mirror `eventOutput` in wine-turbo's
 // apps/customer-site/server/public-api/contract/schemas.ts (`GET /events` and
@@ -31,17 +32,6 @@ const ticketClass = z.object({
   seatAvailability: eventSeatAvailabilitySchema,
   maxPurchasableQuantity: seatCount.min(0),
 });
-
-// A zone this runtime cannot format would throw while a page renders; refusing
-// it here fails the build, or the live read, instead.
-function isTimeZone(timeZone: string): boolean {
-  try {
-    new Intl.DateTimeFormat('en-US', { timeZone });
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 export const eventSchema = z.object({
   id: z.string().min(1),

@@ -3,12 +3,15 @@ import type { CSSProperties } from 'react';
 import { bundleIncludesCaption } from '../cart/bundle-caption.js';
 import type {
   CartCurrency,
+  CartErrorPayload,
   CartLine,
   CartLineComponent,
   CartLineGiftCard,
   CartLineView,
   CartPromotionView,
+  CartTicketCopy,
 } from '../cart/cart-types.js';
+import { toCartErrorPayload } from '../cart/cart-types.js';
 import { formatUsdCents } from '../money.js';
 import { useCartSidebar } from './use-cart-sidebar.js';
 
@@ -75,9 +78,14 @@ export interface CartSidebarProps {
    * `For jo@example.com` (`giftCardRecipientCaption`); not shown without a
    * recipient. */
   recipientCaption?: (giftCard: CartLineGiftCard) => string;
+  /** The words for event tickets. A site that sells them passes
+   * `ticketCartCopy` from `@bonafide/store-kit/events`; without it a ticket line
+   * has no caption and a refused one shows the platform's message. */
+  ticketCopy?: CartTicketCopy;
   /** Map a raw cart line into the presentation view-model. Defaults to a plain
    * purchase line (no wishlist / discount / stock) that carries the bundle's
-   * `components`; a custom mapper sets `components` itself to caption a bundle. */
+   * `components`; a custom mapper sets `components` itself to caption a bundle,
+   * and `event` to caption a ticket. */
   mapLine?: (line: CartLine, currency: CartCurrency) => CartLineView;
   /** Optional: tapping the wishlist heart on an at-limit / wishlist-only line.
    * Wired once the wishlist data pipeline exists; no-op when omitted. */
@@ -105,6 +113,8 @@ export interface CartSidebarViewProps {
   includesCaption?: (components: readonly CartLineComponent[]) => string;
   /** See `CartSidebarProps.recipientCaption`. */
   recipientCaption?: (giftCard: CartLineGiftCard) => string;
+  /** See `CartSidebarProps.ticketCopy`. */
+  ticketCopy?: CartTicketCopy;
   onClose: () => void;
   onRemove: (id: string) => void;
   onUpdateQuantity: (id: string, quantity: number) => void;
@@ -123,6 +133,7 @@ function defaultMapLine(line: CartLine): CartLineView {
     mode: 'purchase',
     components: line.components,
     ...(line.giftCard ? { giftCard: line.giftCard } : {}),
+    ...(line.event ? { event: line.event } : {}),
     ...(line.quantityFixed ? { quantityFixed: true } : {}),
   };
 }
@@ -130,6 +141,15 @@ function defaultMapLine(line: CartLine): CartLineView {
 /** The default caption beneath a gift-card line: who the card is sent to. */
 export function giftCardRecipientCaption(giftCard: CartLineGiftCard): string {
   return giftCard.recipientEmail ? `For ${giftCard.recipientEmail}` : '';
+}
+
+/** What the cart says about an error: the site's words for a refused ticket, the
+ * platform's message for anything else. */
+function errorText(error: CartErrorPayload, ticketCopy: CartTicketCopy | undefined): string {
+  const { refusal } = error;
+  return ticketCopy && refusal && 'itemIds' in refusal
+    ? ticketCopy.refusal(refusal.reason)
+    : error.message;
 }
 
 function themeToVars(theme: CartSidebarTheme): CSSProperties {
@@ -295,6 +315,7 @@ interface LineItemProps {
   disabled: boolean;
   includesCaption: (components: readonly CartLineComponent[]) => string;
   recipientCaption: (giftCard: CartLineGiftCard) => string;
+  ticketCopy?: CartTicketCopy;
   onRemove: () => void;
   onUpdateQuantity: (quantity: number) => void;
   onWishlistAdd?: () => void;
@@ -306,6 +327,7 @@ function LineItem({
   disabled,
   includesCaption,
   recipientCaption,
+  ticketCopy,
   onRemove,
   onUpdateQuantity,
   onWishlistAdd,
@@ -342,6 +364,9 @@ function LineItem({
           <p className="pgc-includes">{includesCaption(view.components)}</p>
         ) : null}
         {recipient ? <p className="pgc-includes pgc-recipient">{recipient}</p> : null}
+        {view.event && ticketCopy ? (
+          <p className="pgc-includes">{ticketCopy.caption(view.event)}</p>
+        ) : null}
 
         <div className="pgc-price-row">
           <span className="pgc-price">{formatUsdCents(view.unitPrice)}</span>
@@ -461,6 +486,7 @@ export function CartSidebarView({
   promotions = [],
   includesCaption = bundleIncludesCaption,
   recipientCaption = giftCardRecipientCaption,
+  ticketCopy,
   onClose,
   onRemove,
   onUpdateQuantity,
@@ -586,6 +612,7 @@ export function CartSidebarView({
                     disabled={false}
                     includesCaption={includesCaption}
                     recipientCaption={recipientCaption}
+                    ticketCopy={ticketCopy}
                     onRemove={() => onRemove(view.id)}
                     onUpdateQuantity={(quantity) => onUpdateQuantity(view.id, quantity)}
                     onWishlistAdd={onWishlistAdd ? () => onWishlistAdd(view) : undefined}
@@ -673,6 +700,7 @@ export function CartSidebar({
   promotions,
   includesCaption,
   recipientCaption,
+  ticketCopy,
   mapLine,
   onWishlistAdd,
 }: CartSidebarProps) {
@@ -701,10 +729,10 @@ export function CartSidebar({
         return {
           ...view,
           syncStatus: sync.status,
-          syncMessage: sync.error?.message,
+          syncMessage: sync.error && errorText(sync.error, ticketCopy),
         };
       }),
-    [lines, mapLine, currency, lineSync],
+    [lines, mapLine, currency, lineSync, ticketCopy],
   );
   const displayPromotions = promotions ?? cart?.promotions ?? [];
 
@@ -719,15 +747,21 @@ export function CartSidebar({
       browseLabel={browseLabel}
       loading={isLoading}
       mutating={isMutating}
-      errorMessage={error?.message ?? null}
+      errorMessage={error && errorText(error, ticketCopy)}
       lines={views}
       promotions={displayPromotions}
       includesCaption={includesCaption}
       recipientCaption={recipientCaption}
+      ticketCopy={ticketCopy}
       onClose={closeCart}
       onRemove={(id) => void removeItem(id)}
       onUpdateQuantity={(id, quantity) => void updateQuantity(id, quantity)}
-      onCheckout={() => void checkout()}
+      onCheckout={() =>
+        void checkout().catch((refused: unknown) => {
+          // The cart says why on each refused ticket line; it is no fault.
+          if (toCartErrorPayload(refused).code !== 'ticket_refused') throw refused;
+        })
+      }
       onWishlistAdd={onWishlistAdd}
     />
   );

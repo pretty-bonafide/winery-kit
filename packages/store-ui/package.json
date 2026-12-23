@@ -17,6 +17,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./events": {
+      "types": "./dist/events/index.d.ts",
+      "default": "./dist/events/index.js"
     }
   },
   "scripts": {
@@ -35,6 +39,7 @@
     "@storybook/react-vite": "^10.4.3",
     "@types/react": "^19.2.7",
     "@types/react-dom": "^19.2.3",
+    "happy-dom": "^20.10.2",
     "react": "^19.2.7",
     "react-dom": "^19.2.7",
     "storybook": "^10.4.3",

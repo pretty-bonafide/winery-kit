@@ -16,6 +16,8 @@ export type CartErrorCode =
   | 'configuration_refused'
   /** The platform refused a gift-card add (`gift_card_*`, `idempotency_key_reused`). */
   | 'gift_card_refused'
+  /** The platform refused an event ticket (`ticket_*`); the refusal says why. */
+  | 'ticket_refused'
   /** The line's quantity cannot change (a gift card, or a wine inside a bundle):
    * remove it instead. */
   | 'quantity_fixed'
@@ -80,6 +82,16 @@ export interface CartInputIssue {
   path: (string | number)[];
 }
 
+/** Why the platform refused an event ticket. `ticket_not_listed`: the event or
+ * the ticket class is no longer offered. `ticket_not_enough_seats`: some seats
+ * are left, but fewer than the cart's tickets take. */
+export type CartTicketRefusalReason =
+  | 'ticket_sales_not_open'
+  | 'ticket_sales_closed'
+  | 'ticket_sold_out'
+  | 'ticket_not_listed'
+  | 'ticket_not_enough_seats';
+
 /** A cart write the platform refused, by its `data.reason`, with the data that
  * reason carries. The platform's message for the shopper travels beside it
  * (`CartErrorPayload.message`). `unrecognized` is a reason this kit does not
@@ -95,6 +107,9 @@ export type CartRefusal =
         | 'gift_card_requires_gift_line'
         | 'idempotency_key_reused';
     }
+  /** `itemIds`: the platform's ids of the cart lines refused, when it names them
+   * (a refused checkout does; a refused add or change is for its own line). */
+  | { reason: CartTicketRefusalReason; itemIds: string[] }
   | { reason: 'quantity_fixed' }
   | { reason: 'component_line_fixed' }
   | { reason: 'not_offered'; cause: CartNotOfferedCause | null }
@@ -107,6 +122,14 @@ export type CartRefusal =
   /** 409: the cart is locked by a checkout in progress. */
   | { reason: 'cart_locked' }
   | { reason: 'unrecognized'; platformReason: string | null };
+
+/** The words a cart shows for event tickets (`ticketCartCopy` from `/events`). */
+export interface CartTicketCopy {
+  /** Beneath the line's title: which ticket, and when. */
+  caption: (event: CartLineEvent) => string;
+  /** On a refused line and in the cart's error, in place of the platform's message. */
+  refusal: (reason: CartTicketRefusalReason) => string;
+}
 
 /** One wine inside a bundle line: its display name and how many ONE bundle
  * holds (the platform's component quantity ÷ the bundle line's quantity, so it
@@ -130,6 +153,16 @@ export interface CartLineConfiguration {
   modifierIds: string[];
 }
 
+/** The event a ticket line is for. */
+export interface CartLineEvent {
+  id: string;
+  /** ISO 8601, in UTC. Show it in `timezone`. */
+  startsAt: string;
+  /** The venue's IANA time zone. */
+  timezone: string;
+  ticketClassName: string;
+}
+
 export interface CartLine {
   id: string;
   productId: string;
@@ -148,6 +181,8 @@ export interface CartLine {
   /** Present on a configured-bundle line, and only there. Its `components`
    * name the chosen wines. An equal configuration added again joins the line. */
   configuration?: CartLineConfiguration;
+  /** Present on an event-ticket line, and only there. */
+  event?: CartLineEvent;
   /** The line's quantity cannot change (every gift card): it can only be
    * removed. */
   quantityFixed?: boolean;
@@ -215,6 +250,8 @@ export interface CartLineView {
   components?: CartLineComponent[];
   /** A gift card: the sidebar shows its recipient and no quantity stepper. */
   giftCard?: CartLineGiftCard;
+  /** An event ticket, captioned with the sidebar's `ticketCopy`. */
+  event?: CartLineEvent;
   /** No quantity stepper: the line can only be removed. */
   quantityFixed?: boolean;
   /** Local persistence state for fast cart UIs. The shared cart store only emits
@@ -244,7 +281,8 @@ export interface CartPromotionView {
   savings?: number;
 }
 
-/** Add a product: a wine, a merch variation or a fixed bundle. A quantity
+/** Add a product: a wine, a merch variation, a fixed bundle or an event ticket
+ * (`ticketAddInput` from `/events` builds a ticket's). A quantity
  * delta: an equal add joins the line. `kind` may be left out. */
 export interface AddToCartInput {
   kind?: 'product';
@@ -254,6 +292,8 @@ export interface AddToCartInput {
   variantId?: string;
   sku?: string;
   quantity?: number;
+  /** An event ticket's event, captioned on the line at once. */
+  event?: CartLineEvent;
   display?: {
     title?: string;
     unitPrice?: number;
