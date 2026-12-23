@@ -8,6 +8,7 @@ import type {
   CartAddInput,
   CartAddResult,
   CartErrorCode,
+  CartQuote,
   CartSnapshot,
   CreateCheckoutInput,
 } from './cart-types.js';
@@ -19,6 +20,7 @@ import {
   storefrontCartCreateResponseSchema,
   storefrontCartResponseSchema,
   storefrontCheckoutSessionResponseSchema,
+  storefrontQuoteTotals,
 } from './storefront-api-schemas.js';
 
 export const DEFAULT_CART_TOKEN_STORAGE_KEY = 'wine_turbo_public_cart_token';
@@ -264,9 +266,9 @@ export function createStorefrontApiCartAdapter(
   // Order promotions come from the checkout quote, a separate and heavier read
   // than the cart. The store calls this only when promotions are visible (the
   // cart sheet is open and has lines), never as part of getCart().
-  async function getPromotions(signal?: AbortSignal) {
+  async function getQuote(signal?: AbortSignal): Promise<CartQuote> {
     const cartToken = tokenStorage.getCartToken();
-    if (!cartToken) return [];
+    if (!cartToken) return { promotions: [] };
     const response = await request('/checkout/quote', {
       cartToken,
       method: 'POST',
@@ -275,7 +277,15 @@ export function createStorefrontApiCartAdapter(
     // A failed quote rejects; the store logs it, shows no promotions, and
     // retries on the next sheet open or cart change.
     await parseOkResponse(response, 'cart_request_failed');
-    return normalizeStorefrontQuotePromotions(await response.json());
+    const quote: unknown = await response.json();
+    return {
+      promotions: normalizeStorefrontQuotePromotions(quote),
+      totals: storefrontQuoteTotals(quote),
+    };
+  }
+
+  async function getPromotions(signal?: AbortSignal) {
+    return (await getQuote(signal)).promotions;
   }
 
   async function addItem(input: CartAddInput): Promise<CartAddResult> {
@@ -410,6 +420,7 @@ export function createStorefrontApiCartAdapter(
   return {
     getCart: honoursSignOut(getCart),
     getPromotions: honoursSignOut(getPromotions),
+    getQuote: honoursSignOut(getQuote),
     addItem: honoursSignOut(addItem),
     updateItem: honoursSignOut(updateItem),
     removeItem: honoursSignOut(removeItem),

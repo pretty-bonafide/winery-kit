@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeStorefrontQuotePromotions } from './storefront-api-schemas';
+import {
+  normalizeStorefrontQuotePromotions,
+  storefrontQuoteTotals,
+} from './storefront-api-schemas';
 
 // The POST /checkout/quote wire shape: `calculation.appliedPromotions` carries
 // each promotion's amount, `promotionDisplay` its customer-facing name.
@@ -76,5 +79,24 @@ describe('normalizeStorefrontQuotePromotions', () => {
       },
       { id: 'promo_ship', title: 'Free ground shipping', applied: true },
     ]);
+  });
+});
+
+describe('storefrontQuoteTotals', () => {
+  const [draft] = quote.drafts;
+  const having = (calculation: object) => ({
+    drafts: [{ ...draft, calculation: { ...draft.calculation, ...calculation } }],
+  });
+
+  it("reads the quote's subtotal before promotions and what they take off", () => {
+    expect(storefrontQuoteTotals(quote)).toEqual({ subtotal: 10400, savings: 1560 });
+  });
+
+  it('gives no amounts, and still the promotions, when the quote lacks one of the pair', () => {
+    for (const part of [{ subtotal: undefined }, { totalDiscount: null }]) {
+      expect(storefrontQuoteTotals(having(part))).toBeUndefined();
+      expect(normalizeStorefrontQuotePromotions(having(part))).toHaveLength(3);
+    }
+    expect(storefrontQuoteTotals({ drafts: [] })).toBeUndefined();
   });
 });

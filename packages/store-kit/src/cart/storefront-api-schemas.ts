@@ -8,6 +8,7 @@ import type {
   CartLineEvent,
   CartLineGiftCard,
   CartPromotionView,
+  CartQuoteTotals,
   CartSnapshot,
 } from './cart-types.js';
 
@@ -147,6 +148,9 @@ const storefrontQuoteDraftSchema = z
       .object({
         appliedPromotions: z.array(storefrontQuoteAppliedPromotionAmountSchema),
         promotionDisplay: storefrontPromotionDisplaySchema,
+        // Without a readable pair the promotions still show.
+        subtotal: z.number().optional().catch(undefined),
+        totalDiscount: z.number().optional().catch(undefined),
       })
       .passthrough(),
   })
@@ -284,6 +288,20 @@ function bundleComponentsOf(
     title: cartLineTitle(component),
     quantity: component.quantity / item.quantity,
   }));
+}
+
+/** The quote's subtotal before promotions and what they take off together.
+ * Undefined unless every draft names both. */
+export function storefrontQuoteTotals(response: unknown): CartQuoteTotals | undefined {
+  const drafts = storefrontQuoteResponseSchema.safeParse(response).data?.drafts ?? [];
+  if (drafts.length === 0) return undefined;
+  const totals = { subtotal: 0, savings: 0 };
+  for (const { calculation } of drafts) {
+    if (calculation.subtotal === undefined || calculation.totalDiscount === undefined) return;
+    totals.subtotal += calculation.subtotal;
+    totals.savings += calculation.totalDiscount;
+  }
+  return totals;
 }
 
 export function normalizeStorefrontQuotePromotions(response: unknown): CartPromotionView[] {

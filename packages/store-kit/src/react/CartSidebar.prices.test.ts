@@ -140,6 +140,9 @@ class Platform {
   items: Item[] = [];
   /** What the next add buys. */
   selling = CASES.wine;
+  failsQuotes = false;
+  /** When set, a quote answers when this settles. */
+  quoteAnswers: Promise<void> | null = null;
   private sum = (of: (item: Item) => number) =>
     this.items.reduce((total, item) => total + of(item) * item.quantity, 0);
   subtotal = () => this.sum((item) => item.listPrice);
@@ -161,6 +164,8 @@ class Platform {
       return Response.json({});
     }
     if (request === 'POST /checkout/quote') {
+      await this.quoteAnswers;
+      if (this.failsQuotes) return Response.json({ message: 'PLATFORM' }, { status: 500 });
       const promotion = { id: 'promo', name: 'Cellar Club', description: '' };
       const applied = this.discount() > 0 ? [promotion] : [];
       const calculation = {
@@ -222,11 +227,16 @@ async function loadPage() {
   await settle();
 }
 
-async function add(name: string) {
-  platform.selling = CASES[name];
+async function add(name: string, store: Partial<Case> = {}) {
+  platform.selling = { ...CASES[name], ...store };
   await act(async () => {
     void cartStore.addItem(CASES[name].input);
   });
+  await settle();
+}
+
+async function more() {
+  act(() => container.querySelector<HTMLButtonElement>('[aria-label^="Increase"]')?.click());
   await settle();
 }
 
@@ -292,11 +302,55 @@ describe("the drawer's money is the checkout quote's, before and after a reload"
     await loadPage();
     expect(money()).toEqual(before);
 
-    act(() => container.querySelector<HTMLButtonElement>('[aria-label^="Increase"]')?.click());
-    await settle();
+    await more();
     expect(platform.items[0].quantity).toBe(2);
     expect(money().subtotal).toBe(platform.subtotal());
     expect(money().saved).toBe(platform.discount());
     expect(money().total).toBe(platform.subtotal() - platform.discount());
+  });
+});
+
+describe("when the store's price is not the one the page shows", () => {
+  const PAGE = { linePrices: [5200], cartSubtotal: 5200, cartCount: 1 };
+
+  for (const [what, off] of [
+    ['a promotion', 460],
+    ['no promotion', 0],
+  ] as const)
+    it(`takes every amount from the quote, with ${what}`, async () => {
+      await loadPage();
+      await add('wine', { listPrice: 4600, off });
+      const quoted = { subtotal: 4600, saved: off, total: 4600 - off };
+      expect(money()).toEqual({ ...PAGE, ...quoted });
+
+      await loadPage();
+      expect(money()).toEqual({ linePrices: [4600], cartSubtotal: 4600, cartCount: 1, ...quoted });
+    });
+
+  it('adds up the lines, with no saving, while a quote is pending or after it fails', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await loadPage();
+    await add('wine', { listPrice: 4600, off: 460 });
+    expect(money().total).toBe(4140);
+
+    let answer = () => {};
+    platform.quoteAnswers = new Promise((resolve) => {
+      answer = resolve;
+    });
+    await more();
+    const lines = { ...PAGE, cartSubtotal: 10400, cartCount: 2 };
+    expect(money()).toEqual({ ...lines, subtotal: 10400, saved: 0, total: 10400 });
+
+    platform.failsQuotes = true;
+    answer();
+    await settle();
+    expect(logged).toHaveBeenCalledOnce();
+    expect(money()).toEqual({ ...lines, subtotal: 10400, saved: 0, total: 10400 });
+
+    platform.failsQuotes = false;
+    await more();
+    expect(money().subtotal).toBe(3 * 4600);
+    expect(money().total).toBe(3 * 4140);
+    logged.mockRestore();
   });
 });

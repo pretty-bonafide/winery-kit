@@ -52,8 +52,8 @@ export interface ConfiguredBundleOrder {
   /** Each wine by its storefront product slug (the CMS join key), and how many units. */
   picks: readonly BundlePick[];
   /** The unit price the page showed (a CMS price). Without one, the price the
-   * kit computes from the bundle (`basePriceCents` plus upcharges). Either way
-   * the platform refuses the add (`price_changed`) if it would charge another. */
+   * kit computes from the bundle (`basePriceCents` plus upcharges). The
+   * platform adds the bundle at its own price even when that is another. */
   expectedUnitPriceCents?: number;
 }
 

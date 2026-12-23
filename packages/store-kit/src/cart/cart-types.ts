@@ -201,7 +201,26 @@ export interface CartSnapshot {
   /** Order-level promotions normalized from the cart quote/calculation response.
    * Absent until quoted (see `CartAdapter.getPromotions`). */
   promotions?: CartPromotionView[];
+  /** The checkout quote's own amounts for these contents. Absent until quoted,
+   * after a failed quote, and from the moment the cart changes. */
+  quote?: CartQuoteTotals;
   updatedAt: string;
+}
+
+/** What the store charges for the cart, in cents, before shipping and tax: the
+ * total is `subtotal - savings`. The lines carry the page's prices, so they can
+ * add up to another subtotal when a price changed since the page read it. */
+export interface CartQuoteTotals {
+  /** Before promotions. */
+  subtotal: number;
+  /** What the promotions take off together. */
+  savings: number;
+}
+
+/** One checkout quote: its promotions, and its amounts when it names them. */
+export interface CartQuote {
+  promotions: CartPromotionView[];
+  totals?: CartQuoteTotals;
 }
 
 /** How a line participates in the offer — drives the stepper's third cell and
@@ -346,8 +365,8 @@ export interface ConfiguredBundleAddInput {
   choices: BundleChoice[];
   /** Always empty today: the public API offers no modifiers. */
   modifierIds?: string[];
-  /** The unit price the shopper was shown. If the line would be charged
-   * another, the platform refuses with `price_changed` and writes nothing. */
+  /** The unit price the shopper was shown. The platform adds the bundle at its
+   * own price even when that is another. */
   expectedUnitPriceCents?: number;
   quantity?: number;
   /** The bundle's slug, for the cart line and the add-to-cart event. */
@@ -393,6 +412,9 @@ export interface CartAdapter {
    * store shows those from a write response by name and nudge, with no
    * `savings`, since only a quote is priced for the displayed contents. */
   getPromotions?(signal?: AbortSignal): Promise<CartPromotionView[]>;
+  /** The same quote with its amounts. The store reads this one when an adapter
+   * has both. */
+  getQuote?(signal?: AbortSignal): Promise<CartQuote>;
   addItem(input: CartAddInput): Promise<CartAddResult>;
   updateItem(lineId: string, quantity: number): Promise<CartSnapshot>;
   removeItem(lineId: string): Promise<CartSnapshot>;

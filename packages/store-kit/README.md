@@ -236,7 +236,7 @@ for (const ticket of view.button?.chosen ?? []) {
   event, lowering one does not clear the message on the other: the shopper changes
   that line too. Lowering or removing a ticket always works.
 - **Price.** A ticket line shows the price from the page's last read. As with wine,
-  checkout has the store's price.
+  the drawer's subtotal and total come from the checkout quote, at the store's price.
 
 `planCartAdd` and `planCardPurchase` from `/pdp` still answer `not-sold-here` for a
 ticket's product: tickets are sold on the event page, not on a product page.

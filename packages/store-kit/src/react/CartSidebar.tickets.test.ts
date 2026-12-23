@@ -124,9 +124,12 @@ class Platform {
     }
     if (request === 'POST /checkout/quote') {
       const count = this.items.filter(isTicket).reduce((sum, item) => sum + item.quantity, 0);
+      const net = this.items.map(this.line).reduce((sum, i) => sum + i.price * i.quantity, 0);
       const promotion = { id: 'promo', name: 'Early Bird', description: '' };
       const applied = this.centsOff > 0 ? [promotion] : [];
       const calculation = {
+        subtotal: net + count * this.centsOff,
+        totalDiscount: count * this.centsOff,
         appliedPromotions: applied.map(() => ({
           promotion,
           discountAmount: count * this.centsOff,
@@ -298,12 +301,13 @@ describe('a ticket line', () => {
 describe("a ticket's price", () => {
   const amount = (selector: string) => container.querySelector(selector)?.textContent;
 
-  it('is the one the page read last, for the whole line, whatever a write answers', async () => {
+  it('is the one the page read last, for the whole line, over a subtotal from the store', async () => {
     openCart();
     await add(tickets(GENERAL, 1));
     platform.prices['var-general'] = 14000;
     await add(tickets({ ...GENERAL, price: 15000 }, 1));
-    expect(amount('.pgc-total-sub')).toBe('$300');
+    expect(lineOf('General').querySelector('.pgc-price')?.textContent).toBe('$150');
+    expect(amount('.pgc-total-sub')).toBe('$280');
     await less('General');
     expect(lineOf('General').querySelector('.pgc-price')?.textContent).toBe('$150');
   });

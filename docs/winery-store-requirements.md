@@ -260,13 +260,17 @@ test suites) and `winery-kit/packages/store-ui` (PurchasePanel compound API);
    site that passes `customerContextApi` to `CartRuntime` keeps `credentials: 'omit'`.
 
 **Cart contract** (normalized across adapters)
-- `CartSnapshot`: `{ id, currency: 'USD', itemCount, subtotal (cents), checkoutUrl, lines, updatedAt }`
+- `CartSnapshot`: `{ id, currency: 'USD', itemCount, subtotal (cents), checkoutUrl, lines, promotions?, quote?, updatedAt }`
 - `CartLine`: `{ id, productId, purchaseOptionId?, variantId?, sku?, title, quantity, unitPrice (cents), imageUrl?, components?, giftCard?, configuration?, event?, quantityFixed? }`
 - **Prices are before promotions.** `unitPrice` is the store's `listPrice` and `subtotal`
   adds the lines up, before and after a page reload. The store's cart read also answers
-  `price` and `subtotal` with promotions taken off; the kit does not use them, because the
-  checkout quote names the same savings and the drawer takes those off. A club member's
-  price is a promotion like any other.
+  `price` and `subtotal` with promotions taken off; the kit does not use them. A club
+  member's price is a promotion like any other.
+- **The drawer's amounts are the checkout quote's.** `quote: { subtotal, savings }` is on
+  the snapshot while a quote for its contents is there, and the drawer shows its
+  subtotal, saving and total. While a quote is pending or after it failed, the drawer
+  adds up the lines and shows no saving. When a price changed since the page read it, a
+  line can differ from the quote's subtotal until a reload.
 - **Adds** (`CartAddInput`, tagged by `kind`): a product `{ kind?: 'product', productId, purchaseOptionId, quantity?, display? }`
   (unchanged; `kind` may be left out), a gift card `{ kind: 'gift-card', productId, amountCents, recipientEmail, message?, productSlug?, display? }`,
   and a configured bundle `{ kind: 'configured-bundle', productVariationId, choices, modifierIds?, expectedUnitPriceCents?, quantity?, productSlug?, display? }`.
@@ -645,7 +649,7 @@ POST   /auth/token                   0.7.x sites: code exchange + refresh (site 
 | `data.reason: invalid_request` | `invalid_quantity` |
 | `data.reason: invalid_input` (carries `data.issues`) | `invalid_input` |
 | `data.reason: not_offered` (carries `data.cause`) | `item_unavailable` |
-| `data.reason: price_changed` (carries `data.unitPriceCents`) | `price_changed` |
+| `data.reason: price_changed` (carries `data.unitPriceCents`; the platform no longer sends it) | `price_changed` |
 | `data.reason: configuration_required` or `configuration_refused` (carries `data.refusal`) | `configuration_refused` |
 | `data.reason: gift_card_not_found`, `gift_card_amount_not_offered`, `gift_card_requires_gift_line` or `idempotency_key_reused` | `gift_card_refused` |
 | `data.reason: quantity_fixed` (a gift card) | `quantity_fixed` |
