@@ -9,6 +9,7 @@ import type {
   CartLineGiftCard,
   CartLineView,
   CartPromotionView,
+  CartQuoteTotals,
   CartTicketCopy,
 } from '../cart/cart-types.js';
 import { toCartErrorPayload } from '../cart/cart-types.js';
@@ -69,7 +70,9 @@ export interface CartSidebarProps {
   browseLabel?: string;
   /** Cart-level (order) promotions — a threshold nudge while unmet and a savings
    * line once applied. Empty/omitted renders nothing. When omitted, the
-   * connected sidebar uses promotions normalized onto `cart.promotions`. */
+   * connected sidebar uses promotions normalized onto `cart.promotions`. When
+   * given, even empty, the footer is added up from the lines and these
+   * `savings`, not taken from the checkout quote. */
   promotions?: CartPromotionView[];
   /** The caption beneath a bundle line naming what one bundle holds. Defaults
    * to `Includes: 2024 Roussanne × 3 · 2024 Garnacha × 3` (`bundleIncludesCaption`). */
@@ -109,6 +112,9 @@ export interface CartSidebarViewProps {
   lines: CartLineView[];
   /** Cart-level promotions (see `CartSidebarProps.promotions`). */
   promotions?: CartPromotionView[];
+  /** The checkout quote's amounts. The footer shows these; without them it adds
+   * up the lines and takes off each promotion's `savings`. */
+  quote?: CartQuoteTotals;
   /** See `CartSidebarProps.includesCaption`. */
   includesCaption?: (components: readonly CartLineComponent[]) => string;
   /** See `CartSidebarProps.recipientCaption`. */
@@ -496,6 +502,7 @@ export function CartSidebarView({
   errorMessage = null,
   lines,
   promotions = [],
+  quote,
   includesCaption = bundleIncludesCaption,
   recipientCaption = giftCardRecipientCaption,
   ticketCopy,
@@ -509,13 +516,15 @@ export function CartSidebarView({
   const titleId = useId();
 
   const purchaseCount = lines.reduce((sum, v) => sum + v.purchaseQty, 0);
-  const purchaseSubtotal = lines.reduce((sum, v) => sum + v.unitPrice * v.purchaseQty, 0);
+  const purchaseSubtotal =
+    quote?.subtotal ?? lines.reduce((sum, v) => sum + v.unitPrice * v.purchaseQty, 0);
   const wishlistCount = lines.reduce((sum, v) => sum + (v.wishlistQty ?? 0), 0);
   const wishlistSubtotal = lines.reduce((sum, v) => sum + v.unitPrice * (v.wishlistQty ?? 0), 0);
 
   const appliedPromos = promotions.filter((promo) => promo.applied);
   const nudgePromos = promotions.filter((promo) => !promo.applied && promo.nudge);
-  const promoSavings = appliedPromos.reduce((sum, promo) => sum + (promo.savings ?? 0), 0);
+  const promoSavings =
+    quote?.savings ?? appliedPromos.reduce((sum, promo) => sum + (promo.savings ?? 0), 0);
 
   const isEmpty = lines.length === 0;
   const isWishlistOnly = purchaseCount === 0 && wishlistCount > 0;
@@ -775,6 +784,7 @@ export function CartSidebar({
       errorMessage={error && errorText(error, ticketCopy)}
       lines={views}
       promotions={displayPromotions}
+      quote={promotions ? undefined : cart?.quote}
       includesCaption={includesCaption}
       recipientCaption={recipientCaption}
       ticketCopy={ticketCopy}

@@ -36,6 +36,38 @@ Its cart code grows a little, and the catalog reader now carries the event shape
   changes. Before, it jumped to Close on every change of the cart.
 - **notice:** a cart line that failed no longer keeps its error once a later add
   of the same line succeeds.
+- **notice:** a line taken away with minus at quantity one comes back with its
+  error when the store fails to remove it (WINE-8006). Before, it stayed hidden and
+  checkout stayed disabled until a reload.
+- **notice:** the cart drawer takes a promotion off once (WINE-8004). Before, it
+  took it off twice after a page reload, and at once when the product page had
+  shown a promotion's price, such as a member's, so its total was too low. A line
+  now has its catalog price, and a member's price shows as a saving under the
+  subtotal.
+- **notice:** the drawer's subtotal, saving and total come from one checkout
+  quote. When a price changed since the page read it, the line keeps the page's
+  price until a reload and the amounts below are the store's. While a quote is
+  pending or after it failed, the drawer adds up the lines and shows no saving.
+  If your site passes its own `promotions` to `CartSidebar`, the footer is added
+  up from the lines and those promotions' `savings`, not taken from the quote.
+- **must:** if your site has its own cart drawer or cart page, change it before you
+  upgrade, or use the kit's `CartSidebar`. `line.unitPrice`, a line total made from
+  it (`line.unitPrice * line.quantity`) and `cart.subtotal` are now before
+  promotions. After a reload they had promotions taken off. Without a change, a $52
+  bottle that costs $46.80 with a promotion shows as $52 and nothing says $46.80.
+  Take each `cart.promotions[].savings` off the subtotal, and show the saving and the
+  total. While `cart.quote` is there, its `subtotal` and `savings` are the store's
+  own amounts: use those. A custom `mapLine` must not lower `unitPrice` for a
+  promotion.
+- **may:** if your site builds its own cart add, send the catalog price as
+  `display.unitPrice`, also for a member. With a member's price there, the line
+  shows less than the subtotal under it.
+- **notice:** two analytics amounts changed. Compare them with older figures with care:
+  - `price_cents` on `product_added_to_cart`: the catalog price. Before, it was the
+    member's or promotion's price when the product page showed one.
+  - `cart_subtotal_cents` on `checkout_started`: the lines at their catalog prices.
+    Before, it had promotions taken off after a reload or after such an add.
+  - `price_cents` on `product_viewed` has not changed: it was the catalog price.
 
 ## [0.19.0] - 2026-12-20
 

@@ -8,6 +8,7 @@ import type {
   CartLineEvent,
   CartLineGiftCard,
   CartPromotionView,
+  CartQuoteTotals,
   CartSnapshot,
 } from './cart-types.js';
 
@@ -147,6 +148,9 @@ const storefrontQuoteDraftSchema = z
       .object({
         appliedPromotions: z.array(storefrontQuoteAppliedPromotionAmountSchema),
         promotionDisplay: storefrontPromotionDisplaySchema,
+        // Without a readable pair the promotions still show.
+        subtotal: z.number().optional().catch(undefined),
+        totalDiscount: z.number().optional().catch(undefined),
       })
       .passthrough(),
   })
@@ -184,14 +188,14 @@ export function normalizeStorefrontCartResponse(
   // and quantity, so the components are not lines: counting them would double
   // the bottles and the money.
   const lines = response.items.filter((item) => item.parentItemId == null).map(normalizeCartLine);
-  const subtotal =
-    response.subtotal ?? lines.reduce((total, line) => total + line.unitPrice * line.quantity, 0);
 
   return {
     id: response.id,
     currency: 'USD',
     itemCount: lines.reduce((total, line) => total + line.quantity, 0),
-    subtotal,
+    // Before promotions, like the lines: the response's own `subtotal` has them
+    // taken off already, and the drawer takes the quote's savings off this one.
+    subtotal: lines.reduce((total, line) => total + line.unitPrice * line.quantity, 0),
     checkoutUrl: '',
     lines,
     updatedAt: (options.now ?? (() => new Date()))().toISOString(),
@@ -201,7 +205,9 @@ export function normalizeStorefrontCartResponse(
 function normalizeCartLine(item: StorefrontCartResponse['items'][number]): CartLine {
   const facts = storefrontLineKindFactsSchema.safeParse(item);
   const kindFacts = facts.success ? facts.data : {};
-  const unitPrice = item.price ?? item.basePrice ?? item.listPrice ?? 0;
+  // Before promotions. `price` has this shopper's promotions taken off, a
+  // member's price included, and the quote lists the same savings again.
+  const unitPrice = item.listPrice ?? item.basePrice ?? item.price ?? 0;
   const giftCard = giftCardOf(kindFacts, unitPrice);
   const configuration = giftCard ? undefined : configurationOf(item, kindFacts);
   const event = storefrontLineEventSchema.safeParse(item.event).data;
@@ -282,6 +288,20 @@ function bundleComponentsOf(
     title: cartLineTitle(component),
     quantity: component.quantity / item.quantity,
   }));
+}
+
+/** The quote's subtotal before promotions and what they take off together.
+ * Undefined unless every draft names both. */
+export function storefrontQuoteTotals(response: unknown): CartQuoteTotals | undefined {
+  const drafts = storefrontQuoteResponseSchema.safeParse(response).data?.drafts ?? [];
+  if (drafts.length === 0) return undefined;
+  const totals = { subtotal: 0, savings: 0 };
+  for (const { calculation } of drafts) {
+    if (calculation.subtotal === undefined || calculation.totalDiscount === undefined) return;
+    totals.subtotal += calculation.subtotal;
+    totals.savings += calculation.totalDiscount;
+  }
+  return totals;
 }
 
 export function normalizeStorefrontQuotePromotions(response: unknown): CartPromotionView[] {

@@ -147,7 +147,9 @@ winery). Purchases and orders are out of scope.
 | `checkout_started` | `useCartSidebar().checkout` (the `CartSidebar` button) | `cart_item_count`, `cart_subtotal_cents` |
 | `store_link_clicked` | `trackStoreLinkClicks()`, when the visitor clicks a link to the store (see [Store link clicks](#store-link-clicks-trackstorelinkclicks)) | `destination` (`club_join`, `shop`, `account`, `reservation`, `gift_card` or `other`), `link_path` (the store URL's path), `path` (the current page's path) |
 
-Money is always integer cents.
+Money is always integer cents. `price_cents` and `cart_subtotal_cents` are
+catalog prices, before promotions, also for a member. A gift card's
+`price_cents` is its amount.
 
 Every event also carries the visitor's stored last-touch acquisition from
 `captureUtmFromLocation` (see [UTM attribution and referrer](#utm-attribution-and-referrer-utm)),
@@ -520,9 +522,11 @@ const pair = planCartAdd({
 
 - **Nothing is substituted.** An amount the card does not sell, a wine the
   bundle does not offer, a group's units outside its range: each is refused with
-  a typed `problem`, never swapped. A CMS price that differs from what the store
-  would charge is sent as `expectedUnitPriceCents`, and the platform refuses the
-  add (`price_changed`) and writes nothing.
+  a typed `problem`, never swapped. Prices are the exception: when the CMS price
+  sent as `expectedUnitPriceCents` differs from the store's, the platform adds the
+  bundle at its own price. Its answer names both prices, which the kit does not
+  show. The line has the CMS price until a reload, and the drawer's subtotal and
+  total have the store's.
 - **`problem.kind`** is one of: `product-unread` (with the seed's `slug`),
   `not-sold-here` (`cause`), `needs-order` (a gift card or configured bundle
   planned without an order), `order-mismatch` (the order is for another kind
@@ -647,7 +651,7 @@ if (card?.purchase?.kind === 'gift-card') {
 - **Refusals are typed and the message is the platform's.** A refused add
   rejects with a `CartRequestError` whose `refusal` is a `CartRefusal` tagged by
   the platform's `data.reason` (`configuration_refused` carries the group and
-  candidate, `price_changed` the price the line would be charged now,
+  candidate, `price_changed` a price, though the platform no longer refuses for one,
   `invalid_input` the field issues, and so on; `unrecognized` for a reason the kit
   does not know yet). Show `message` as given: it is written for the shopper.
   Event tickets are the exception: `CartSidebar`'s `ticketCopy` words their

@@ -14,7 +14,7 @@ import type {
   CartLine,
   CartLineComponent,
   CartLineEvent,
-  CartPromotionView,
+  CartQuote,
   CartSnapshot,
 } from './cart-types.js';
 import { CartRequestError, toCartErrorPayload } from './cart-types.js';
@@ -224,7 +224,7 @@ function withLines(cart: CartSnapshot, lines: CartLine[]): CartSnapshot {
  * out of order, and a failed write leaves the display ahead of the server. Its
  * promotions keep their names and nudges and carry no amount. */
 function mergeServerPromotions(serverCart: CartSnapshot) {
-  if (adapter.getPromotions) return;
+  if (canQuote()) return;
   if (!('promotions' in serverCart)) return;
   setState({
     cart: { ...currentCart(), promotions: withoutQuotedSavings(serverCart.promotions ?? []) },
@@ -240,16 +240,25 @@ function bumpCartGeneration() {
   cartGeneration += 1;
 }
 
-/** An edited cart keeps its promotions' names and nudges, not their amounts. */
-function editedCart(cart: CartSnapshot): CartSnapshot {
+/** An edited cart keeps its promotions' names and nudges, not the quote's amounts. */
+function editedCart({ quote: _quote, ...cart }: CartSnapshot): CartSnapshot {
   if (!cart.promotions) return cart;
-  const promotions = withoutQuotedSavings(cart.promotions);
-  return promotions === cart.promotions ? cart : { ...cart, promotions };
+  return { ...cart, promotions: withoutQuotedSavings(cart.promotions) };
 }
 
-function setPromotions(promotions: CartPromotionView[]) {
+/** Show one quote's promotions and amounts, or none. */
+function setQuote({ promotions, totals }: CartQuote) {
   if (!state.cart) return;
-  setState({ cart: { ...state.cart, promotions } });
+  setState({ cart: { ...state.cart, promotions, quote: totals } });
+}
+
+function canQuote() {
+  return adapter.getQuote !== undefined || adapter.getPromotions !== undefined;
+}
+
+async function readQuote(): Promise<CartQuote> {
+  if (adapter.getQuote) return adapter.getQuote();
+  return { promotions: (await adapter.getPromotions?.()) ?? [] };
 }
 
 /** Imperative shell around decidePromotionQuote: gathers the facts, then
@@ -257,7 +266,7 @@ function setPromotions(promotions: CartPromotionView[]) {
 function syncPromotions() {
   if (!state.isConfigured || hasPageSignedOut()) return;
   const decision = decidePromotionQuote({
-    canQuote: typeof adapter.getPromotions === 'function',
+    canQuote: canQuote(),
     isSidebarOpen: state.isSidebarOpen,
     lineCount: state.cart?.lines.length ?? 0,
     hasPromotions: (state.cart?.promotions?.length ?? 0) > 0,
@@ -267,23 +276,21 @@ function syncPromotions() {
     quotedGeneration,
     inFlightGeneration: inFlightQuoteGeneration,
   });
-  if (decision === 'clear') setPromotions([]);
+  if (decision === 'clear') setQuote({ promotions: [] });
   if (decision === 'quote') void quotePromotions();
 }
 
 async function quotePromotions() {
-  const getPromotions = adapter.getPromotions;
-  if (!getPromotions) return;
   const version = adapterVersion;
   const generation = cartGeneration;
   inFlightQuoteGeneration = generation;
 
-  let promotions: CartPromotionView[] | null;
+  let quote: CartQuote | null;
   try {
-    promotions = await getPromotions.call(adapter);
+    quote = await readQuote();
   } catch (error) {
     console.error('[storefront] cart promotion quote failed', error);
-    promotions = null;
+    quote = null;
   }
 
   // configure() with a new adapter resets the quote bookkeeping itself.
@@ -295,15 +302,15 @@ async function quotePromotions() {
     syncPromotions();
     return;
   }
-  if (promotions === null) {
+  if (quote === null) {
     // Promotions are an optional nudge, not cart state: show none, and leave
     // this generation unquoted so the next sheet open or edit retries. No
     // immediate re-sync, which would retry a failing quote in a loop.
-    setPromotions([]);
+    setQuote({ promotions: [] });
     return;
   }
   quotedGeneration = generation;
-  setPromotions(promotions);
+  setQuote(quote);
 }
 
 function restoreRemovedLine(lineId: string) {
@@ -692,8 +699,8 @@ export const cartStore = {
       inFlightQuoteGeneration = null;
       bumpCartGeneration();
       setState({
-        // Promotions belong to the previous adapter's server cart.
-        cart: state.cart ? { ...state.cart, promotions: [] } : null,
+        // The quote belongs to the previous adapter's server cart.
+        cart: state.cart ? { ...state.cart, promotions: [], quote: undefined } : null,
         error: null,
         isConfigured: true,
         isLoading: false,
@@ -801,14 +808,15 @@ export const cartStore = {
     });
   },
 
-  /** A line whose quantity is fixed (a gift card) only goes: 0 removes it,
-   * and any other quantity is refused with `quantity_fixed`, changing nothing. */
+  /** 0 removes the line, as `removeItem` does: it comes back if that fails. A
+   * line whose quantity is fixed (a gift card) only goes: any other quantity is
+   * refused with `quantity_fixed`, changing nothing. */
   updateItem(lineId: string, quantity: number) {
     if (hasPageSignedOut()) return Promise.reject(signedOutCartAction());
     if (!state.isConfigured) return Promise.reject(cartNotReadyError());
+    if (quantity <= 0) return cartStore.removeItem(lineId);
     const fixed = currentCart().lines.find((line) => line.id === lineId)?.quantityFixed === true;
-    if (fixed && quantity > 0) return Promise.reject(quantityFixedError());
-    if (fixed) return cartStore.removeItem(lineId);
+    if (fixed) return Promise.reject(quantityFixedError());
     seeded = true;
     failedLineErrors.delete(lineId);
     bumpCartGeneration();

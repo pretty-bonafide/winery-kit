@@ -584,14 +584,15 @@ export function resolveCartProduct(
  * base input (which carries the display block and product id). The base title
  * is composed for the *default* variation, so pass the bare product title (the
  * CMS seed title) to re-title the line for the selected variation of a product
- * with options; without it the base title is kept. */
+ * with options; without it the base title is kept. The line's price is the
+ * catalog price, also for a member: the cart shows a member's price as a saving. */
 export function buildSelectedCartInput(
   base: AddToCartInput,
   variation: StorefrontProductVariation,
   pricing?: VariationPricing,
   productTitle?: string,
 ): AddToCartInput {
-  const unitPrice = pricing?.customerPrice ?? variation.price ?? base.display?.unitPrice;
+  const unitPrice = pricing?.retailPrice ?? variation.price ?? base.display?.unitPrice;
   const title =
     productTitle === undefined ? base.display?.title : cartLineTitle(productTitle, variation);
 

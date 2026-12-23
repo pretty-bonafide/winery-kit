@@ -59,6 +59,7 @@ class Platform {
   checkoutNames: (item: Item) => boolean = () => true;
   /** When set, checkout decides at once and answers when this settles. */
   checkoutAnswers: Promise<void> | null = null;
+  failsRemovals = false;
 
   private seatsOf = ({ productVariationId, quantity }: Item) =>
     quantity *
@@ -87,6 +88,7 @@ class Platform {
           name: EVENT.name,
           storedName: `${EVENT.name} — ${ticket.name}`,
           productSlug: EVENT.slug,
+          listPrice: this.prices[ticket.productVariationId] ?? ticket.price,
           price: (this.prices[ticket.productVariationId] ?? ticket.price) - this.centsOff,
           event: {
             id: EVENT.id,
@@ -122,9 +124,12 @@ class Platform {
     }
     if (request === 'POST /checkout/quote') {
       const count = this.items.filter(isTicket).reduce((sum, item) => sum + item.quantity, 0);
+      const net = this.items.map(this.line).reduce((sum, i) => sum + i.price * i.quantity, 0);
       const promotion = { id: 'promo', name: 'Early Bird', description: '' };
       const applied = this.centsOff > 0 ? [promotion] : [];
       const calculation = {
+        subtotal: net + count * this.centsOff,
+        totalDiscount: count * this.centsOff,
         appliedPromotions: applied.map(() => ({
           promotion,
           discountAmount: count * this.centsOff,
@@ -149,6 +154,7 @@ class Platform {
       return Response.json({ draftId: 'd', itemId: written?.id });
     }
     if (request.startsWith('DELETE')) {
+      if (this.failsRemovals) return Response.json({ message: 'PLATFORM' }, { status: 500 });
       this.items = this.items.filter((item) => item.id !== id);
       return Response.json({});
     }
@@ -295,12 +301,13 @@ describe('a ticket line', () => {
 describe("a ticket's price", () => {
   const amount = (selector: string) => container.querySelector(selector)?.textContent;
 
-  it('is the one the page read last, for the whole line, whatever a write answers', async () => {
+  it('is the one the page read last, for the whole line, over a subtotal from the store', async () => {
     openCart();
     await add(tickets(GENERAL, 1));
     platform.prices['var-general'] = 14000;
     await add(tickets({ ...GENERAL, price: 15000 }, 1));
-    expect(amount('.pgc-total-sub')).toBe('$300');
+    expect(lineOf('General').querySelector('.pgc-price')?.textContent).toBe('$150');
+    expect(amount('.pgc-total-sub')).toBe('$280');
     await less('General');
     expect(lineOf('General').querySelector('.pgc-price')?.textContent).toBe('$150');
   });
@@ -365,6 +372,40 @@ describe('a cart used by keyboard or screen reader', () => {
     await remove('General');
     expect(document.activeElement?.getAttribute('aria-label')).toBe('Close cart');
   });
+});
+
+describe('a line whose removal fails', () => {
+  for (const [what, text] of [
+    ['wine', 'Syrah'],
+    ['a ticket', 'General'],
+  ])
+    for (const [how, takeAway] of [
+      ['minus at quantity one', less],
+      ['Remove', remove],
+    ] as const)
+      it(`comes back with its error, for ${what} and ${how}, and can be settled`, async () => {
+        openCart();
+        await add({ ...WINE, display: { title: 'Syrah', unitPrice: 4000 } }, tickets(GENERAL, 1));
+        platform.failsRemovals = true;
+        await takeAway(text);
+        expect(container.querySelectorAll('.pgc-item')).toHaveLength(2);
+        expect(messageOn(text)).toBeTruthy();
+        expect(checkoutButton()?.disabled).toBe(true);
+
+        await more(text);
+        expect(messageOn(text)).toBeUndefined();
+        expect(checkoutButton()?.disabled).toBe(false);
+        expect(platform.items.map((item) => item.quantity).sort()).toEqual([1, 2]);
+
+        await less(text);
+        await takeAway(text);
+        expect(messageOn(text)).toBeTruthy();
+        platform.failsRemovals = false;
+        await takeAway(text);
+        expect(container.querySelectorAll('.pgc-item')).toHaveLength(1);
+        expect(checkoutButton()?.disabled).toBe(false);
+        expect(platform.items).toHaveLength(1);
+      });
 });
 
 describe('a refused ticket', () => {
