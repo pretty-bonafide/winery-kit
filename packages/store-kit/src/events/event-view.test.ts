@@ -11,7 +11,12 @@ import {
   type TicketRead,
   whenLabel,
 } from './event-view.js';
-import { eventSchema, type PublicEvent, type PublicEventTicketClass } from './schemas.js';
+import {
+  eventSchema,
+  type PublicEvent,
+  type PublicEventSeatAvailability,
+  type PublicEventTicketClass,
+} from './schemas.js';
 
 const STORE_URL = 'https://store.example/products/bubbles-and-brunch';
 const NOW = new Date('2027-03-01T18:00:00Z');
@@ -21,46 +26,51 @@ const [GENERAL] = EVENT.ticketClasses;
 const PAGE = eventPageOf(EVENT, { storeUrl: STORE_URL });
 
 const TABLE_FOR_FOUR: PublicEventTicketClass = {
+  ...GENERAL,
   productVariationId: 'var-table-4',
   name: 'Table for four',
   note: 'One table by the pool, seated together.',
   position: 1,
   price: 48000,
   seatsPerUnit: 4,
-  seatAvailability: { kind: 'low', remaining: 3 },
-  maxPurchasableQuantity: 3,
 };
 const TABLE_FOR_EIGHT: PublicEventTicketClass = {
+  ...GENERAL,
   productVariationId: 'var-table-8',
   name: 'Table for eight',
   note: null,
   position: 2,
   price: 92000,
   seatsPerUnit: 8,
-  seatAvailability: { kind: 'sold_out' },
-  maxPurchasableQuantity: 0,
 };
 
-const ready = (changes: Partial<PublicEvent> = {}): TicketRead => {
-  const { membersOnly, salesWindow, seatAvailability, ticketClasses } = { ...EVENT, ...changes };
-  return { kind: 'ready', membersOnly, salesWindow, seatAvailability, ticketClasses };
-};
-/** One General class with `remaining` seats left, as the store would answer. */
-const generalWith = (remaining: number): TicketRead => {
-  const seatAvailability =
-    remaining === 0
-      ? ({ kind: 'sold_out' } as const)
-      : remaining > 10
-        ? ({ kind: 'available' } as const)
-        : ({ kind: 'low', remaining } as const);
+const ready = (changes: Partial<PublicEvent> = {}): TicketRead => ({
+  kind: 'ready',
+  ...EVENT,
+  ...changes,
+});
+
+/** The event with `seats` left, as the store answers it: above ten, every class
+ * is `available` and it says no more; at ten or fewer, each class counts how
+ * many of it fit. */
+const withSeats = (seats: number, classes = [GENERAL]): TicketRead => {
+  const availability = (units: number): PublicEventSeatAvailability => {
+    if (seats > 10) return { kind: 'available' };
+    return units === 0 ? { kind: 'sold_out' } : { kind: 'low', remaining: units };
+  };
   return ready({
-    seatAvailability,
-    ticketClasses: [
-      { ...GENERAL, seatAvailability, maxPurchasableQuantity: Math.min(remaining, 10) },
-    ],
+    seatAvailability: availability(seats),
+    ticketClasses: classes.map((ticket) => {
+      const units = Math.floor(seats / ticket.seatsPerUnit);
+      return {
+        ...ticket,
+        seatAvailability: availability(units),
+        maxPurchasableQuantity: seats > 10 ? 10 : units,
+      };
+    }),
   });
 };
-const THREE_TYPES = ready({ ticketClasses: [GENERAL, TABLE_FOR_FOUR, TABLE_FOR_EIGHT] });
+const THREE_CLASSES = [GENERAL, TABLE_FOR_FOUR, TABLE_FOR_EIGHT];
 
 const NOT_OPEN = ready({
   salesWindow: { kind: 'not_yet_open', opensAt: '2027-02-01T18:00:00Z' },
@@ -109,17 +119,17 @@ describe('eventView: the approved states', () => {
     });
   });
 
-  it('three ticket types: nothing, "Only 3 left" and "Sold out"', () => {
-    const view = eventView(PAGE, THREE_TYPES, { 'var-general': 2 }, NOW);
+  it('three ticket types with seven seats left: a count each, and "Sold out"', () => {
+    const view = eventView(PAGE, withSeats(7, THREE_CLASSES), { 'var-general': 2 }, NOW);
     expect(view.rows?.map((row) => [row.name, row.price, row.admits, row.note, row.seats])).toEqual(
       [
-        ['General', '$125 per ticket', undefined, 'This is a 21 and over event.', undefined],
+        ['General', '$125 per ticket', undefined, 'This is a 21 and over event.', 'Only 7 left'],
         [
           'Table for four',
           '$480 per ticket',
           'Admits 4 guests',
           'One table by the pool, seated together.',
-          'Only 3 left',
+          'Only 1 left',
         ],
         ['Table for eight', '$920 per ticket', 'Admits 8 guests', undefined, 'Sold out'],
       ],
@@ -128,8 +138,16 @@ describe('eventView: the approved states', () => {
     expect(view.button?.label).toBe('Add to cart · $250');
   });
 
+  it('three ticket types with fourteen seats left: no count, and the cart decides', () => {
+    // Four tables take sixteen seats. The store does not say so here: the cart
+    // refuses them.
+    const view = eventView(PAGE, withSeats(14, THREE_CLASSES), { 'var-table-4': 4 }, NOW);
+    expect(view.rows?.map((row) => row.seats)).toEqual([undefined, undefined, undefined]);
+    expect(view.button).toMatchObject({ label: 'Add to cart · $1,920', enabled: true });
+  });
+
   it('sold out', () => {
-    const view = eventView(PAGE, generalWith(0), { 'var-general': 1 }, NOW);
+    const view = eventView(PAGE, withSeats(0), { 'var-general': 1 }, NOW);
     expect(view.notice).toEqual({
       title: 'This event is sold out',
       body: 'Every seat is taken. Check back in case seats are released.',
@@ -146,12 +164,12 @@ describe('eventView: the approved states', () => {
   });
 
   it('sold out when no class can be bought, though the event has seats', () => {
-    const view = eventView(PAGE, ready({ ticketClasses: [TABLE_FOR_EIGHT] }), {}, NOW);
+    const view = eventView(PAGE, withSeats(7, [TABLE_FOR_EIGHT]), {}, NOW);
     expect(view.notice?.title).toBe('This event is sold out');
   });
 
   it('not open yet', () => {
-    const view = eventView(PAGE, NOT_OPEN, {}, NOW);
+    const view = eventView(PAGE, NOT_OPEN, {}, new Date('2027-01-15T18:00:00Z'));
     expect(view.notice).toEqual({
       title: 'Tickets go on sale Monday, February 1 at 10:00 AM PST',
     });
@@ -229,7 +247,7 @@ describe('eventView: the approved states', () => {
       { kind: 'not-found' },
       NOT_OPEN,
       CLOSED,
-      generalWith(0),
+      withSeats(0),
       ready({ membersOnly: true }),
     ];
     for (const read of reads) {
@@ -247,13 +265,12 @@ describe('eventView: seats and quantities', () => {
     [1, 'Only 1 left'],
     [0, 'Sold out'],
   ])('with %i left says %s', (remaining, label) => {
-    expect(eventView(PAGE, generalWith(remaining), {}, NOW).rows?.[0].seats).toBe(label);
+    expect(eventView(PAGE, withSeats(remaining), {}, NOW).rows?.[0].seats).toBe(label);
   });
 
   it('names no seat count above ten in any state', () => {
     const reads = [
-      ...Array.from({ length: 41 }, (_, remaining) => generalWith(remaining)),
-      THREE_TYPES,
+      ...Array.from({ length: 41 }, (_, seats) => withSeats(seats, THREE_CLASSES)),
       NOT_OPEN,
       CLOSED,
       ready({ membersOnly: true }),
@@ -283,7 +300,7 @@ describe('eventView: seats and quantities', () => {
 
   it('stops at maxPurchasableQuantity when few are left, and adds no more than that', () => {
     const at = (quantity: number) =>
-      eventView(PAGE, generalWith(3), { 'var-general': quantity }, NOW);
+      eventView(PAGE, withSeats(3), { 'var-general': quantity }, NOW);
     expect(at(2).rows?.[0].stepper).toMatchObject({ quantity: 2, canAdd: true });
     expect(at(3).rows?.[0].stepper).toMatchObject({ quantity: 3, canAdd: false });
     // Chosen before a newer read said three.
@@ -293,32 +310,18 @@ describe('eventView: seats and quantities', () => {
   });
 
   it('asks for a choice before it adds', () => {
-    const view = eventView(PAGE, THREE_TYPES, {}, NOW);
+    const view = eventView(PAGE, withSeats(14, THREE_CLASSES), {}, NOW);
     expect(view.button).toEqual({ label: 'Choose tickets', enabled: false, chosen: [] });
     expect(view.rows?.[0].stepper?.canRemove).toBe(false);
   });
 
   it('never adds a sold-out class chosen earlier', () => {
-    const view = eventView(PAGE, THREE_TYPES, { 'var-table-8': 1 }, NOW);
+    const view = eventView(PAGE, withSeats(7, THREE_CLASSES), { 'var-table-8': 1 }, NOW);
     expect(view.button?.enabled).toBe(false);
   });
 
   it('refuses choices that together take more seats than the store says are left', () => {
-    const read = ready({
-      seatAvailability: { kind: 'low', remaining: 9 },
-      ticketClasses: [
-        {
-          ...GENERAL,
-          seatAvailability: { kind: 'low', remaining: 9 },
-          maxPurchasableQuantity: 9,
-        },
-        {
-          ...TABLE_FOR_FOUR,
-          seatAvailability: { kind: 'low', remaining: 2 },
-          maxPurchasableQuantity: 2,
-        },
-      ],
-    });
+    const read = withSeats(9, [GENERAL, TABLE_FOR_FOUR]);
     const fits = eventView(PAGE, read, { 'var-general': 1, 'var-table-4': 2 }, NOW);
     expect(fits.button?.label).toBe('Add to cart · $1,085');
     expect(fits.problem).toBeUndefined();
