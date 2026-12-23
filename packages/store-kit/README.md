@@ -41,7 +41,7 @@ const home = await reader.getCollection('site-home')
 const clubs = await reader.listClubs()
 const club = await reader.getClub('estate')
 const events = await reader.listEvents()
-const event = await reader.getEvent(events[0].id) // or its slug
+const event = await reader.getEvent('bubbles-and-brunch') // or its id
 ```
 
 Use the full API root ending in `/api/public/v1` and an allowlisted site
@@ -74,8 +74,9 @@ catalog also exports `PublicClubType`, `PublicClubReleaseCadence` and
 `estimatedReleasePrice` is a guide in integer cents. The actual price
 is determined at release.
 
-`listEvents()` returns the upcoming published events on the key's storefront.
-`getEvent(idOrSlug)` also returns a published event that is over, and null for
+`listEvents()` returns the published events on the key's storefront, and an
+empty list when there are none. An event stays in the list until its day is over
+at the venue, though it may have ended that afternoon. `getEvent(idOrSlug)` also returns a published event that is over, and null for
 a draft, an archived event or one on another storefront. Both use
 `PublicEvent`. See [`/events`](#events) for what a page may keep of it.
 
@@ -136,7 +137,10 @@ Import from a subpath; there is no root entry.
 ### `/events`
 
 An event page is built ahead of time from the event's text, and reads what
-changes in the browser on each view.
+changes in the browser on each view, by the event's `id`.
+
+The store's API must answer `GET /events` before event pages go live. A store
+without that route answers 404, which these pages show as closed sales.
 
 ```ts
 import { eventPageOf, eventView, fetchTicketRead } from '@bonafide/store-kit/events';
@@ -146,22 +150,30 @@ const page = eventPageOf(event, {
   storeUrl: `https://store.example.com/products/${event.slug}`,
 });
 
-// In the browser, on each view. Nothing is cached.
+// In the browser, on each view, past the browser's HTTP cache.
 const read = await fetchTicketRead(page.id, storefrontApi);
 const view = eventView(page, read, { [ticketClassId]: 2 }, new Date());
 ```
 
-`eventView` is pure. It returns the ticket rows, the notice, the button and the
-small print to draw, in words from `EVENT_COPY`. Pass `{ kind: 'loading' }`
+`eventView` is pure. It returns when and where the event is, the ticket rows, the
+notice, the button and the small print to draw, in words from `EVENT_COPY`. Pass `{ kind: 'loading' }`
 until the read answers, and `null` for the time in the page built ahead of time
 and in the browser's first render of it.
 
+- **Date and place.** The winery may move an event after its page was built. Draw
+  `view.when` and `view.where`: the live read's answer once it is ready, and
+  until then, or if it fails, what the page was built with. "This event has
+  passed." follows the same rule.
 - **Seats.** The store says `available`, `low` or `sold_out`. The page says
   nothing, "Only N left" or "Sold out". N is never above 10, and an answer that
-  names more is refused. The kit never works out seats itself.
+  names more is refused. The kit never works out seats itself: with 14 seats left
+  the store says `available` for a table for four, and the cart refuses a fourth
+  one.
 - **Quantity.** While a ticket class is `available` there is no limit, and the
   cart refuses what does not fit. When it is `low`, the limit is the store's
   `maxPurchasableQuantity`.
+- **Sales window.** The view follows the store's answer, not the shopper's clock.
+  Read again to learn that sales have opened or closed.
 - **Read failures.** A 404 for a page already built (the event was paused,
   archived or cancelled) reads as closed. Any other failure offers "Try again".
 - **Time.** `whenLabel`, `instantLabel` and `isPast` use the venue's time zone,

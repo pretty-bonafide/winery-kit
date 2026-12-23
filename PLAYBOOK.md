@@ -263,10 +263,13 @@ For club pages, use `catalog.listClubs()` for the storefront directory and
 `club.changed` in the rebuild digest (§5).
 
 For event pages, build one page per `catalog.listEvents()` entry with
-`eventPageOf` from `@bonafide/store-kit/events`, and read price, seats and the
-sales window in the browser. The list leaves out events that are over: to keep
-a page after its event, build it with `catalog.getEvent(id)`. The platform sends no change event for events yet,
-so also rebuild on a schedule (§5).
+`eventPageOf` from `@bonafide/store-kit/events`, and read price, seats, the
+sales window and any new date or place in the browser. The list may be empty. It
+drops an event once its day is over at the venue: to keep a page after that,
+build it with `catalog.getEvent(id)`. The platform sends no change event for
+events yet, so also rebuild on a schedule (§5). Publish event pages only once the
+store's API answers `GET /events`: without that route the live read gets a 404,
+which the pages show as closed sales.
 
 The API also accepts a server-only Bearer secret without Origin. In
 `wine-turbo/apps/customer-site/server/public-api`, `auth.ts` bypasses the
