@@ -271,6 +271,11 @@ events yet, so also rebuild on a schedule (§5). Publish event pages only once t
 store's API answers `GET /events`: without that route the live read gets a 404,
 which the pages show as closed sales (or, once the event is over, as passed).
 
+To sell the tickets, put `EventTickets` from `@bonafide/store-ui/events` on the
+event page, and give the site's `CartSidebar` `ticketCopy={ticketCartCopy}` on
+every page. Let the panel draw the date and the place. A custom `mapLine` must
+pass the line's `event` on.
+
 The API also accepts a server-only Bearer secret without Origin. In
 `wine-turbo/apps/customer-site/server/public-api`, `auth.ts` bypasses the
 Origin check for that strategy and never falls back on invalid credentials.

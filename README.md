@@ -650,6 +650,9 @@ if (card?.purchase?.kind === 'gift-card') {
   candidate, `price_changed` the price the line would be charged now,
   `invalid_input` the field issues, and so on; `unrecognized` for a reason the kit
   does not know yet). Show `message` as given: it is written for the shopper.
+  Event tickets are the exception: `CartSidebar`'s `ticketCopy` words their
+  refusals. See `/events` in the
+  [store-kit README](packages/store-kit/README.md#events).
 - **A gift-card or configured add settles when the platform answers.** The line
   appears at once; the promise (and `useAddToCart`'s `status`) waits for the
   write, and a refused add is taken back off the cart before it rejects. A

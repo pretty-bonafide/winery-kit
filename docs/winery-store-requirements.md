@@ -259,7 +259,7 @@ test suites) and `winery-kit/packages/store-ui` (PurchasePanel compound API);
 
 **Cart contract** (normalized across adapters)
 - `CartSnapshot`: `{ id, currency: 'USD', itemCount, subtotal (cents), checkoutUrl, lines, updatedAt }`
-- `CartLine`: `{ id, productId, purchaseOptionId?, variantId?, sku?, title, quantity, unitPrice (cents), imageUrl?, components?, giftCard?, configuration?, quantityFixed? }`
+- `CartLine`: `{ id, productId, purchaseOptionId?, variantId?, sku?, title, quantity, unitPrice (cents), imageUrl?, components?, giftCard?, configuration?, event?, quantityFixed? }`
 - **Adds** (`CartAddInput`, tagged by `kind`): a product `{ kind?: 'product', productId, purchaseOptionId, quantity?, display? }`
   (unchanged; `kind` may be left out), a gift card `{ kind: 'gift-card', productId, amountCents, recipientEmail, message?, productSlug?, display? }`,
   and a configured bundle `{ kind: 'configured-bundle', productVariationId, choices, modifierIds?, expectedUnitPriceCents?, quantity?, productSlug?, display? }`.
@@ -273,6 +273,12 @@ test suites) and `winery-kit/packages/store-ui` (PurchasePanel compound API);
   checked with `checkGiftCardAmount(purchase, amountCents)`: an amount not in
   `purchase.amountsCents` is refused, never swapped. The adapter mints a gift card's
   `idempotencyKey` (a UUID) once per add and reuses it on every retry of that add.
+- **Event tickets.** A ticket is a product add with
+  `event: { id, startsAt, timezone, ticketClassName }`, built by `ticketAddInput`
+  (`/events`). One line per ticket type, titled with the event. A refused ticket is
+  `ticket_refused`, with the platform's reason in `refusal.reason` and, from checkout,
+  the refused lines in `refusal.itemIds`. A ticket type whose seats run short is sent
+  again after another line is lowered or removed. Removing a ticket is never refused.
 - **Planning the add.** `planCartAdd({ seed, product, order? })` (`/pdp`) builds the add
   for every `purchase.kind` from the CMS seed, the product read and the shopper's order:
   a product (or no descriptor) is the unchanged default-variation add; a fixed bundle is
@@ -330,6 +336,9 @@ test suites) and `winery-kit/packages/store-ui` (PurchasePanel compound API);
 - A gift-card line (`giftCard`, `quantityFixed`) has Remove and no quantity stepper, and
   shows `For <recipient email>` under its name when the card has one (`recipientCaption`
   rewords it).
+- A ticket line shows its ticket type and the event's date in the venue's time zone, and
+  a refusal on its own line, in the words of `ticketCopy` (`ticketCartCopy` from
+  `/events`). Without `ticketCopy` it has no caption and shows the platform's message.
 - A gift-card or configured-bundle add shows its line at once and settles when the
   platform answers. A refused one is taken back off the cart (the line goes, or returns to
   its quantity before the add) and the platform's message shows as the cart error.
@@ -633,6 +642,7 @@ POST   /auth/token                   0.7.x sites: code exchange + refresh (site 
 | `data.reason: gift_card_not_found`, `gift_card_amount_not_offered`, `gift_card_requires_gift_line` or `idempotency_key_reused` | `gift_card_refused` |
 | `data.reason: quantity_fixed` (a gift card) | `quantity_fixed` |
 | `data.reason: component_line_fixed` (PATCH/DELETE on a bundle's component item) | `quantity_fixed`: the kit only holds the bundle line, so it never sends this; if it arrives, the platform's message ("Change or remove the bundle instead.") shows verbatim |
+| `data.reason: ticket_sales_not_open`, `ticket_sales_closed`, `ticket_sold_out`, `ticket_not_listed` or `ticket_not_enough_seats` (checkout and bulk refusals also carry `data.itemIds`) | `ticket_refused` |
 | checkout 4xx / validation failure | `checkout_unavailable` |
 | network/other | `cart_request_failed` |
 
@@ -759,7 +769,10 @@ panel/cart plumbing as products.
 
 **Detail behavior**
 - `/event/[slug]` redirects to the events index when the event does not exist or is hidden.
-- CTA resolution ladder:
+- **Events kept in Bonafide** (`catalog.listEvents()`): build the page with `eventPageOf`
+  and sell the tickets with `EventTickets` from `@bonafide/store-ui/events`. The panel
+  decides what to offer from the store's live answer; the ladder below does not apply.
+- **Events kept in the CMS**: CTA resolution ladder:
   1. `storefrontProductSlug` present: render the brand purchase panel with `unitNoun="ticket"`
      and a CMS display seed; live product IDs, SKU, price, and availability come from the
      storefront API.
