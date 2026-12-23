@@ -3,7 +3,7 @@
 Status: canonical
 Owner: Pretty Good engineering
 Applies to: every winery site
-Last verified: 2026-12-17
+Last verified: 2026-12-23
 Update trigger: an invariant is added, changed or retired, or a site is added.
 
 Non-negotiable rules every Pretty Good winery site must follow. These are
@@ -24,7 +24,7 @@ they never overlap:
 - **Catalog and collections: the Bonafide Storefront API (`/api/public/v1`).**
   It owns product metadata and product collections: names, vintages, varietals,
   AVA, ABV, case production, descriptions, bottle images, the ordered site
-  collections, prices, stock, allocations and clubs.
+  collections, prices, stock, allocations, clubs and events.
 - **Editorial: the CMS (Sanity).** It owns editorial pages and optional
   per-product editorial overlays: brand storytelling, winemaker quotes,
   art-directed overrides and custom SEO overrides.

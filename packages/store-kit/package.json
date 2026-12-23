@@ -34,6 +34,10 @@
       "types": "./dist/catalog/index.d.ts",
       "default": "./dist/catalog/index.js"
     },
+    "./events": {
+      "types": "./dist/events/index.d.ts",
+      "default": "./dist/events/index.js"
+    },
     "./cart": {
       "types": "./dist/cart/index.d.ts",
       "default": "./dist/cart/index.js"

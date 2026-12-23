@@ -1,11 +1,13 @@
 // @vitest-environment node
 import { expect, expectTypeOf, it, vi } from 'vitest';
+import EVENT from '../events/__fixtures__/event.json';
 import {
   BonafideCatalogError,
   createCatalogReader,
   formatWineVintage,
   getWineDisplayName,
   type PublicClub,
+  type PublicEvent,
   type PublicProduct,
   type VintageKind,
   vintageKindSchema,
@@ -348,5 +350,44 @@ it.each([
   const { fetch, reader } = setup();
   fetch.mockResolvedValueOnce(Response.json({ ...club, ...fields }));
   await expect(reader.getClub(club.slug)).rejects.toBeInstanceOf(BonafideCatalogError);
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it('lists events and reads one by ID or slug', async () => {
+  const { fetch, reader } = setup();
+  fetch.mockImplementation(async (url) =>
+    Response.json(String(url).endsWith('/events') ? [{ ...EVENT, later: 'ignored' }] : EVENT),
+  );
+  expect(await reader.listEvents()).toEqual([EVENT]);
+  expect(await reader.getEvent(EVENT.id)).toEqual(EVENT);
+  expect(await reader.getEvent('dîner/été')).toEqual(EVENT);
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    `${baseUrl}/events`,
+    `${baseUrl}/events/${EVENT.id}`,
+    `${baseUrl}/events/d%C3%AEner%2F%C3%A9t%C3%A9`,
+  ]);
+  expectTypeOf(await reader.listEvents()).toEqualTypeOf<PublicEvent[]>();
+});
+
+it('answers null for an event the store does not publish, and an empty list', async () => {
+  const { fetch, reader } = setup();
+  fetch
+    .mockResolvedValueOnce(new Response(null, { status: 404 }))
+    .mockResolvedValueOnce(Response.json([]));
+  expect(await reader.getEvent('draft')).toBeNull();
+  expect(await reader.listEvents()).toEqual([]);
+});
+
+it.each([
+  { startsAt: 'May 16' },
+  { timezone: 'Pacific/Paso_Robles' },
+  { salesWindow: { kind: 'open' } },
+  { seatAvailability: { kind: 'low', remaining: 11 } },
+  { seatAvailability: { kind: 'low', remaining: 0 } },
+  { ticketClasses: [] },
+])('fails the build on an event with %j', async (fields) => {
+  const { fetch, reader } = setup();
+  fetch.mockResolvedValueOnce(Response.json([EVENT, { ...EVENT, ...fields }]));
+  await expect(reader.listEvents()).rejects.toBeInstanceOf(BonafideCatalogError);
   expect(fetch).toHaveBeenCalledTimes(1);
 });
