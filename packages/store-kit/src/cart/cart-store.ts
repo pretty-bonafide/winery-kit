@@ -142,8 +142,6 @@ const drainingLines = new Map<string, Promise<void>>();
 const drainTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const failedLineErrors = new Map<string, CartErrorPayload>();
 const removedLineSnapshots = new Map<string, CartLine>();
-/** What the store holds of each ticket line, by displayed line id. */
-const savedTickets = new Map<string, { eventId: string; quantity: number }>();
 
 // --- A page that has signed out -----------------------------------------------
 // Once this page has signed out (storefront-api/page-sign-out.ts) the store
@@ -344,34 +342,6 @@ function markRefusedTicketLines(error: unknown) {
   }
 }
 
-function rememberSavedTickets(cart: CartSnapshot) {
-  savedTickets.clear();
-  for (const { id, event, quantity } of cart.lines)
-    if (event) savedTickets.set(id, { eventId: event.id, quantity });
-}
-
-/** The store now holds `quantity` of a line. Tickets of one event share its
- * seats, so when it holds fewer of one, the event's lines refused for want of
- * seats may fit: each is sent again. */
-function lineSaved(lineId: string, quantity: number) {
-  const before = savedTickets.get(lineId);
-  const eventId = before?.eventId ?? currentCart().lines.find(({ id }) => id === lineId)?.event?.id;
-  if (eventId === undefined) return;
-  if (quantity > 0) savedTickets.set(lineId, { eventId, quantity });
-  else savedTickets.delete(lineId);
-  if (before && quantity < before.quantity) retryLinesShortOfSeats(eventId);
-}
-
-function retryLinesShortOfSeats(eventId: string) {
-  for (const [lineId, error] of failedLineErrors) {
-    if (error.refusal?.reason !== 'ticket_not_enough_seats') continue;
-    const line = currentCart().lines.find(({ id }) => id === lineId);
-    if (line?.event?.id !== eventId || pendingQuantity.has(lineId)) continue;
-    pendingQuantity.set(lineId, line.quantity);
-    scheduleDrainLine(lineId);
-  }
-}
-
 function clearLineState(lineId: string) {
   failedLineErrors.delete(lineId);
   setState({});
@@ -388,9 +358,9 @@ function serverIdFor(localId: string): string | null {
 
 /** Learn the real server id for a just-added line from the add response, so
  * later edits (and checkout) target the right line. The displayed line keeps
- * its local quantity and price (a ticket's price is `takeTicketPrices`'s) and
- * takes only what the platform names: what a bundle holds, a ticket's event, and
- * a gift card's or configured bundle's title. */
+ * its local quantity and price and takes only what the platform names: what a
+ * bundle holds, a ticket's event, and a gift card's or configured bundle's
+ * title. */
 function adoptServerLineId(optId: string, input: CartAddInput, serverCart: CartAddResult) {
   const serverLine = findAddedServerLine(input, serverCart);
   if (!serverLine) return false;
@@ -437,23 +407,6 @@ function adoptServerLineId(optId: string, input: CartAddInput, serverCart: CartA
   // Flush edits that were queued against the not-yet-acknowledged line.
   if (pendingQuantity.has(optId)) void drainLine(optId);
   return true;
-}
-
-/** Ticket lines cost what the store's answer says, so a price that changed since
- * the page read it shows once. Every other line keeps the price it was added at. */
-function takeTicketPrices(serverCart: CartSnapshot) {
-  const { cart } = state;
-  if (!cart) return;
-  const priced = cart.lines.map((line) => {
-    if (!line.event) return line;
-    const serverId = serverIdFor(line.id);
-    const held = serverCart.lines.find(({ id }) => id === serverId);
-    return held && held.unitPrice !== line.unitPrice
-      ? { ...line, unitPrice: held.unitPrice }
-      : line;
-  });
-  if (priced.some((line, index) => line !== cart.lines[index]))
-    setState({ cart: withLines(cart, priced) });
 }
 
 function sameEvent(a: CartLineEvent | undefined, b: CartLineEvent): boolean {
@@ -655,8 +608,6 @@ async function drainLineQueue(localId: string, version: number) {
           if (isStale()) return;
           mergeServerPromotions(serverCart);
           if (!adoptServerLineId(localId, input, serverCart)) throw missingServerLineError();
-          takeTicketPrices(serverCart);
-          lineSaved(localId, target);
           // Saved, so an earlier refusal of this line no longer stands.
           clearLineState(localId);
         } catch (error) {
@@ -675,7 +626,6 @@ async function drainLineQueue(localId: string, version: number) {
           const serverCart = await adapter.removeItem(serverId);
           if (isStale()) return;
           mergeServerPromotions(serverCart);
-          takeTicketPrices(serverCart);
           clearLineState(localId);
           serverLineIds.delete(localId);
           optimisticInputs.delete(localId);
@@ -684,10 +634,8 @@ async function drainLineQueue(localId: string, version: number) {
           const serverCart = await adapter.updateItem(serverId, target);
           if (isStale()) return;
           mergeServerPromotions(serverCart);
-          takeTicketPrices(serverCart);
           clearLineState(localId);
         }
-        lineSaved(localId, target);
       } catch (error) {
         if (isStale()) return;
         if (pendingQuantity.has(localId)) continue;
@@ -735,7 +683,6 @@ export const cartStore = {
       drainingLines.clear();
       failedLineErrors.clear();
       removedLineSnapshots.clear();
-      savedTickets.clear();
       for (const lineId of [...pendingAdds.keys()]) rejectPendingAdds(lineId, cartNotReadyError());
       quotedGeneration = null;
       inFlightQuoteGeneration = null;
@@ -751,10 +698,7 @@ export const cartStore = {
     }
     if ('initialCart' in options) {
       const cart = options.initialCart ?? null;
-      if (cart) {
-        seeded = true;
-        rememberSavedTickets(cart);
-      }
+      if (cart) seeded = true;
       bumpCartGeneration();
       setState({ cart });
     }
@@ -796,7 +740,6 @@ export const cartStore = {
         if (version !== adapterVersion) return cart;
         if (!seeded) {
           seeded = true;
-          rememberSavedTickets(cart);
           bumpCartGeneration();
           setState({ cart, isLoading: false });
           // Quotes only if the sheet was opened while the cart was loading.

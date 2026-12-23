@@ -52,6 +52,9 @@ class Platform {
   requests: string[] = [];
   /** What a ticket class costs now, when it is not what the page read. */
   prices: Record<string, number> = {};
+  /** A promotion's cents off each ticket: a line's `price` has it taken off
+   * already, and the quote names the whole saving. */
+  centsOff = 0;
   /** The variations a refused checkout names. */
   checkoutNames: (item: Item) => boolean = () => true;
 
@@ -82,7 +85,7 @@ class Platform {
           name: EVENT.name,
           storedName: `${EVENT.name} — ${ticket.name}`,
           productSlug: EVENT.slug,
-          price: this.prices[ticket.productVariationId] ?? ticket.price,
+          price: (this.prices[ticket.productVariationId] ?? ticket.price) - this.centsOff,
           event: {
             id: EVENT.id,
             startsAt: EVENT.startsAt,
@@ -113,6 +116,22 @@ class Platform {
           itemIds: this.items.filter((i) => isTicket(i) && this.checkoutNames(i)).map((i) => i.id),
         }) ?? Response.json({ checkoutUrl: `${location.origin}/#checkout`, sessionId: 's' })
       );
+    if (request === 'POST /checkout/quote') {
+      const count = this.items.filter(isTicket).reduce((sum, item) => sum + item.quantity, 0);
+      const promotion = { id: 'promo', name: 'Early Bird', description: '' };
+      const applied = this.centsOff > 0 ? [promotion] : [];
+      const calculation = {
+        appliedPromotions: applied.map(() => ({
+          promotion,
+          discountAmount: count * this.centsOff,
+        })),
+        promotionDisplay: {
+          progress: [],
+          appliedPromotions: applied.map((each) => ({ ...each, hasFreeShipping: false })),
+        },
+      };
+      return Response.json({ drafts: [{ calculation }] });
+    }
     if (request === 'POST /carts/current/items' || request.startsWith('PATCH')) {
       const next = id
         ? this.items.map((item) => (item.id === id ? { ...item, quantity: body.quantity } : item))
@@ -270,39 +289,27 @@ describe('a ticket line', () => {
 });
 
 describe("a ticket's price", () => {
-  const subtotal = () => container.querySelector('.pgc-total-sub')?.textContent;
+  const amount = (selector: string) => container.querySelector(selector)?.textContent;
 
-  it('is the one the store answers an add with', async () => {
-    platform.prices['var-general'] = 15000;
-    openCart();
-    await add(tickets(GENERAL, 2));
-    expect(lineOf('General').textContent).toContain('$150');
-    expect(subtotal()).toBe('$300');
-    expect(cartStore.getSnapshot().cart?.subtotal).toBe(30000);
-  });
-
-  it('follows a new price when more are added at it, and when a quantity changes', async () => {
+  it('is the one the page read last, for the whole line, whatever a write answers', async () => {
     openCart();
     await add(tickets(GENERAL, 1));
-    expect(subtotal()).toBe('$125');
-    platform.prices['var-general'] = 15000;
-    await act(async () => {
-      await cartStore.addItem(tickets({ ...GENERAL, price: 15000 }, 1));
-    });
-    expect(subtotal()).toBe('$300');
-    await settle();
-    expect(subtotal()).toBe('$300');
-    platform.prices['var-general'] = 10000;
+    platform.prices['var-general'] = 14000;
+    await add(tickets({ ...GENERAL, price: 15000 }, 1));
+    expect(amount('.pgc-total-sub')).toBe('$300');
     await less('General');
-    expect(subtotal()).toBe('$100');
+    expect(lineOf('General').querySelector('.pgc-price')?.textContent).toBe('$150');
   });
 
-  it('leaves the price of wine as it was added', async () => {
+  it('has a promotion taken off once', async () => {
+    platform.centsOff = 1250;
     openCart();
-    await add({ ...WINE, display: { title: 'Syrah', unitPrice: 3900 } }, tickets(GENERAL, 1));
-    await more('Syrah');
-    expect(lineOf('Syrah').textContent).toContain('$39');
-    expect(subtotal()).toBe('$203');
+    await add(tickets(GENERAL, 1));
+    await more('General');
+    expect(lineOf('General').querySelector('.pgc-price')?.textContent).toBe('$125');
+    expect(amount('.pgc-total-sub')).toBe('$250');
+    expect(amount('.pgc-total-promo-amt')).toBe('−$25');
+    expect(amount('.pgc-total-final .pgc-total-sub')).toBe('$225');
   });
 });
 
@@ -415,30 +422,14 @@ describe('a refused ticket', () => {
     expect(platform.items[0].quantity).toBe(2);
   });
 
-  it("is put right by lowering another of the event's tickets", async () => {
-    platform.seats = 6;
+  it('is put right by adding it again once seats are back', async () => {
+    platform.seats = 1;
     openCart();
-    await add(tickets(GENERAL, 4));
-    await add(tickets(TABLE, 1));
-    expect(messageOn('Table for four')).toBe(EVENT_COPY.notEnoughSeats);
-    await less('General');
-    expect(messageOn('Table for four')).toBe(EVENT_COPY.notEnoughSeats);
-    await less('General');
-    expect(messageOn('Table for four')).toBeUndefined();
-    expect(container.querySelector('.pgc-error')).toBeNull();
-    expect(platform.items.map((item) => item.quantity)).toEqual([2, 1]);
-  });
-
-  it('clears every line a checkout refused once one of them makes room', async () => {
-    openCart();
-    await add(tickets(GENERAL, 4));
-    await add(tickets(TABLE, 1));
-    platform.seats = 4;
-    await press(checkoutButton());
+    await add(tickets(GENERAL, 2));
     expect(messageOn('General')).toBe(EVENT_COPY.notEnoughSeats);
-    expect(messageOn('Table for four')).toBe(EVENT_COPY.notEnoughSeats);
-    await remove('General');
-    expect(messageOn('Table for four')).toBeUndefined();
+    platform.seats = 100;
+    await add(tickets(GENERAL, 1));
+    expect(messageOn('General')).toBeUndefined();
     expect(checkoutButton()?.disabled).toBe(false);
   });
 
@@ -470,55 +461,26 @@ describe('a refused ticket', () => {
     expect(messageOn('Table for four')).toBe(EVENT_COPY.closedTitle);
   });
 
-  describe('is not sent again by itself', () => {
-    const OTHER_EVENT = { ...PAGE, id: 'event-2', name: 'Harvest Dinner' };
-    /** General is refused for want of seats, which then come back. */
-    const refusedThenRoom = async () => {
-      openCart();
-      await add({ ...WINE, quantity: 3, display: { title: 'Syrah', unitPrice: 4000 } });
-      await add(tickets(TABLE, 2));
-      platform.seats = 8;
-      await add(tickets(GENERAL, 2));
-      expect(messageOn('General')).toBe(EVENT_COPY.notEnoughSeats);
-      platform.seats = 100;
-      platform.requests = [];
-    };
-    const ticketAdds = () => platform.requests.filter((r) => r === 'POST /carts/current/items');
+  it('is not sent again until the shopper changes that line', async () => {
+    openCart();
+    await add({ ...WINE, quantity: 3, display: { title: 'Syrah', unitPrice: 4000 } });
+    await add(tickets(TABLE, 2));
+    platform.seats = 8;
+    await add(tickets(GENERAL, 2));
+    expect(messageOn('General')).toBe(EVENT_COPY.notEnoughSeats);
+    platform.seats = 100;
+    platform.requests = [];
+    const adds = () => platform.requests.filter((r) => r === 'POST /carts/current/items');
 
-    it('when wine is raised, lowered or removed', async () => {
-      await refusedThenRoom();
-      await more('Syrah');
-      await less('Syrah');
-      await less('Syrah');
-      await remove('Syrah');
-      expect(platform.requests.filter((r) => /PATCH|DELETE/.test(r))).toHaveLength(4);
-      expect(ticketAdds()).toEqual([]);
-      expect(messageOn('General')).toBe(EVENT_COPY.notEnoughSeats);
-    });
+    await less('Syrah');
+    await less('Table for four');
+    await remove('Table for four');
+    expect(adds()).toEqual([]);
+    expect(messageOn('General')).toBe(EVENT_COPY.notEnoughSeats);
 
-    it("when another of the event's tickets is raised", async () => {
-      await refusedThenRoom();
-      await more('Table for four');
-      expect(ticketAdds()).toEqual([]);
-    });
-
-    it("when another event's ticket is lowered or removed", async () => {
-      await refusedThenRoom();
-      const other = { ...GENERAL, productVariationId: 'var-other', name: 'Dinner' };
-      await add(ticketAddInput(OTHER_EVENT, EVENT, { ticketClass: other, quantity: 2 }));
-      platform.requests = [];
-      await less('Dinner');
-      await remove('Dinner');
-      expect(platform.requests.filter((r) => /PATCH|DELETE/.test(r))).toHaveLength(2);
-      expect(ticketAdds()).toEqual([]);
-    });
-
-    it('but is when one is lowered', async () => {
-      await refusedThenRoom();
-      await less('Table for four');
-      expect(ticketAdds()).toHaveLength(1);
-      expect(messageOn('General')).toBeUndefined();
-    });
+    await less('General');
+    expect(adds()).toHaveLength(1);
+    expect(messageOn('General')).toBeUndefined();
   });
 
   it('is placed on its line after a reload too, by the id the store names', async () => {

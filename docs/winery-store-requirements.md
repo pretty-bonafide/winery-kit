@@ -277,8 +277,9 @@ test suites) and `winery-kit/packages/store-ui` (PurchasePanel compound API);
   `event: { id, startsAt, timezone, ticketClassName }`, built by `ticketAddInput`
   (`/events`). One line per ticket type, titled with the event. A refused ticket is
   `ticket_refused`, with the platform's reason in `refusal.reason` and, from checkout,
-  the refused lines in `refusal.itemIds`. A ticket type whose seats run short is sent
-  again after another line of the same event is lowered or removed. Removing a ticket is never refused.
+  the refused lines in `refusal.itemIds`. A refused line is sent again only when
+  the shopper changes that line, so lowering another ticket type of the event does not
+  clear its message. Lowering or removing a ticket is never refused.
 - **Planning the add.** `planCartAdd({ seed, product, order? })` (`/pdp`) builds the add
   for every `purchase.kind` from the CMS seed, the product read and the shopper's order:
   a product (or no descriptor) is the unchanged default-variation add; a fixed bundle is

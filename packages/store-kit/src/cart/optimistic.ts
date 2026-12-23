@@ -173,7 +173,7 @@ export function applyAddItem(
 
   if (existing) {
     existing.quantity += quantity;
-    // A ticket's price is the one just read from the store, for the whole line.
+    // A ticket's price is the one the page just read, for the whole line.
     if (existing.event && input.display?.unitPrice !== undefined)
       existing.unitPrice = input.display.unitPrice;
   } else if (input.kind === 'configured-bundle') {
