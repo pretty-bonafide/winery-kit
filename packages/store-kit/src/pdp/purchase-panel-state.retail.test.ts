@@ -944,13 +944,13 @@ describe('buildSelectedCartInput', () => {
     expect(input.display).toEqual({ title: 'Example Cabernet', unitPrice: 9800, imageUrl: 'img' });
   });
 
-  it('prefers the customer price for display when pricing is known', () => {
+  it('keeps the catalog price for a member, whose saving the cart shows apart', () => {
     const input = buildSelectedCartInput(
       { productId: 'prod_123', display: { unitPrice: 5200 } },
       BOTTLE,
       MEMBER_PRICING[0],
     );
 
-    expect(input.display?.unitPrice).toBe(4160);
+    expect(input.display?.unitPrice).toBe(5200);
   });
 });

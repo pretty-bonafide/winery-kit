@@ -171,6 +171,8 @@ export interface CartLine {
   sku?: string;
   title: string;
   quantity: number;
+  /** The catalog price for each unit, in cents, before promotions. A member's
+   * price is a promotion too: what it takes off is in the snapshot's `promotions`. */
   unitPrice: number;
   imageUrl?: string;
   /** What a bundle line holds; absent on every other line. The bundle is ONE
@@ -192,6 +194,7 @@ export interface CartSnapshot {
   id: string;
   currency: CartCurrency;
   itemCount: number;
+  /** The lines at their catalog prices, in cents, before promotions. */
   subtotal: number;
   checkoutUrl: string;
   lines: CartLine[];
@@ -232,7 +235,8 @@ export interface CartLineView {
   imageUrl?: string;
   /** Bottle format / unit, e.g. "750ML" — rendered as a badge by the name. */
   format?: string;
-  /** Live / charged unit price, in cents. */
+  /** Unit price before the cart's promotions, in cents: the footer adds these up
+   * and takes off what `promotions` save. */
   unitPrice: number;
   /** List price in cents; struck through when greater than `unitPrice`. */
   listPrice?: number;
@@ -296,6 +300,7 @@ export interface AddToCartInput {
   event?: CartLineEvent;
   display?: {
     title?: string;
+    /** The catalog price in cents, before promotions, also for a member. */
     unitPrice?: number;
     imageUrl?: string;
     /** A fixed bundle's wines, captioned on the line at once (before the
@@ -349,6 +354,7 @@ export interface ConfiguredBundleAddInput {
   productSlug?: string;
   display?: {
     title?: string;
+    /** The bundle's price for these choices in cents, before promotions. */
     unitPrice?: number;
     imageUrl?: string;
     /** The chosen wines, captioned on the line until the platform's own list arrives. */

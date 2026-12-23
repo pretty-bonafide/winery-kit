@@ -87,6 +87,7 @@ class Platform {
           name: EVENT.name,
           storedName: `${EVENT.name} — ${ticket.name}`,
           productSlug: EVENT.slug,
+          listPrice: this.prices[ticket.productVariationId] ?? ticket.price,
           price: (this.prices[ticket.productVariationId] ?? ticket.price) - this.centsOff,
           event: {
             id: EVENT.id,

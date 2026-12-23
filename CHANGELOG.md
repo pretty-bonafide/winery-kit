@@ -36,6 +36,16 @@ Its cart code grows a little, and the catalog reader now carries the event shape
   changes. Before, it jumped to Close on every change of the cart.
 - **notice:** a cart line that failed no longer keeps its error once a later add
   of the same line succeeds.
+- **notice:** the cart drawer takes a promotion off once (WINE-8004). Before, it
+  took it off twice after a page reload, and at once when the product page had shown
+  a promotion's price, such as a member's, and showed too low a total. Every cart line now has its catalog price, and a member's
+  price shows as a saving under the subtotal.
+- **notice:** `cart.subtotal`, and `price_cents` and `cart_subtotal_cents` in
+  analytics, are now always before promotions. A member's add reported the member's
+  price before.
+- **may:** if your site builds its own cart add for a member, or its own cart
+  view, use the catalog price as `display.unitPrice` and take `promotions[].savings`
+  off the subtotal. A custom `mapLine` must not lower `unitPrice` for a promotion.
 
 ## [0.19.0] - 2026-12-20
 
