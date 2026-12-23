@@ -20,6 +20,7 @@ every element takes a class name from you, so the panel looks like your site.
 - [Lenses: `retail` and `allocation`](#lenses-retail-and-allocation)
 - [States](#states)
 - [Sign-in and `session`](#sign-in-and-session)
+- [Event tickets](#event-tickets)
 - [Reference](#reference): [`PurchasePanelProps`](#purchasepanelprops), [`classes` slots](#classes-slots), [parts](#parts), [`PurchasePanel.States`](#purchasepanelstates), [`Root` options](#purchasepanelroot-options), [other exports](#other-exports)
 
 ## Install
@@ -315,6 +316,63 @@ their own session in their own cookie. A site that supplies `session` must give
 it from the first render, let it settle once (`pending` → `anonymous` or
 `authenticated`), and remount the panel (a React `key`) if the visitor changes.
 New sites should not use either.
+
+## Event tickets
+
+`EventTickets` is the ticket panel of an event page: when and where, a quantity
+for each ticket type, and one add-to-cart button. It has its own entry, so a site
+without events ships none of it. Like the purchase panel, it ships no CSS.
+
+```tsx
+import { EventTickets } from '@bonafide/store-ui/events';
+import { ticketCartCopy } from '@bonafide/store-kit/events';
+import { CartRuntime, CartSidebar } from '@bonafide/store-kit/react';
+
+<CartRuntime storefrontApi={storefrontApi} />
+<EventTickets event={page} storefrontApi={storefrontApi} classes={classes} />
+<CartSidebar theme={theme} ticketCopy={ticketCartCopy} />
+```
+
+- **Before you publish a page,** the store's API must answer `GET /events`, and its
+  cart must accept tickets. The two come in separate platform releases. Without
+  the first the panel shows closed sales; without the second it offers tickets
+  and the cart refuses every one.
+- **`event`** is what `eventPageOf` from `@bonafide/store-kit/events` returns at
+  build time. Your page draws the title, image and description. The panel draws
+  the date and the place, because the winery may change them after the page was
+  built. Don't draw them a second time.
+- **`ticketCopy`** gives the cart its ticket words. Pass it on every page with a
+  cart drawer, not only on event pages. A custom `mapLine` must pass the line's
+  `event` on.
+- **What it reads.** Price, seats and the sales window come from the store on each
+  view, again when the shopper returns to the tab, and again when the cart
+  refuses one of the event's tickets. The rows stay on screen meanwhile.
+- **Words.** All text comes from `EVENT_COPY` in `@bonafide/store-kit/events`, the
+  winery's own ticket names and notes aside. The panel says how many seats are
+  left only at 10 or fewer.
+- **Keyboard and screen readers.** The plus and minus buttons are labelled with
+  the ticket's name and changes are announced. The panel removes no focus
+  outline; give `stepperButton`, `button` and `noticeAction` a visible one.
+  After "Try again" the keyboard focus moves to the panel itself (`root`).
+
+`classes` slots, all optional:
+
+| Slot | Element |
+|------|---------|
+| `root` | wrapper around every state |
+| `facts`, `factLabel`, `factValue`, `address` | when and where (a `<dl>`), and the street address in it |
+| `notice`, `noticeTitle`, `noticeBody`, `noticeAction` | not open yet, sold out, closed, members only, past, or not loaded; `noticeAction` is "Sign in at our store" or "Try again" |
+| `tickets`, `heading`, `rows`, `row` | the ticket list |
+| `rowText`, `name`, `price`, `detail` | left side of a row; `detail` is "Admits 4 guests" and the winery's note |
+| `rowSide`, `stepper`, `stepperButton`, `stepperValue`, `seats` | right side of a row; `seats` is "Only 7 left" or "Sold out" |
+| `problem` | "Not enough seats left…", above the button |
+| `button` | add to cart |
+| `hint`, `shipping` | when online sales close; tickets are not shipped |
+| `pricePlaceholder`, `stepperPlaceholder`, `buttonPlaceholder` | blank shapes until the store answers; give each a size so nothing moves |
+
+For your own markup, `useEventTickets({ event, storefrontApi })` returns
+`{ view, cartReady, setQuantity, addToCart, retry }`, and `EventTicketsView` draws
+a `view` with no requests. The Storybook shows every state.
 
 ## Reference
 

@@ -122,9 +122,9 @@ Import from a subpath; there is no root entry.
 | Import | What it gives you | Docs |
 |--------|-------------------|------|
 | `@bonafide/store-kit/storefront-api` | Clients for the public API: products (`fetchStorefrontProductBySlug`, `fetchStorefrontProducts`), the visitor's prices, availability and memberships (`createCustomerContextClient`, `POST /purchase-context`), sign-in (`customerSessionStore`: one session read per page, `signIn()`, `signOut()`). | [Customer sign-in](https://github.com/pretty-bonafide/winery-kit/blob/main/README.md#customer-sign-in-the-stores) |
-| `@bonafide/store-kit/cart` | The page's cart (`cartStore`): optimistic adds and quantity changes, checkout, the drawer's open state, and adapters for the Storefront API or a mock. Adds are products, gift cards or pick-your-own bundles. | [Gift cards and configured bundles](https://github.com/pretty-bonafide/winery-kit/blob/main/README.md#gift-cards-and-configured-bundles), [cart events](https://github.com/pretty-bonafide/winery-kit/blob/main/README.md#standard-cross-site-conventions) |
+| `@bonafide/store-kit/cart` | The page's cart (`cartStore`): optimistic adds and quantity changes, checkout, the drawer's open state, and adapters for the Storefront API or a mock. Adds are products, event tickets, gift cards or pick-your-own bundles. | [Gift cards and configured bundles](https://github.com/pretty-bonafide/winery-kit/blob/main/README.md#gift-cards-and-configured-bundles), [cart events](https://github.com/pretty-bonafide/winery-kit/blob/main/README.md#standard-cross-site-conventions) |
 | `@bonafide/store-kit/pdp` | Pure product-page logic: the purchase panel's state machine (`buildPurchasePanelView`, lenses `retail` and `allocation`) and `planCartAdd`, which turns a product and the shopper's choices into a cart add. | [Planning the add](https://github.com/pretty-bonafide/winery-kit/blob/main/README.md#planning-the-add-plancartadd-since-0100), [`@bonafide/store-ui` states](https://www.npmjs.com/package/@bonafide/store-ui#states) |
-| `@bonafide/store-kit/events` | Event pages: what a page is built with (`eventPageOf`), the browser's read of price, seats and sales window (`fetchTicketRead`), and what the page shows for them (`eventView`). | below |
+| `@bonafide/store-kit/events` | Event pages: what a page is built with (`eventPageOf`), the browser's read of price, seats and sales window (`fetchTicketRead`), what the page shows for them (`eventView`), and tickets in the cart (`ticketAddInput`, `ticketCartCopy`). | below |
 | `@bonafide/store-kit/react` | Hooks and components: `CartRuntime` (mount once per page), `usePurchasePanel`, `useCartStore`, `useCartSidebar`, `useCartIndicator`, `useAddToCart`, `useCustomerSession`, and the themeable `CartSidebar` drawer. | [Customer sign-in](https://github.com/pretty-bonafide/winery-kit/blob/main/README.md#customer-sign-in-the-stores), [Storybook](https://github.com/pretty-bonafide/winery-kit/blob/main/README.md#storybook) |
 | `@bonafide/store-kit/utm` | Last-touch campaign attribution (UTM parameters, the ad network of a click id, the referrer's host, the landing path), kept in the browser for 30 days and carried onto links to the store and into checkout. | [UTM attribution and referrer](https://github.com/pretty-bonafide/winery-kit/blob/main/README.md#utm-attribution-and-referrer-utm) |
 | `@bonafide/store-kit/analytics` | Top-of-funnel events in your Amplitude project: page views, product views, adds to cart, checkout started, clicks through to the store (`initAnalytics`, `trackPageView`, `trackStoreLinkClicks`). No purchase events. | [Analytics](https://github.com/pretty-bonafide/winery-kit/blob/main/README.md#analytics-amplitude) |
@@ -182,6 +182,64 @@ and in the browser's first render of it.
   over at the venue.
 
 `storeUrl` is where the members-only notice sends a member to sign in.
+
+#### Selling the tickets
+
+`EventTickets` from
+[`@bonafide/store-ui/events`](https://www.npmjs.com/package/@bonafide/store-ui)
+is the ready-made ticket panel. Publish it only once the store's cart accepts
+tickets, a separate platform release from `GET /events`: until then the cart
+refuses every one. To build your own, use the same pieces:
+
+```tsx
+import {
+  settledQuantities,
+  ticketAddInput,
+  ticketCartCopy,
+} from '@bonafide/store-kit/events';
+
+// On every ready read (null for the first): what the shopper has chosen, held
+// to what the store now allows.
+chosen = settledQuantities(read, chosen);
+
+// The button. Each chosen ticket type is one add, and one cart line.
+for (const ticket of view.button?.chosen ?? []) {
+  await cartStore.addItem(ticketAddInput(page, read, ticket));
+}
+
+// The cart drawer, on every page of the site that has one.
+<CartSidebar theme={theme} ticketCopy={ticketCartCopy} />
+```
+
+- **Quantities.** `settledQuantities` starts an event's only ticket type at 1, and
+  each of several at 0. When a later read lowers a limit or drops a type, keep what it
+  returns, so that an old number cannot come back.
+- **Read again** when the shopper returns to the tab and when the cart refuses a
+  ticket. Keep the rows on screen while you do.
+- **The cart line** is titled with the event and carries
+  `event: { id, startsAt, timezone, ticketClassName }`. `ticketCopy` captions it
+  `General · Sun, May 16, 2027 · 11:00 AM`. A custom `mapLine` must pass `event`
+  on, or the line has no caption.
+- **Refusals.** The store checks every add, quantity change and checkout. A
+  refused ticket has the error code `ticket_refused` and a `refusal` with the
+  `reason`, and `ticketCopy` words it on the ticket's own line:
+
+  | `refusal.reason` | The line says |
+  |---|---|
+  | `ticket_sales_not_open` | Tickets aren't on sale yet |
+  | `ticket_sales_closed`, `ticket_not_listed` | Online ticket sales have closed |
+  | `ticket_sold_out` | Sold out |
+  | `ticket_not_enough_seats` | Not enough seats left. Lower a quantity to continue. |
+
+  A refused checkout names its lines in `refusal.itemIds`. A refused line is sent
+  again only when the shopper changes that line. So with two ticket types of one
+  event, lowering one does not clear the message on the other: the shopper changes
+  that line too. Lowering or removing a ticket always works.
+- **Price.** A ticket line shows the price from the page's last read. As with wine,
+  checkout has the store's price.
+
+`planCartAdd` and `planCardPurchase` from `/pdp` still answer `not-sold-here` for a
+ticket's product: tickets are sold on the event page, not on a product page.
 
 ### `/links`
 

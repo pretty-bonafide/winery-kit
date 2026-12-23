@@ -76,9 +76,9 @@ export type GiftCardOrderIssue =
 export type CartAddProblem =
   /** The storefront product could not be read (network, 404, origin allowlist). */
   | { kind: 'product-unread'; slug?: string }
-  /** The store does not sell it here (a reservation, a ticket, on premise
-   * only, it needs a modifier the cart add cannot send, or a descriptor the kit
-   * cannot read). */
+  /** The store does not sell it here (a reservation, on premise only, it needs
+   * a modifier the cart add cannot send, or a descriptor the kit cannot read),
+   * or it is an event ticket, which its event page sells. */
   | StorefrontNotSoldHere
   /** A gift card or a configured bundle, planned with no order: it needs the
    * shopper's input first (a card's list button sends them to its page). */

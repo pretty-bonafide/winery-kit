@@ -9,6 +9,34 @@ changed and what a site must do to take it: **must** (it will not compile, or it
 breaks), **notice** (it behaves differently with no code change) and **may**
 (opt-in).
 
+## Unreleased
+
+Sites can now have event pages and sell tickets through the same cart as wine
+(WINE-7897, WINE-7898). A site without events ships no event page or ticket panel.
+Its cart code grows a little, and the catalog reader now carries the event shape.
+
+- **must:** if your code covers every `CartErrorCode` or every `CartRefusal`
+  `reason` (an exhaustive `switch` or `Record`), add `ticket_refused` and the five
+  `ticket_*` reasons. Nothing else needs a code change.
+- **may:** read events at build time with `listEvents()` and `getEvent(id)` on the
+  reader from `@bonafide/store-kit/catalog`, and build pages from the new
+  `@bonafide/store-kit/events` (`eventPageOf`, `fetchTicketRead`, `eventView`).
+  Publish them only once the store's API answers `GET /events`: until then the
+  pages say that sales have closed.
+- **may:** sell the tickets with `EventTickets` from the new
+  `@bonafide/store-ui/events`. Pass `ticketCopy={ticketCartCopy}` to `CartSidebar`,
+  and pass `event` on in a custom `mapLine`. Publish it only once the store's cart
+  accepts tickets, a separate platform release from `GET /events`.
+- **notice:** the platform sends no change event for events yet. Rebuild event
+  pages on a schedule.
+- **notice:** two adds pressed at once in a browser with no cart now share one new
+  cart. Before, each made its own and one line was lost. When that cart does not
+  come within 10 seconds, the waiting adds fail and the next add tries again.
+- **notice:** keyboard focus in the cart drawer stays where it is when a quantity
+  changes. Before, it jumped to Close on every change of the cart.
+- **notice:** a cart line that failed no longer keeps its error once a later add
+  of the same line succeeds.
+
 ## [0.19.0] - 2026-12-20
 
 - **must:** set both `@bonafide/store-kit` and `@bonafide/store-ui` to `^0.19.0`.

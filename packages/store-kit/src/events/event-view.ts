@@ -204,6 +204,20 @@ function quantityOf(ticket: LiveTicketClass, quantities: TicketQuantities): numb
   return limit === null ? quantity : Math.min(quantity, limit);
 }
 
+/** The shopper's choice after a live read. The first one starts it (`chosen` is
+ * null); a later one lowers what no longer fits and drops what is gone, so an
+ * old number cannot come back when seats do. */
+export function settledQuantities(
+  { ticketClasses }: Pick<LiveEvent, 'ticketClasses'>,
+  chosen: TicketQuantities | null,
+): TicketQuantities {
+  const quantities =
+    chosen ?? startingQuantities(ticketClasses.map(({ productVariationId }) => productVariationId));
+  return Object.fromEntries(
+    ticketClasses.map((ticket) => [ticket.productVariationId, quantityOf(ticket, quantities)]),
+  );
+}
+
 /** A ticket class with its price and no more: what a row says off sale. */
 const priceRow = (ticket: LiveTicketClass): TicketRow => ({
   id: ticket.productVariationId,

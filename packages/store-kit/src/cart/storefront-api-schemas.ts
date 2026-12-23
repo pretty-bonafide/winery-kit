@@ -1,9 +1,11 @@
 import { z } from 'zod';
+import { isTimeZone } from '../time-zone.js';
 import type {
   BundleChoice,
   CartLine,
   CartLineComponent,
   CartLineConfiguration,
+  CartLineEvent,
   CartLineGiftCard,
   CartPromotionView,
   CartSnapshot,
@@ -82,6 +84,15 @@ const storefrontLineKindFactsSchema = z
     traits: z.object({ quantityFixed: z.boolean().optional() }).passthrough().nullable().optional(),
   })
   .passthrough();
+
+// A ticket line's event, read apart from the cart schema so a malformed one
+// costs the caption, never the cart.
+const storefrontLineEventSchema = z.object({
+  id: z.string().min(1),
+  startsAt: z.iso.datetime(),
+  timezone: z.string().refine(isTimeZone),
+  ticketClassName: z.string().min(1),
+}) satisfies z.ZodType<CartLineEvent>;
 
 export const storefrontCartResponseSchema = z
   .object({
@@ -193,6 +204,7 @@ function normalizeCartLine(item: StorefrontCartResponse['items'][number]): CartL
   const unitPrice = item.price ?? item.basePrice ?? item.listPrice ?? 0;
   const giftCard = giftCardOf(kindFacts, unitPrice);
   const configuration = giftCard ? undefined : configurationOf(item, kindFacts);
+  const event = storefrontLineEventSchema.safeParse(item.event).data;
   const quantityFixed = giftCard !== undefined || kindFacts.traits?.quantityFixed === true;
   return {
     id: item.id,
@@ -200,13 +212,16 @@ function normalizeCartLine(item: StorefrontCartResponse['items'][number]): CartL
     purchaseOptionId: item.productVariationId ?? undefined,
     variantId: item.productVariationId ?? undefined,
     sku: item.sku ?? undefined,
-    title: cartLineTitle(item),
+    // A ticket is titled with its event: its stored name repeats the ticket
+    // class, which the caption says.
+    title: event ? item.name : cartLineTitle(item),
     quantity: item.quantity,
     unitPrice,
     imageUrl: item.imageUrl ?? undefined,
     components: bundleComponentsOf(item),
     ...(giftCard ? { giftCard } : {}),
     ...(configuration ? { configuration } : {}),
+    ...(event ? { event } : {}),
     ...(quantityFixed ? { quantityFixed } : {}),
   };
 }

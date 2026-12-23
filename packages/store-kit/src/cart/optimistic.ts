@@ -173,6 +173,9 @@ export function applyAddItem(
 
   if (existing) {
     existing.quantity += quantity;
+    // A ticket's price is the one the page just read, for the whole line.
+    if (existing.event && input.display?.unitPrice !== undefined)
+      existing.unitPrice = input.display.unitPrice;
   } else if (input.kind === 'configured-bundle') {
     lines.push(configuredBundleLine(input, lineId, quantity));
   } else {
@@ -187,6 +190,7 @@ export function applyAddItem(
       unitPrice: input.display?.unitPrice ?? 0,
       imageUrl: input.display?.imageUrl,
       ...(input.display?.components ? { components: input.display.components } : {}),
+      ...(input.event ? { event: input.event } : {}),
     });
   }
 

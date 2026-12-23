@@ -30,4 +30,9 @@ export const EVENT_COPY = {
   checkConnection: 'Check your connection, then try again.',
   tryAgain: 'Try again',
   loading: 'Loading price and availability',
+  /** A ticket the cart refused because sales are not open. The hosted store's own
+   * words for that refusal, approved for the kit on 2026-12-23: wine-turbo,
+   * apps/customer-site/src/components/flows-v2/events/event-copy.ts,
+   * `refusedSalesNotOpenTitle`. */
+  notOnSaleYet: "Tickets aren't on sale yet",
 } as const;

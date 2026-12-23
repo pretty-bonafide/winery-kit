@@ -13,6 +13,7 @@ import type {
   CartErrorPayload,
   CartLine,
   CartLineComponent,
+  CartLineEvent,
   CartPromotionView,
   CartSnapshot,
 } from './cart-types.js';
@@ -330,6 +331,21 @@ function markLineFailed(lineId: string, error: unknown) {
   setState({ error: payload });
 }
 
+/** A refused checkout names the ticket lines it refused: each shows the reason
+ * and holds checkout back until it is changed or removed. The refusal is about
+ * the quantities checkout was asked for (`asked`), so a line changed since then
+ * is left alone. */
+function markRefusedTicketLines(error: unknown, asked: readonly CartLine[]) {
+  const refusal = error instanceof CartRequestError ? error.refusal : undefined;
+  if (!refusal || !('itemIds' in refusal)) return;
+  const askedQuantity = new Map(asked.map((line) => [line.id, line.quantity]));
+  for (const { id, quantity } of currentCart().lines) {
+    const serverId = serverIdFor(id);
+    if (serverId === null || !refusal.itemIds.includes(serverId)) continue;
+    if (askedQuantity.get(id) === quantity) markLineFailed(id, error);
+  }
+}
+
 function clearLineState(lineId: string) {
   failedLineErrors.delete(lineId);
   setState({});
@@ -347,7 +363,8 @@ function serverIdFor(localId: string): string | null {
 /** Learn the real server id for a just-added line from the add response, so
  * later edits (and checkout) target the right line. The displayed line keeps
  * its local quantity and price and takes only what the platform names: what a
- * bundle holds, and a gift card's or configured bundle's title. */
+ * bundle holds, a ticket's event, and a gift card's or configured bundle's
+ * title. */
 function adoptServerLineId(optId: string, input: CartAddInput, serverCart: CartAddResult) {
   const serverLine = findAddedServerLine(input, serverCart);
   if (!serverLine) return false;
@@ -365,14 +382,15 @@ function adoptServerLineId(optId: string, input: CartAddInput, serverCart: CartA
   const { cart } = state;
   const shown = cart?.lines.find((line) => line.id === optId);
   if (cart && shown) {
-    const { components } = serverLine;
+    const { components, event } = serverLine;
+    const takesEvent = event !== undefined && !sameEvent(shown.event, event);
     const takesTitle =
       (input.kind === 'gift-card' || input.kind === 'configured-bundle') &&
       serverLine.title.trim() !== '' &&
       serverLine.title !== shown.title;
     const takesComponents =
       components !== undefined && !sameComponents(shown.components, components);
-    if (takesTitle || takesComponents) {
+    if (takesTitle || takesComponents || takesEvent) {
       setState({
         cart: {
           ...cart,
@@ -382,6 +400,7 @@ function adoptServerLineId(optId: string, input: CartAddInput, serverCart: CartA
                   ...line,
                   ...(takesTitle ? { title: serverLine.title } : {}),
                   ...(takesComponents ? { components } : {}),
+                  ...(takesEvent ? { event } : {}),
                 }
               : line,
           ),
@@ -392,6 +411,16 @@ function adoptServerLineId(optId: string, input: CartAddInput, serverCart: CartA
   // Flush edits that were queued against the not-yet-acknowledged line.
   if (pendingQuantity.has(optId)) void drainLine(optId);
   return true;
+}
+
+function sameEvent(a: CartLineEvent | undefined, b: CartLineEvent): boolean {
+  return (
+    a !== undefined &&
+    a.id === b.id &&
+    a.startsAt === b.startsAt &&
+    a.timezone === b.timezone &&
+    a.ticketClassName === b.ticketClassName
+  );
 }
 
 function sameComponents(
@@ -583,6 +612,8 @@ async function drainLineQueue(localId: string, version: number) {
           if (isStale()) return;
           mergeServerPromotions(serverCart);
           if (!adoptServerLineId(localId, input, serverCart)) throw missingServerLineError();
+          // Saved, so an earlier refusal of this line no longer stands.
+          clearLineState(localId);
         } catch (error) {
           if (isStale()) return;
           if (pendingQuantity.has(localId)) continue;
@@ -810,9 +841,11 @@ export const cartStore = {
     if (hasPageSignedOut()) throw signedOutCartAction();
     if (!state.isConfigured) throw cartNotReadyError();
     beginCheckout();
+    let asked: readonly CartLine[] = [];
     try {
       await waitForWritableCart();
       refuseCartAfterSignOut();
+      asked = currentCart().lines;
       const acquisition = readStoredAcquisition();
       const { url } = await adapter.createCheckout(checkoutInputOf(acquisition));
       // A checkout answered after this page signed out is not gone to.
@@ -820,6 +853,7 @@ export const cartStore = {
       window.location.href = appendUtmToUrl(url, acquisition.utm);
     } catch (error) {
       if (hasPageSignedOut()) throw error;
+      markRefusedTicketLines(error, asked);
       setState({ error: toCartErrorPayload(error) });
       endCheckout();
       throw error;

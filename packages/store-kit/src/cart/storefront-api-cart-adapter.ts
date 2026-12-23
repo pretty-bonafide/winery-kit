@@ -88,6 +88,13 @@ export function createEmptyCartSnapshot(now: () => Date = () => new Date()): Car
   };
 }
 
+/** How long making a new cart may take before the adds waiting for it fail. */
+const CART_CREATION_DEADLINE_MS = 10_000;
+
+function cartNotAvailableError() {
+  return new CartRequestError({ code: 'cart_unavailable', message: 'Cart is not available.' });
+}
+
 export function createStorefrontApiCartAdapter(
   options: StorefrontApiCartAdapterOptions,
 ): CartAdapter {
@@ -154,23 +161,57 @@ export function createStorefrontApiCartAdapter(
       signal: requestOptions.signal,
     }).catch(() => null);
     // A caller that cancelled meanwhile gets its abort, and no retry is sent.
-    requestOptions.signal?.throwIfAborted();
+    // Not `throwIfAborted`, which Safari 15 lacks.
+    if (requestOptions.signal?.aborted)
+      throw requestOptions.signal.reason ?? new DOMException('Aborted', 'AbortError');
     return renewed?.ok ? send(`${baseUrl}${path}`, init) : response;
   }
 
+  // Every add waiting for the first cart waits for this one request, so it has a
+  // deadline, covering the request and its body. The token is saved only when it
+  // came in time: a late one must not replace the cart made after it.
   async function createCartToken() {
-    const response = await request('/carts', { method: 'POST' });
-    const created = await parseJsonResponse(
-      response,
-      storefrontCartCreateResponseSchema,
-      'cart_unavailable',
-    );
-    tokenStorage.setCartToken(created.cartToken);
-    return created.cartToken;
+    const controller = new AbortController();
+    let deadline: ReturnType<typeof setTimeout> | undefined;
+    const timedOut = new Promise<never>((_, reject) => {
+      deadline = setTimeout(() => {
+        reject(cartNotAvailableError());
+        controller.abort();
+      }, CART_CREATION_DEADLINE_MS);
+    });
+    const created = async () =>
+      parseJsonResponse(
+        await request('/carts', { method: 'POST', signal: controller.signal }),
+        storefrontCartCreateResponseSchema,
+        'cart_unavailable',
+      );
+    try {
+      const { cartToken } = await Promise.race([created(), timedOut]);
+      tokenStorage.setCartToken(cartToken);
+      return cartToken;
+    } finally {
+      clearTimeout(deadline);
+    }
+  }
+
+  // Adds are written per line, so several can need the first cart at once (one
+  // press adds every chosen ticket class). They share one `POST /carts`: a
+  // second would replace the first's token and lose what was added to it.
+  let creatingCart: Promise<string> | null = null;
+  function createSharedCartToken() {
+    creatingCart ??= createCartToken().finally(() => {
+      creatingCart = null;
+    });
+    return creatingCart;
   }
 
   async function ensureCartToken() {
-    return tokenStorage.getCartToken() ?? createCartToken();
+    return tokenStorage.getCartToken() ?? createSharedCartToken();
+  }
+
+  /** Drops `token`, unless another request has already replaced it. */
+  function dropCartToken(token: string) {
+    if (tokenStorage.getCartToken() === token) tokenStorage.clearCartToken();
   }
 
   // A 401 rejecting the SIGNED CART TOKEN (tampered, cross-org, or signed with
@@ -187,12 +228,12 @@ export function createStorefrontApiCartAdapter(
     );
   }
 
-  function resetRejectedCartToken(op: string) {
+  function resetRejectedCartToken(op: string, token: string) {
     // Operational signal, mirroring the product-read breadcrumbs in
     // products.ts: a burst of these means outstanding cart tokens stopped
     // verifying (e.g. the platform cart-token secret was rotated).
     console.error(`[storefront] cart token rejected (401) on ${op} -> dropping token, cart reset`);
-    tokenStorage.clearCartToken();
+    dropCartToken(token);
   }
 
   async function getCart(signal?: AbortSignal) {
@@ -204,7 +245,7 @@ export function createStorefrontApiCartAdapter(
       // The platform purged or expired this cart — a stored token would 404 on
       // every refresh forever. Drop it and start clean instead of surfacing a
       // permanent "cart unavailable" error.
-      tokenStorage.clearCartToken();
+      dropCartToken(cartToken);
       return createEmptyCartSnapshot(now);
     }
     let cart: z.infer<typeof storefrontCartResponseSchema>;
@@ -212,7 +253,7 @@ export function createStorefrontApiCartAdapter(
       cart = await parseJsonResponse(response, storefrontCartResponseSchema, 'cart_unavailable');
     } catch (error) {
       if (isCartTokenRejection(error)) {
-        resetRejectedCartToken('cart read');
+        resetRejectedCartToken('cart read', cartToken);
         return createEmptyCartSnapshot(now);
       }
       throw error;
@@ -256,8 +297,8 @@ export function createStorefrontApiCartAdapter(
       if (!isCartTokenRejection(error)) throw error;
       // The stored token is dead; the add is still what the visitor asked for —
       // mint a clean cart and retry exactly once instead of failing the click.
-      resetRejectedCartToken('add item');
-      const freshToken = await createCartToken();
+      resetRejectedCartToken('add item', cartToken);
+      const freshToken = await ensureCartToken();
       const retry = await request('/carts/current/items', {
         body,
         cartToken: freshToken,
@@ -295,7 +336,7 @@ export function createStorefrontApiCartAdapter(
       // The line ids belonged to the dead token's cart — nothing to mutate.
       // Reset and let getCart() report the now-empty cart.
       if (!isCartTokenRejection(error)) throw error;
-      resetRejectedCartToken('item update');
+      resetRejectedCartToken('item update', cartToken);
     }
     return getCart();
   }
@@ -310,7 +351,7 @@ export function createStorefrontApiCartAdapter(
       await parseOkResponse(response, 'cart_request_failed');
     } catch (error) {
       if (!isCartTokenRejection(error)) throw error;
-      resetRejectedCartToken('item removal');
+      resetRejectedCartToken('item removal', cartToken);
     }
     return getCart();
   }
@@ -333,7 +374,7 @@ export function createStorefrontApiCartAdapter(
       if (!isCartTokenRejection(error)) throw error;
       // There is no cart to check out — reset, and surface a human message
       // (cart error messages render verbatim in the sidebar).
-      resetRejectedCartToken('checkout');
+      resetRejectedCartToken('checkout', cartToken);
       throw new CartRequestError({
         code: 'cart_unavailable',
         message: 'Your cart expired and was reset — please add your wines again.',
@@ -345,12 +386,7 @@ export function createStorefrontApiCartAdapter(
 
   async function requireCartToken() {
     const cartToken = tokenStorage.getCartToken();
-    if (!cartToken) {
-      throw new CartRequestError({
-        code: 'cart_unavailable',
-        message: 'Cart is not available.',
-      });
-    }
+    if (!cartToken) throw cartNotAvailableError();
     return cartToken;
   }
 
@@ -560,6 +596,11 @@ const REASON_CODE_MAP: Record<string, CartErrorCode> = {
   gift_card_amount_not_offered: 'gift_card_refused',
   gift_card_requires_gift_line: 'gift_card_refused',
   idempotency_key_reused: 'gift_card_refused',
+  ticket_sales_not_open: 'ticket_refused',
+  ticket_sales_closed: 'ticket_refused',
+  ticket_sold_out: 'ticket_refused',
+  ticket_not_listed: 'ticket_refused',
+  ticket_not_enough_seats: 'ticket_refused',
   quantity_fixed: 'quantity_fixed',
   component_line_fixed: 'quantity_fixed',
 };

@@ -11,6 +11,7 @@ import type {
   CartNotOfferedCause,
   CartQuantityLimit,
   CartRefusal,
+  CartTicketRefusalReason,
 } from './cart-types.js';
 
 const GIFT_CARD_REASONS = new Set([
@@ -19,6 +20,14 @@ const GIFT_CARD_REASONS = new Set([
   'gift_card_requires_gift_line',
   'idempotency_key_reused',
 ]);
+
+const TICKET_REASONS = new Set<string>([
+  'ticket_sales_not_open',
+  'ticket_sales_closed',
+  'ticket_sold_out',
+  'ticket_not_listed',
+  'ticket_not_enough_seats',
+] satisfies CartTicketRefusalReason[]);
 
 const NOT_OFFERED_CAUSES = new Set<string>([
   'not_offered',
@@ -73,6 +82,14 @@ export function cartRefusalOf(status: number, body: unknown): CartRefusal | unde
             | 'gift_card_amount_not_offered'
             | 'gift_card_requires_gift_line'
             | 'idempotency_key_reused',
+        };
+      }
+      if (reason !== null && TICKET_REASONS.has(reason)) {
+        return {
+          reason: reason as CartTicketRefusalReason,
+          itemIds: Array.isArray(data?.itemIds)
+            ? data.itemIds.filter((id): id is string => typeof id === 'string')
+            : [],
         };
       }
       return { reason: 'unrecognized', platformReason: reason };
