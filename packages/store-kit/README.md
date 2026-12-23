@@ -40,6 +40,8 @@ const wine = await reader.getProduct('2022-syrah')
 const home = await reader.getCollection('site-home')
 const clubs = await reader.listClubs()
 const club = await reader.getClub('estate')
+const events = await reader.listEvents()
+const event = await reader.getEvent('bubbles-and-brunch') // or its id
 ```
 
 Use the full API root ending in `/api/public/v1` and an allowlisted site
@@ -71,6 +73,12 @@ catalog also exports `PublicClubType`, `PublicClubReleaseCadence` and
 `PublicClubBenefitLine`. Unset nullable fields are present as null.
 `estimatedReleasePrice` is a guide in integer cents. The actual price
 is determined at release.
+
+`listEvents()` returns the published events on the key's storefront, and an
+empty list when there are none. An event stays in the list until its day is over
+at the venue, though it may have ended that afternoon. `getEvent(idOrSlug)` also returns a published event that is over, and null for
+a draft, an archived event or one on another storefront. Both use
+`PublicEvent`. See [`/events`](#events) for what a page may keep of it.
 
 Types `PublicProduct`, `PublicCollectionSummary` and `PublicCollectionDetail`
 come from the Zod schemas in `src/catalog/schemas.ts`. When updating v1,
@@ -116,6 +124,7 @@ Import from a subpath; there is no root entry.
 | `@bonafide/store-kit/storefront-api` | Clients for the public API: products (`fetchStorefrontProductBySlug`, `fetchStorefrontProducts`), the visitor's prices, availability and memberships (`createCustomerContextClient`, `POST /purchase-context`), sign-in (`customerSessionStore`: one session read per page, `signIn()`, `signOut()`). | [Customer sign-in](https://github.com/pretty-bonafide/winery-kit/blob/main/README.md#customer-sign-in-the-stores) |
 | `@bonafide/store-kit/cart` | The page's cart (`cartStore`): optimistic adds and quantity changes, checkout, the drawer's open state, and adapters for the Storefront API or a mock. Adds are products, gift cards or pick-your-own bundles. | [Gift cards and configured bundles](https://github.com/pretty-bonafide/winery-kit/blob/main/README.md#gift-cards-and-configured-bundles), [cart events](https://github.com/pretty-bonafide/winery-kit/blob/main/README.md#standard-cross-site-conventions) |
 | `@bonafide/store-kit/pdp` | Pure product-page logic: the purchase panel's state machine (`buildPurchasePanelView`, lenses `retail` and `allocation`) and `planCartAdd`, which turns a product and the shopper's choices into a cart add. | [Planning the add](https://github.com/pretty-bonafide/winery-kit/blob/main/README.md#planning-the-add-plancartadd-since-0100), [`@bonafide/store-ui` states](https://www.npmjs.com/package/@bonafide/store-ui#states) |
+| `@bonafide/store-kit/events` | Event pages: what a page is built with (`eventPageOf`), the browser's read of price, seats and sales window (`fetchTicketRead`), and what the page shows for them (`eventView`). | below |
 | `@bonafide/store-kit/react` | Hooks and components: `CartRuntime` (mount once per page), `usePurchasePanel`, `useCartStore`, `useCartSidebar`, `useCartIndicator`, `useAddToCart`, `useCustomerSession`, and the themeable `CartSidebar` drawer. | [Customer sign-in](https://github.com/pretty-bonafide/winery-kit/blob/main/README.md#customer-sign-in-the-stores), [Storybook](https://github.com/pretty-bonafide/winery-kit/blob/main/README.md#storybook) |
 | `@bonafide/store-kit/utm` | Last-touch campaign attribution (UTM parameters, the ad network of a click id, the referrer's host, the landing path), kept in the browser for 30 days and carried onto links to the store and into checkout. | [UTM attribution and referrer](https://github.com/pretty-bonafide/winery-kit/blob/main/README.md#utm-attribution-and-referrer-utm) |
 | `@bonafide/store-kit/analytics` | Top-of-funnel events in your Amplitude project: page views, product views, adds to cart, checkout started, clicks through to the store (`initAnalytics`, `trackPageView`, `trackStoreLinkClicks`). No purchase events. | [Analytics](https://github.com/pretty-bonafide/winery-kit/blob/main/README.md#analytics-amplitude) |
@@ -124,6 +133,55 @@ Import from a subpath; there is no root entry.
 | `@bonafide/store-kit/money` | `formatUsdCents(cents)`: `5200` → `$52`, `4160` → `$41.60`. | below |
 | `@bonafide/store-kit/privacy-policy` | A winery privacy policy generated from a profile (`businessName`, `contactEmail`, what the site collects), as sections or Portable Text. | below |
 | `@bonafide/store-kit/customer-auth` | Deprecated: for sites on 0.7.x that keep their own session. New sites use `customerSessionStore`. | [`CHANGELOG.md`](https://github.com/pretty-bonafide/winery-kit/blob/main/CHANGELOG.md) |
+
+### `/events`
+
+An event page is built ahead of time from the event's text, and reads what
+changes in the browser on each view, by the event's `id`.
+
+The store's API must answer `GET /events` before event pages go live. A store
+without that route answers 404, which these pages show as closed sales.
+
+```ts
+import { eventPageOf, eventView, fetchTicketRead } from '@bonafide/store-kit/events';
+
+// At build time. The page keeps no price, seats or sales window.
+const page = eventPageOf(event, {
+  storeUrl: `https://store.example.com/products/${event.slug}`,
+});
+
+// In the browser, on each view, past the browser's HTTP cache.
+const read = await fetchTicketRead(page.id, storefrontApi);
+const view = eventView(page, read, { [ticketClassId]: 2 }, new Date());
+```
+
+`eventView` is pure. It returns when and where the event is, the ticket rows, the
+notice, the button and the small print to draw, in words from `EVENT_COPY`. Pass `{ kind: 'loading' }`
+until the read answers, and `null` for the time in the page built ahead of time
+and in the browser's first render of it.
+
+- **Date and place.** The winery may move an event after its page was built. Draw
+  `view.when` and `view.where`: the live read's answer once it is ready, and
+  until then, or if it fails, what the page was built with. "This event has
+  passed." follows the same rule.
+- **Seats.** The store says `available`, `low` or `sold_out`. The page says
+  nothing, "Only N left" or "Sold out". N is never above 10, and an answer that
+  names more is refused. The kit never works out seats itself: with 14 seats left
+  the store says `available` for a table for four, and the cart refuses a fourth
+  one.
+- **Quantity.** While a ticket class is `available` there is no limit, and the
+  cart refuses what does not fit. When it is `low`, the limit is the store's
+  `maxPurchasableQuantity`.
+- **Sales window.** The view follows the store's answer, not the shopper's clock.
+  Read again to learn that sales have opened or closed.
+- **Read failures.** A 404 for a page already built (the event was paused,
+  archived or cancelled) reads as closed. Any other failure offers "Try again".
+  An event that is over says "This event has passed." in both cases.
+- **Time.** `whenLabel`, `instantLabel` and `isPast` use the venue's time zone,
+  never the browser's. With no stated end, an event is past once its day is
+  over at the venue.
+
+`storeUrl` is where the members-only notice sends a member to sign in.
 
 ### `/links`
 

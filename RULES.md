@@ -3,7 +3,7 @@
 Status: canonical
 Owner: Pretty Good engineering
 Applies to: every winery site
-Last verified: 2026-12-17
+Last verified: 2026-12-23
 Update trigger: an invariant is added, changed or retired, or a site is added.
 
 Non-negotiable rules every Pretty Good winery site must follow. These are
@@ -24,7 +24,7 @@ they never overlap:
 - **Catalog and collections: the Bonafide Storefront API (`/api/public/v1`).**
   It owns product metadata and product collections: names, vintages, varietals,
   AVA, ABV, case production, descriptions, bottle images, the ordered site
-  collections, prices, stock, allocations and clubs.
+  collections, prices, stock, allocations, clubs and events.
 - **Editorial: the CMS (Sanity).** It owns editorial pages and optional
   per-product editorial overlays: brand storytelling, winemaker quotes,
   art-directed overrides and custom SEO overrides.
@@ -42,7 +42,8 @@ Concretely:
   (sites that have not adopted read only Sanity at build time). Those pages stay
   fresh by rebuilding: Hookdeck Outpost delivers a `digest` of
   `product.changed`, `product-collection.changed` and `club.changed` events and
-  triggers the rebuild. Editorial content rebuilds the same way from the Sanity
+  triggers the rebuild. No topic covers events, so a site with event pages also
+  rebuilds on a schedule. Editorial content rebuilds the same way from the Sanity
   publish webhook (`PLAYBOOK.md` §5).
 - **No Store API calls during live page requests; preview builds read on
   demand.** Production pages are prerendered static HTML, so visitor page
@@ -58,8 +59,8 @@ Concretely:
 - **Live commerce state is client-side.** The build-time catalog is a snapshot.
   Current price, live stock and availability, member entitlements, the cart and
   checkout are read by `@bonafide/store-kit` islands after hydration, from the
-  catalog slug the page was built with, and degrade to the designed
-  anonymous/unavailable state on runtime data failures.
+  catalog slug the page was built with (for an event page, the event's ID), and
+  degrade to the designed anonymous/unavailable state on runtime data failures.
 - **One owner per field.** A field is owned by exactly one source. You may
   compose fields from both sources into a single view, but never source the same
   field from two places and never fall back across sources (no "API price, else

@@ -1,0 +1,34 @@
+{
+  "id": "0199f3a2-7c41-7d1e-9c55-3f0a6b2d9e10",
+  "productId": "90af6234-e6f0-4ee1-9fec-2a2f568cf156",
+  "slug": "bubbles-and-brunch",
+  "name": "Bubbles and Brunch",
+  "description": "Late-morning bubbles meet an indulgent brunch.\n\nSpend the afternoon poolside.",
+  "imageUrl": "https://assets.example/bubbles.jpg",
+  "location": {
+    "id": "loc-estate",
+    "name": "Estate House",
+    "address": "100 Vineyard Road, Paso Robles, CA 93446"
+  },
+  "localDate": "2027-05-16",
+  "localTime": "11:00",
+  "timezone": "America/Los_Angeles",
+  "durationMinutes": null,
+  "startsAt": "2027-05-16T18:00:00.000Z",
+  "endsAt": null,
+  "membersOnly": false,
+  "salesWindow": { "kind": "open", "closesAt": "2027-05-08T06:59:00.000Z" },
+  "seatAvailability": { "kind": "available" },
+  "ticketClasses": [
+    {
+      "productVariationId": "var-general",
+      "name": "General",
+      "note": "This is a 21 and over event.",
+      "position": 0,
+      "price": 12500,
+      "seatsPerUnit": 1,
+      "seatAvailability": { "kind": "available" },
+      "maxPurchasableQuantity": 10
+    }
+  ]
+}

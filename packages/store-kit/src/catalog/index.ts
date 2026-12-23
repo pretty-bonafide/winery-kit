@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { eventSchema } from '../events/schemas.js';
 import {
   clubSchema,
   collectionDetailSchema,
@@ -9,6 +10,7 @@ import {
   type VintageKind,
 } from './schemas.js';
 
+export type { PublicEvent } from '../events/schemas.js';
 export type {
   PublicClub,
   PublicClubBenefitLine,
@@ -66,6 +68,8 @@ type Endpoint<Args extends string[], T> = {
 export interface CatalogReader {
   listClubs: Endpoint<[], z.infer<typeof clubSchema>[]>;
   getClub: Endpoint<[slug: string], z.infer<typeof clubSchema> | null>;
+  listEvents: Endpoint<[], z.infer<typeof eventSchema>[]>;
+  getEvent: Endpoint<[idOrSlug: string], z.infer<typeof eventSchema> | null>;
   listProducts: Endpoint<[], z.infer<typeof listedProductSchema>[]>;
   getProduct: Endpoint<[slug: string], z.infer<typeof productDetailSchema> | null>;
   listCollections: Endpoint<[], z.infer<typeof collectionSummarySchema>[]>;
@@ -161,6 +165,7 @@ export function createCatalogReader(config: CatalogConfig) {
     return options || result.notModified ? result : result.data;
   }
   const clubs = z.array(clubSchema);
+  const events = z.array(eventSchema);
   const products = z.array(listedProductSchema);
   const collections = z.array(collectionSummarySchema);
   return {
@@ -169,6 +174,12 @@ export function createCatalogReader(config: CatalogConfig) {
     },
     getClub(slug: string, options?: CatalogOptions) {
       return resource(`/clubs/${slugPath(slug)}`, clubSchema, true, options);
+    },
+    listEvents(options?: CatalogOptions) {
+      return resource('/events', events, false, options);
+    },
+    getEvent(idOrSlug: string, options?: CatalogOptions) {
+      return resource(`/events/${slugPath(idOrSlug)}`, eventSchema, true, options);
     },
     listProducts(options?: CatalogOptions) {
       return resource('/products', products, false, options);
