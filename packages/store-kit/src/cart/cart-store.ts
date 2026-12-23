@@ -801,14 +801,15 @@ export const cartStore = {
     });
   },
 
-  /** A line whose quantity is fixed (a gift card) only goes: 0 removes it,
-   * and any other quantity is refused with `quantity_fixed`, changing nothing. */
+  /** 0 removes the line, as `removeItem` does: it comes back if that fails. A
+   * line whose quantity is fixed (a gift card) only goes: any other quantity is
+   * refused with `quantity_fixed`, changing nothing. */
   updateItem(lineId: string, quantity: number) {
     if (hasPageSignedOut()) return Promise.reject(signedOutCartAction());
     if (!state.isConfigured) return Promise.reject(cartNotReadyError());
+    if (quantity <= 0) return cartStore.removeItem(lineId);
     const fixed = currentCart().lines.find((line) => line.id === lineId)?.quantityFixed === true;
-    if (fixed && quantity > 0) return Promise.reject(quantityFixedError());
-    if (fixed) return cartStore.removeItem(lineId);
+    if (fixed) return Promise.reject(quantityFixedError());
     seeded = true;
     failedLineErrors.delete(lineId);
     bumpCartGeneration();

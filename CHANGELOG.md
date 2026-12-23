@@ -36,6 +36,9 @@ Its cart code grows a little, and the catalog reader now carries the event shape
   changes. Before, it jumped to Close on every change of the cart.
 - **notice:** a cart line that failed no longer keeps its error once a later add
   of the same line succeeds.
+- **notice:** a line taken away with minus at quantity one comes back with its
+  error when the store fails to remove it (WINE-8006). Before, it stayed hidden and
+  checkout stayed disabled until a reload.
 - **notice:** the cart drawer takes a promotion off once (WINE-8004). Before, it
   took it off twice after a page reload, and at once when the product page had shown
   a promotion's price, such as a member's, and showed too low a total. Every cart line now has its catalog price, and a member's
