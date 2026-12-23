@@ -332,13 +332,17 @@ function markLineFailed(lineId: string, error: unknown) {
 }
 
 /** A refused checkout names the ticket lines it refused: each shows the reason
- * and holds checkout back until it is changed or removed. */
-function markRefusedTicketLines(error: unknown) {
+ * and holds checkout back until it is changed or removed. The refusal is about
+ * the quantities checkout was asked for (`asked`), so a line changed since then
+ * is left alone. */
+function markRefusedTicketLines(error: unknown, asked: readonly CartLine[]) {
   const refusal = error instanceof CartRequestError ? error.refusal : undefined;
   if (!refusal || !('itemIds' in refusal)) return;
-  for (const { id } of currentCart().lines) {
+  const askedQuantity = new Map(asked.map((line) => [line.id, line.quantity]));
+  for (const { id, quantity } of currentCart().lines) {
     const serverId = serverIdFor(id);
-    if (serverId !== null && refusal.itemIds.includes(serverId)) markLineFailed(id, error);
+    if (serverId === null || !refusal.itemIds.includes(serverId)) continue;
+    if (askedQuantity.get(id) === quantity) markLineFailed(id, error);
   }
 }
 
@@ -837,9 +841,11 @@ export const cartStore = {
     if (hasPageSignedOut()) throw signedOutCartAction();
     if (!state.isConfigured) throw cartNotReadyError();
     beginCheckout();
+    let asked: readonly CartLine[] = [];
     try {
       await waitForWritableCart();
       refuseCartAfterSignOut();
+      asked = currentCart().lines;
       const acquisition = readStoredAcquisition();
       const { url } = await adapter.createCheckout(checkoutInputOf(acquisition));
       // A checkout answered after this page signed out is not gone to.
@@ -847,7 +853,7 @@ export const cartStore = {
       window.location.href = appendUtmToUrl(url, acquisition.utm);
     } catch (error) {
       if (hasPageSignedOut()) throw error;
-      markRefusedTicketLines(error);
+      markRefusedTicketLines(error, asked);
       setState({ error: toCartErrorPayload(error) });
       endCheckout();
       throw error;

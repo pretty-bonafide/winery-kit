@@ -57,6 +57,8 @@ class Platform {
   centsOff = 0;
   /** The variations a refused checkout names. */
   checkoutNames: (item: Item) => boolean = () => true;
+  /** When set, checkout decides at once and answers when this settles. */
+  checkoutAnswers: Promise<void> | null = null;
 
   private seatsOf = ({ productVariationId, quantity }: Item) =>
     quantity *
@@ -110,12 +112,14 @@ class Platform {
     const [, , , , id] = request.split(' ')[1].split('/');
     const isTicket = (item: Item) => this.seatsOf({ ...item, quantity: 1 }) > 0;
 
-    if (request === 'POST /checkout/session')
-      return (
+    if (request === 'POST /checkout/session') {
+      const answer =
         this.refusalFor(this.items, {
           itemIds: this.items.filter((i) => isTicket(i) && this.checkoutNames(i)).map((i) => i.id),
-        }) ?? Response.json({ checkoutUrl: `${location.origin}/#checkout`, sessionId: 's' })
-      );
+        }) ?? Response.json({ checkoutUrl: `${location.origin}/#checkout`, sessionId: 's' });
+      await this.checkoutAnswers;
+      return answer;
+    }
     if (request === 'POST /checkout/quote') {
       const count = this.items.filter(isTicket).reduce((sum, item) => sum + item.quantity, 0);
       const promotion = { id: 'promo', name: 'Early Bird', description: '' };
@@ -431,6 +435,48 @@ describe('a refused ticket', () => {
     await add(tickets(GENERAL, 1));
     expect(messageOn('General')).toBeUndefined();
     expect(checkoutButton()?.disabled).toBe(false);
+    expect(platform.items.map((item) => item.quantity)).toEqual([3]);
+  });
+
+  describe('by a checkout that answers late', () => {
+    /** Two General and a table with five seats left; the refusal arrives after `meanwhile`. */
+    const refusedAfter = async (meanwhile: () => Promise<void>) => {
+      openCart();
+      await add(tickets(GENERAL, 2), tickets(TABLE, 1));
+      platform.seats = 5;
+      platform.checkoutNames = (item) => item.productVariationId === 'var-general';
+      let answer = () => {};
+      platform.checkoutAnswers = new Promise((resolve) => {
+        answer = resolve;
+      });
+      await press(checkoutButton());
+      await meanwhile();
+      answer();
+      await settle();
+    };
+
+    it('leaves alone a line the shopper has lowered since, and can be tried again', async () => {
+      await refusedAfter(() => less('General'));
+      expect(platform.items[0].quantity).toBe(1);
+      expect(messageOn('General')).toBeUndefined();
+      expect(checkoutButton()?.textContent).toBe('Checkout');
+      expect(checkoutButton()?.disabled).toBe(false);
+
+      location.hash = '';
+      await press(checkoutButton());
+      expect(location.hash).toBe('#checkout');
+    });
+
+    it('marks the line when its quantity is the one refused', async () => {
+      await refusedAfter(async () => {
+        await less('General');
+        platform.seats = 6;
+        await more('General');
+        expect(messageOn('General')).toBeUndefined();
+      });
+      expect(messageOn('General')).toBe(EVENT_COPY.notEnoughSeats);
+      expect(checkoutButton()?.disabled).toBe(true);
+    });
   });
 
   it('lets a shopper lower two lines that both hold too much, then check out', async () => {
@@ -470,16 +516,21 @@ describe('a refused ticket', () => {
     expect(messageOn('General')).toBe(EVENT_COPY.notEnoughSeats);
     platform.seats = 100;
     platform.requests = [];
-    const adds = () => platform.requests.filter((r) => r === 'POST /carts/current/items');
+    const writes = () => platform.requests.filter((r) => /carts/.test(r) && !r.startsWith('GET'));
 
     await less('Syrah');
     await less('Table for four');
     await remove('Table for four');
-    expect(adds()).toEqual([]);
+    expect(writes()).toEqual([
+      'PATCH /carts/current/items/item-var-syrah',
+      'PATCH /carts/current/items/item-var-table',
+      'DELETE /carts/current/items/item-var-table',
+    ]);
     expect(messageOn('General')).toBe(EVENT_COPY.notEnoughSeats);
 
+    platform.requests = [];
     await less('General');
-    expect(adds()).toHaveLength(1);
+    expect(writes()).toEqual(['POST /carts/current/items']);
     expect(messageOn('General')).toBeUndefined();
   });
 
