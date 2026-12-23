@@ -88,6 +88,13 @@ export function createEmptyCartSnapshot(now: () => Date = () => new Date()): Car
   };
 }
 
+/** How long making a new cart may take before the adds waiting for it fail. */
+const CART_CREATION_DEADLINE_MS = 10_000;
+
+function cartNotAvailableError() {
+  return new CartRequestError({ code: 'cart_unavailable', message: 'Cart is not available.' });
+}
+
 export function createStorefrontApiCartAdapter(
   options: StorefrontApiCartAdapterOptions,
 ): CartAdapter {
@@ -154,19 +161,37 @@ export function createStorefrontApiCartAdapter(
       signal: requestOptions.signal,
     }).catch(() => null);
     // A caller that cancelled meanwhile gets its abort, and no retry is sent.
-    requestOptions.signal?.throwIfAborted();
+    // Not `throwIfAborted`, which Safari 15 lacks.
+    if (requestOptions.signal?.aborted)
+      throw requestOptions.signal.reason ?? new DOMException('Aborted', 'AbortError');
     return renewed?.ok ? send(`${baseUrl}${path}`, init) : response;
   }
 
+  // Every add waiting for the first cart waits for this one request, so it has a
+  // deadline, covering the request and its body. The token is saved only when it
+  // came in time: a late one must not replace the cart made after it.
   async function createCartToken() {
-    const response = await request('/carts', { method: 'POST' });
-    const created = await parseJsonResponse(
-      response,
-      storefrontCartCreateResponseSchema,
-      'cart_unavailable',
-    );
-    tokenStorage.setCartToken(created.cartToken);
-    return created.cartToken;
+    const controller = new AbortController();
+    let deadline: ReturnType<typeof setTimeout> | undefined;
+    const timedOut = new Promise<never>((_, reject) => {
+      deadline = setTimeout(() => {
+        reject(cartNotAvailableError());
+        controller.abort();
+      }, CART_CREATION_DEADLINE_MS);
+    });
+    const created = async () =>
+      parseJsonResponse(
+        await request('/carts', { method: 'POST', signal: controller.signal }),
+        storefrontCartCreateResponseSchema,
+        'cart_unavailable',
+      );
+    try {
+      const { cartToken } = await Promise.race([created(), timedOut]);
+      tokenStorage.setCartToken(cartToken);
+      return cartToken;
+    } finally {
+      clearTimeout(deadline);
+    }
   }
 
   // Adds are written per line, so several can need the first cart at once (one
@@ -361,12 +386,7 @@ export function createStorefrontApiCartAdapter(
 
   async function requireCartToken() {
     const cartToken = tokenStorage.getCartToken();
-    if (!cartToken) {
-      throw new CartRequestError({
-        code: 'cart_unavailable',
-        message: 'Cart is not available.',
-      });
-    }
+    if (!cartToken) throw cartNotAvailableError();
     return cartToken;
   }
 

@@ -12,7 +12,8 @@ breaks), **notice** (it behaves differently with no code change) and **may**
 ## Unreleased
 
 Sites can now have event pages and sell tickets through the same cart as wine
-(WINE-7897, WINE-7898). A site without events ships no event code.
+(WINE-7897, WINE-7898). A site without events ships no event page or ticket panel.
+Its cart code grows a little, and the catalog reader now carries the event shape.
 
 - **must:** if your code covers every `CartErrorCode` or every `CartRefusal`
   `reason` (an exhaustive `switch` or `Record`), add `ticket_refused` and the five
@@ -29,7 +30,10 @@ Sites can now have event pages and sell tickets through the same cart as wine
 - **notice:** the platform sends no change event for events yet. Rebuild event
   pages on a schedule.
 - **notice:** two adds pressed at once in a browser with no cart now share one new
-  cart. Before, each made its own and one line was lost.
+  cart. Before, each made its own and one line was lost. When that cart does not
+  come within 10 seconds, the waiting adds fail and the next add tries again.
+- **notice:** keyboard focus in the cart drawer stays where it is when a quantity
+  changes. Before, it jumped to Close on every change of the cart.
 - **notice:** a cart line that failed no longer keeps its error once a later add
   of the same line succeeds.
 

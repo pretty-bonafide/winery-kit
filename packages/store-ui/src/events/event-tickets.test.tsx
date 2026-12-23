@@ -95,14 +95,16 @@ const setUpCart = () =>
 let root: Root;
 let container: HTMLElement;
 
+const panelFor = (event: typeof PAGE) => (
+  <EventTickets
+    event={event}
+    storefrontApi={{ baseUrl: 'https://api.example/public/v1', publishableKey: 'pk_test' }}
+  />
+);
+
 /** Builds the page's markup as a site does, ahead of time, then hydrates it. */
 async function openPage(event = PAGE) {
-  const panel = (
-    <EventTickets
-      event={event}
-      storefrontApi={{ baseUrl: 'https://api.example/public/v1', publishableKey: 'pk_test' }}
-    />
-  );
+  const panel = panelFor(event);
   container = document.createElement('div');
   container.innerHTML = renderToString(panel);
   document.body.append(container);
@@ -238,9 +240,9 @@ describe('the ticket panel', () => {
       { title: 'Bubbles and Brunch', quantity: 1, unitPrice: 48000, event: { ...event, ticketClassName: 'Table for four' } },
     ]);
     await act(() => vi.advanceTimersByTimeAsync(1000));
-    expect(added.map((input) => 'purchaseOptionId' in input && input.purchaseOptionId)).toEqual([
-      'var-general',
-      'var-table',
+    expect(added).toMatchObject([
+      { purchaseOptionId: 'var-general', quantity: 2, display: { unitPrice: 12500 } },
+      { purchaseOptionId: 'var-table', quantity: 1, display: { unitPrice: 48000 } },
     ]);
   });
 
@@ -388,9 +390,46 @@ describe('the ticket panel', () => {
     await openPage();
     const back = Object.assign(new Event('pageshow'), { persisted: true });
     await act(async () => window.dispatchEvent(back));
-    expect(text()).not.toContain('left');
+    const newer = text();
+    expect(newer).toContain('$125 per ticket');
     await act(async () => slow(eventAnswer(low(1))));
-    expect(text()).not.toContain('left');
+    expect(text()).toBe(newer);
+  });
+
+  describe('given another event', () => {
+    const DINNER_CLASS = { ...GENERAL, productVariationId: 'var-dinner', name: 'Seat', price: 9000 };
+    const DINNER = { id: 'event-2', slug: 'dinner', name: 'Dinner', ticketClasses: [DINNER_CLASS] };
+    const DINNER_PAGE = eventPageOf({ ...EVENT, ...DINNER }, { storeUrl: PAGE.storeUrl });
+    const show = (event: typeof PAGE) => act(async () => root.render(panelFor(event)));
+
+    it('starts over: nothing of the first can be bought from the second', async () => {
+      await openPage();
+      await press('Add one General ticket');
+      let answer: (response: Response) => void = () => {};
+      fetcher.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+      await show(DINNER_PAGE);
+      expect(container.firstElementChild?.getAttribute('aria-busy')).toBe('true');
+      expect(container.querySelector('button, output')).toBeNull();
+      expect(text()).not.toMatch(/General|\$/);
+
+      await act(async () => answer(eventAnswer(DINNER)));
+      expect(quantity('Seat')).toBe('1');
+      await press('Add to cart · $90');
+      await act(() => vi.advanceTimersByTimeAsync(1000));
+      expect(added).toMatchObject([
+        { productId: 'dinner', purchaseOptionId: 'var-dinner', event: { id: 'event-2' } },
+      ]);
+    });
+
+    it('starts over when the first comes back before the second has answered', async () => {
+      await openPage();
+      await press('Add one General ticket');
+      fetcher.mockImplementation(() => new Promise(() => {}));
+      await show(DINNER_PAGE);
+      fetcher.mockImplementation(async () => eventAnswer());
+      await show(PAGE);
+      expect(quantity()).toBe('1');
+    });
   });
 
   it('shows no seat number above ten, whatever the store says', async () => {

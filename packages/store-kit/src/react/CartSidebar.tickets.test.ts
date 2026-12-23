@@ -42,12 +42,18 @@ interface Item {
 }
 
 /** The pretend store. `seats` is what is left; `closedFor` is the reason it
- * refuses every ticket. Its messages are ones no shopper should read. */
+ * refuses every ticket. Lowering a ticket's quantity is accepted like removing
+ * it, though the cart may still not fit; checkout refuses what does not. Its
+ * messages are ones no shopper should read. */
 class Platform {
   items: Item[] = [];
   seats = 100;
   closedFor: string | null = null;
   requests: string[] = [];
+  /** What a ticket class costs now, when it is not what the page read. */
+  prices: Record<string, number> = {};
+  /** The variations a refused checkout names. */
+  checkoutNames: (item: Item) => boolean = () => true;
 
   private seatsOf = ({ productVariationId, quantity }: Item) =>
     quantity *
@@ -76,7 +82,7 @@ class Platform {
           name: EVENT.name,
           storedName: `${EVENT.name} — ${ticket.name}`,
           productSlug: EVENT.slug,
-          price: ticket.price,
+          price: this.prices[ticket.productVariationId] ?? ticket.price,
           event: {
             id: EVENT.id,
             startsAt: EVENT.startsAt,
@@ -103,15 +109,18 @@ class Platform {
 
     if (request === 'POST /checkout/session')
       return (
-        this.refusalFor(this.items, { itemIds: this.items.filter(isTicket).map((i) => i.id) }) ??
-        Response.json({ checkoutUrl: `${location.origin}/#checkout`, sessionId: 's' })
+        this.refusalFor(this.items, {
+          itemIds: this.items.filter((i) => isTicket(i) && this.checkoutNames(i)).map((i) => i.id),
+        }) ?? Response.json({ checkoutUrl: `${location.origin}/#checkout`, sessionId: 's' })
       );
     if (request === 'POST /carts/current/items' || request.startsWith('PATCH')) {
       const next = id
         ? this.items.map((item) => (item.id === id ? { ...item, quantity: body.quantity } : item))
         : [...this.items, { ...body, id: `item-${body.productVariationId}` }];
       const written = next.find((item) => item.id === (id ?? `item-${body.productVariationId}`));
-      const refusal = written && isTicket(written) ? this.refusalFor(next) : null;
+      const held = this.items.find((item) => item.id === written?.id);
+      const isLower = held !== undefined && body.quantity < held.quantity;
+      const refusal = written && isTicket(written) && !isLower ? this.refusalFor(next) : null;
       if (refusal) return refusal;
       this.items = next;
       return Response.json({ draftId: 'd', itemId: written?.id });
@@ -260,6 +269,93 @@ describe('a ticket line', () => {
   });
 });
 
+describe("a ticket's price", () => {
+  const subtotal = () => container.querySelector('.pgc-total-sub')?.textContent;
+
+  it('is the one the store answers an add with', async () => {
+    platform.prices['var-general'] = 15000;
+    openCart();
+    await add(tickets(GENERAL, 2));
+    expect(lineOf('General').textContent).toContain('$150');
+    expect(subtotal()).toBe('$300');
+    expect(cartStore.getSnapshot().cart?.subtotal).toBe(30000);
+  });
+
+  it('follows a new price when more are added at it, and when a quantity changes', async () => {
+    openCart();
+    await add(tickets(GENERAL, 1));
+    expect(subtotal()).toBe('$125');
+    platform.prices['var-general'] = 15000;
+    await act(async () => {
+      await cartStore.addItem(tickets({ ...GENERAL, price: 15000 }, 1));
+    });
+    expect(subtotal()).toBe('$300');
+    await settle();
+    expect(subtotal()).toBe('$300');
+    platform.prices['var-general'] = 10000;
+    await less('General');
+    expect(subtotal()).toBe('$100');
+  });
+
+  it('leaves the price of wine as it was added', async () => {
+    openCart();
+    await add({ ...WINE, display: { title: 'Syrah', unitPrice: 3900 } }, tickets(GENERAL, 1));
+    await more('Syrah');
+    expect(lineOf('Syrah').textContent).toContain('$39');
+    expect(subtotal()).toBe('$203');
+  });
+});
+
+describe('a cart used by keyboard or screen reader', () => {
+  const names = (text: string) =>
+    [...lineOf(text).querySelectorAll('button')].map(
+      (button) => button.getAttribute('aria-label') ?? button.textContent,
+    );
+
+  it('names the ticket type on each control, and leaves wine as it was', async () => {
+    openCart();
+    await add(tickets(GENERAL, 1), tickets(TABLE, 1), {
+      ...WINE,
+      display: { title: 'Syrah', unitPrice: 4000 },
+    });
+    expect(names('General')).toEqual([
+      'Remove Bubbles and Brunch General',
+      'Decrease Bubbles and Brunch General quantity',
+      'Increase Bubbles and Brunch General quantity',
+    ]);
+    expect(names('Table for four')[0]).toBe('Remove Bubbles and Brunch Table for four');
+    expect(names('Syrah')).toEqual([
+      'Remove',
+      'Decrease Syrah quantity',
+      'Increase Syrah quantity',
+    ]);
+    expect(lineOf('General').querySelector('.pgc-remove')?.textContent).toBe('Remove');
+  });
+
+  for (const [what, text] of [
+    ['wine', 'Syrah'],
+    ['a refused ticket', 'General'],
+  ])
+    it(`keeps its place while the quantity of ${what} changes`, async () => {
+      openCart();
+      expect(document.activeElement?.getAttribute('aria-label')).toBe('Close cart');
+      await add({ ...WINE, display: { title: 'Syrah', unitPrice: 4000 } }, tickets(GENERAL, 1));
+      platform.seats = 1;
+      const plus = lineOf(text).querySelector<HTMLButtonElement>('[aria-label^="Increase"]');
+      plus?.focus();
+      await more(text);
+      expect(document.activeElement).toBe(plus);
+    });
+
+  it('goes to Close when the line it was on is removed', async () => {
+    openCart();
+    await add(tickets(GENERAL, 1), tickets(TABLE, 1));
+    lineOf('General').querySelector<HTMLButtonElement>('.pgc-remove')?.focus();
+    await remove('General');
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Close cart');
+  });
+});
+
 describe('a refused ticket', () => {
   const REFUSALS = [
     ['ticket_sales_not_open', "Tickets aren't on sale yet"],
@@ -344,6 +440,85 @@ describe('a refused ticket', () => {
     await remove('General');
     expect(messageOn('Table for four')).toBeUndefined();
     expect(checkoutButton()?.disabled).toBe(false);
+  });
+
+  it('lets a shopper lower two lines that both hold too much, then check out', async () => {
+    openCart();
+    await add(tickets(GENERAL, 4));
+    await add(tickets(TABLE, 2));
+    platform.seats = 5;
+    await press(checkoutButton());
+    for (let i = 0; i < 3; i++) await less('General');
+    expect(messageOn('General')).toBeUndefined();
+    expect(messageOn('Table for four')).toBe(EVENT_COPY.notEnoughSeats);
+    await less('Table for four');
+    expect(messageOn('Table for four')).toBeUndefined();
+    expect(platform.items.map((item) => item.quantity)).toEqual([1, 1]);
+    expect(checkoutButton()?.textContent).toBe('Checkout');
+    await press(checkoutButton());
+    expect(location.hash).toBe('#checkout');
+  });
+
+  it('marks only the lines a refused checkout names', async () => {
+    openCart();
+    await add(tickets(GENERAL, 1));
+    await add(tickets(TABLE, 1));
+    platform.closedFor = 'ticket_not_listed';
+    platform.checkoutNames = (item) => item.productVariationId === 'var-table';
+    await press(checkoutButton());
+    expect(messageOn('General')).toBeUndefined();
+    expect(messageOn('Table for four')).toBe(EVENT_COPY.closedTitle);
+  });
+
+  describe('is not sent again by itself', () => {
+    const OTHER_EVENT = { ...PAGE, id: 'event-2', name: 'Harvest Dinner' };
+    /** General is refused for want of seats, which then come back. */
+    const refusedThenRoom = async () => {
+      openCart();
+      await add({ ...WINE, quantity: 3, display: { title: 'Syrah', unitPrice: 4000 } });
+      await add(tickets(TABLE, 2));
+      platform.seats = 8;
+      await add(tickets(GENERAL, 2));
+      expect(messageOn('General')).toBe(EVENT_COPY.notEnoughSeats);
+      platform.seats = 100;
+      platform.requests = [];
+    };
+    const ticketAdds = () => platform.requests.filter((r) => r === 'POST /carts/current/items');
+
+    it('when wine is raised, lowered or removed', async () => {
+      await refusedThenRoom();
+      await more('Syrah');
+      await less('Syrah');
+      await less('Syrah');
+      await remove('Syrah');
+      expect(platform.requests.filter((r) => /PATCH|DELETE/.test(r))).toHaveLength(4);
+      expect(ticketAdds()).toEqual([]);
+      expect(messageOn('General')).toBe(EVENT_COPY.notEnoughSeats);
+    });
+
+    it("when another of the event's tickets is raised", async () => {
+      await refusedThenRoom();
+      await more('Table for four');
+      expect(ticketAdds()).toEqual([]);
+    });
+
+    it("when another event's ticket is lowered or removed", async () => {
+      await refusedThenRoom();
+      const other = { ...GENERAL, productVariationId: 'var-other', name: 'Dinner' };
+      await add(ticketAddInput(OTHER_EVENT, EVENT, { ticketClass: other, quantity: 2 }));
+      platform.requests = [];
+      await less('Dinner');
+      await remove('Dinner');
+      expect(platform.requests.filter((r) => /PATCH|DELETE/.test(r))).toHaveLength(2);
+      expect(ticketAdds()).toEqual([]);
+    });
+
+    it('but is when one is lowered', async () => {
+      await refusedThenRoom();
+      await less('Table for four');
+      expect(ticketAdds()).toHaveLength(1);
+      expect(messageOn('General')).toBeUndefined();
+    });
   });
 
   it('is placed on its line after a reload too, by the id the store names', async () => {

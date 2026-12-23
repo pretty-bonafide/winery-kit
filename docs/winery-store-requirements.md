@@ -278,7 +278,7 @@ test suites) and `winery-kit/packages/store-ui` (PurchasePanel compound API);
   (`/events`). One line per ticket type, titled with the event. A refused ticket is
   `ticket_refused`, with the platform's reason in `refusal.reason` and, from checkout,
   the refused lines in `refusal.itemIds`. A ticket type whose seats run short is sent
-  again after another line is lowered or removed. Removing a ticket is never refused.
+  again after another line of the same event is lowered or removed. Removing a ticket is never refused.
 - **Planning the add.** `planCartAdd({ seed, product, order? })` (`/pdp`) builds the add
   for every `purchase.kind` from the CMS seed, the product read and the shopper's order:
   a product (or no descriptor) is the unchanged default-variation add; a fixed bundle is
@@ -743,8 +743,8 @@ storefront API, route constants in code.
 
 Events are a standard winery feature: dinners, pickup parties, tastings, collaborations,
 release parties, and club/member gatherings. A site can market an event without selling
-tickets, link to an external ticket host, or sell tickets on-site through the same purchase
-panel/cart plumbing as products.
+tickets, link to an external ticket host, or sell a Bonafide event's tickets on-site through
+the kit's ticket panel and the same cart as wine.
 
 **Content model**
 - `eventsPage`: SEO, heading, intro.
@@ -772,10 +772,13 @@ panel/cart plumbing as products.
 - **Events kept in Bonafide** (`catalog.listEvents()`): build the page with `eventPageOf`
   and sell the tickets with `EventTickets` from `@bonafide/store-ui/events`. The panel
   decides what to offer from the store's live answer; the ladder below does not apply.
-- **Events kept in the CMS**: CTA resolution ladder:
-  1. `storefrontProductSlug` present: render the brand purchase panel with `unitNoun="ticket"`
-     and a CMS display seed; live product IDs, SKU, price, and availability come from the
-     storefront API.
+  This holds for a CMS event page too, when the event is in Bonafide: give the panel that
+  event, and keep the CMS for the page's text. The purchase panel cannot sell a Bonafide
+  event: its product reads as not sold there (`not-sold-here`, cause `ticket`).
+- **Events kept only in the CMS**: CTA resolution ladder:
+  1. `storefrontProductSlug` names an ordinary product (a tasting sold as merchandise, say):
+     render the brand purchase panel with `unitNoun="ticket"` and a CMS display seed; live
+     product IDs, SKU, price, and availability come from the storefront API.
   2. No storefront product, not sold out, `externalTicketUrl` present: render an external
      ticket/RSVP link with `rel="noopener noreferrer"`.
   3. No storefront product and `soldOut`: render sold-out status and a muted display price.

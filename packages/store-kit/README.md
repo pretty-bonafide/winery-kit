@@ -232,8 +232,8 @@ for (const ticket of view.button?.chosen ?? []) {
   | `ticket_not_enough_seats` | Not enough seats left. Lower a quantity to continue. |
 
   A refused checkout names its lines in `refusal.itemIds`. Ticket types share the
-  event's seats, so lowering or removing one ticket line sends the others that
-  were short of seats again. Removing a ticket always works.
+  event's seats, so lowering or removing one ticket line sends the event's others
+  that were short of seats again. Removing a ticket always works.
 
 `planCartAdd` and `planCardPurchase` from `/pdp` still answer `not-sold-here` for a
 ticket's product: tickets are sold on the event page, not on a product page.

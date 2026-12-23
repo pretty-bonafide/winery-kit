@@ -339,6 +339,8 @@ function LineItem({
   const wishlistQty = view.wishlistQty ?? 0;
   const purchaseTotal = view.unitPrice * view.purchaseQty;
   const wasTotal = (view.listPrice ?? 0) * view.purchaseQty;
+  // Two ticket types of one event share its title: the controls name the type.
+  const controlName = view.event ? `${view.title} ${view.event.ticketClassName}` : view.title;
   const isWishlistCell = view.mode === 'at-limit' || view.mode === 'wishlist-only';
 
   return (
@@ -356,7 +358,13 @@ function LineItem({
         <div className="pgc-name-row">
           <span className="pgc-name">{view.title}</span>
           {view.format ? <span className="pgc-format">{view.format}</span> : null}
-          <button type="button" className="pgc-remove" onClick={onRemove} disabled={disabled}>
+          <button
+            type="button"
+            className="pgc-remove"
+            onClick={onRemove}
+            disabled={disabled}
+            aria-label={view.event ? `Remove ${controlName}` : undefined}
+          >
             Remove
           </button>
         </div>
@@ -388,7 +396,7 @@ function LineItem({
                 className="pgc-step"
                 onClick={() => onUpdateQuantity(view.purchaseQty - 1)}
                 disabled={disabled || view.purchaseQty <= 0}
-                aria-label={`Decrease ${view.title} quantity`}
+                aria-label={`Decrease ${controlName} quantity`}
               >
                 <MinusIcon />
               </button>
@@ -411,7 +419,7 @@ function LineItem({
                   className="pgc-step"
                   onClick={() => onUpdateQuantity(view.purchaseQty + 1)}
                   disabled={disabled}
-                  aria-label={`Increase ${view.title} quantity`}
+                  aria-label={`Increase ${controlName} quantity`}
                 >
                   <PlusIcon />
                 </button>
@@ -466,6 +474,10 @@ function LineItem({
   );
 }
 
+function focusClose(panel: HTMLElement | null) {
+  panel?.querySelector<HTMLElement>('[data-pgc-initial-focus]')?.focus();
+}
+
 /**
  * Pure presentational cart sheet — the functional-core view. Receives all data
  * and handlers as props so it renders identically in the app, Storybook, and
@@ -516,6 +528,13 @@ export function CartSidebarView({
         ? 'Submit requests'
         : 'Checkout';
 
+  // The newest `onClose`, so that a caller's new function each render does not
+  // set the open sheet up again, which would move the focus.
+  const latestOnClose = useRef(onClose);
+  useEffect(() => {
+    latestOnClose.current = onClose;
+  });
+
   // Escape to close, initial focus, and body scroll lock while open.
   useEffect(() => {
     if (!open) return;
@@ -525,19 +544,25 @@ export function CartSidebarView({
     document.body.style.overflow = 'hidden';
 
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape') onClose();
+      if (event.key === 'Escape') latestOnClose.current();
     }
     document.addEventListener('keydown', onKeyDown);
 
-    const panel = panelRef.current;
-    panel?.querySelector<HTMLElement>('[data-pgc-initial-focus]')?.focus();
+    focusClose(panelRef.current);
 
     return () => {
       document.removeEventListener('keydown', onKeyDown);
       document.body.style.overflow = overflow;
       previouslyFocused?.focus?.();
     };
-  }, [open, onClose]);
+  }, [open]);
+
+  // A removed line takes the focused button with it: stay inside the sheet.
+  const lineCount = lines.length;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when a line goes.
+  useEffect(() => {
+    if (open && document.activeElement === document.body) focusClose(panelRef.current);
+  }, [lineCount]);
 
   if (!open) return null;
 

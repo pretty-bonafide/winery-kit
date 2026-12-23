@@ -32,7 +32,16 @@ export interface EventTicketsState {
   retry: () => void;
 }
 
+/** What the panel holds, all of it for one event. */
+interface Held {
+  eventId: string;
+  read: TicketRead;
+  /** Null until the first live answer says what there is to choose. */
+  chosen: TicketQuantities | null;
+}
+
 const LOADING: TicketRead = { kind: 'loading' };
+const nothingHeld = (eventId: string): Held => ({ eventId, read: LOADING, chosen: null });
 
 /** The refusals the cart now shows on this event's ticket lines. */
 function refusalsOf(eventId: string): CartErrorPayload[] {
@@ -47,19 +56,20 @@ export function useEventTickets({
   event,
   storefrontApi,
 }: UseEventTicketsOptions): EventTicketsState {
-  const [read, setRead] = useState<TicketRead>(LOADING);
+  const { id } = event;
+  const [lastHeld, setHeld] = useState(() => nothingHeld(id));
+  // Given another event, nothing held for the last one counts from the first
+  // render: its tickets must not be sold as this event's.
+  const { read, chosen } = lastHeld.eventId === id ? lastHeld : nothingHeld(id);
   // Null until the browser has taken over the markup, so the page built ahead
   // of time and the first render agree.
   const [now, setNow] = useState<Date | null>(null);
-  // Null until the first live answer says what there is to choose.
-  const [chosen, setChosen] = useState<TicketQuantities | null>(null);
   const cartReady = useSyncExternalStore(
     cartStore.subscribe,
     () => cartStore.getSnapshot().isConfigured,
     () => false,
   );
 
-  const { id } = event;
   const { baseUrl, publishableKey } = storefrontApi;
   const latestRead = useRef(0);
   // What is on screen stays there until the answer.
@@ -70,11 +80,15 @@ export function useEventTickets({
     const answer = await fetchTicketRead(id, { baseUrl, publishableKey });
     if (thisRead !== latestRead.current) return;
     setNow(new Date());
-    setRead(answer);
-    if (answer.kind === 'ready') setChosen((current) => settledQuantities(answer, current));
+    setHeld((held) => ({
+      eventId: id,
+      read: answer,
+      chosen: answer.kind === 'ready' ? settledQuantities(answer, held.chosen) : held.chosen,
+    }));
   }, [id, baseUrl, publishableKey]);
 
   useEffect(() => {
+    setHeld(nothingHeld(id));
     void load();
 
     // The store decides whether sales are open, so ask again whenever its last
@@ -125,10 +139,14 @@ export function useEventTickets({
     view,
     cartReady,
     setQuantity: (ticketClassId, quantity) =>
-      setChosen((current) => ({ ...current, [ticketClassId]: quantity })),
+      setHeld((held) =>
+        held.eventId === id && held.chosen
+          ? { ...held, chosen: { ...held.chosen, [ticketClassId]: quantity } }
+          : held,
+      ),
     addToCart,
     retry: () => {
-      setRead(LOADING);
+      setHeld((held) => ({ ...held, read: LOADING }));
       void load();
     },
   };
