@@ -176,6 +176,7 @@ and in the browser's first render of it.
   Read again to learn that sales have opened or closed.
 - **Read failures.** A 404 for a page already built (the event was paused,
   archived or cancelled) reads as closed. Any other failure offers "Try again".
+  An event that is over says "This event has passed." in both cases.
 - **Time.** `whenLabel`, `instantLabel` and `isPast` use the venue's time zone,
   never the browser's. With no stated end, an event is past once its day is
   over at the venue.

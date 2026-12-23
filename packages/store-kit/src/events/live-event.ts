@@ -43,10 +43,7 @@ export async function fetchTicketRead(
   // Safari 15 lacks.
   let deadline: ReturnType<typeof setTimeout> | undefined;
   const timedOut = new Promise<never>((_, reject) => {
-    deadline = setTimeout(() => {
-      reject(new Error(`No answer within ${timeoutMs} ms.`));
-      controller.abort();
-    }, timeoutMs);
+    deadline = setTimeout(() => reject(new Error(`No answer within ${timeoutMs} ms.`)), timeoutMs);
   });
   try {
     return await Promise.race([answer(), timedOut]);
@@ -55,5 +52,7 @@ export async function fetchTicketRead(
     return { kind: 'failed' };
   } finally {
     clearTimeout(deadline);
+    // Lets go of a request that is late, and of a body nobody read.
+    controller.abort();
   }
 }

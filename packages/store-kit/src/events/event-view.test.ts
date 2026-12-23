@@ -50,13 +50,13 @@ const ready = (changes: Partial<PublicEvent> = {}): TicketRead => ({
   ...changes,
 });
 
-/** The event with `seats` left, as the store answers it: above ten, every class
- * is `available` and it says no more; at ten or fewer, each class counts how
- * many of it fit. */
+/** The event with `seats` left, as the store answers it: a class of which none
+ * fits is `sold_out`; above ten seats every other class is `available` and it
+ * says no more; at ten or fewer, each class counts how many of it fit. */
 const withSeats = (seats: number, classes = [GENERAL]): TicketRead => {
   const availability = (units: number): PublicEventSeatAvailability => {
-    if (seats > 10) return { kind: 'available' };
-    return units === 0 ? { kind: 'sold_out' } : { kind: 'low', remaining: units };
+    if (units === 0) return { kind: 'sold_out' };
+    return seats > 10 ? { kind: 'available' } : { kind: 'low', remaining: units };
   };
   return ready({
     seatAvailability: availability(seats),
@@ -65,7 +65,7 @@ const withSeats = (seats: number, classes = [GENERAL]): TicketRead => {
       return {
         ...ticket,
         seatAvailability: availability(units),
-        maxPurchasableQuantity: seats > 10 ? 10 : units,
+        maxPurchasableQuantity: seats > 10 && units > 0 ? 10 : units,
       };
     }),
   });
@@ -310,6 +310,12 @@ describe('eventView: an event moved after its page was built', () => {
     expect(viewAt(earlier, '2027-05-10T18:00:00Z').notice?.title).toBe('This event has passed.');
   });
 
+  it("has passed once its day is over in the new venue's zone", () => {
+    const newYork = ready({ timezone: 'America/New_York' });
+    expect(viewAt(newYork, '2027-05-17T03:59:59Z').button?.enabled).toBe(true);
+    expect(viewAt(newYork, '2027-05-17T04:00:00Z').notice?.title).toBe('This event has passed.');
+  });
+
   it("names every time in the new venue's zone", () => {
     const view = viewAt(ready({ timezone: 'America/New_York' }), '2027-05-10T18:00:00Z');
     expect(view.when).toBe('Sun, May 16, 2027 · 2:00 PM');
@@ -325,6 +331,17 @@ describe('eventView: seats and quantities', () => {
     [0, 'Sold out'],
   ])('with %i left says %s', (remaining, label) => {
     expect(eventView(PAGE, withSeats(remaining), {}, NOW).rows?.[0].seats).toBe(label);
+  });
+
+  it('sells out a table larger than the seats left, though more than ten are', () => {
+    const rows = eventView(
+      PAGE,
+      withSeats(11, [GENERAL, { ...TABLE_FOR_EIGHT, name: 'Table for twelve', seatsPerUnit: 12 }]),
+      {},
+      NOW,
+    ).rows;
+    expect(rows?.map(({ seats }) => seats)).toEqual([undefined, 'Sold out']);
+    expect(rows?.[1].stepper).toBeUndefined();
   });
 
   it('names no seat count above ten in any state', () => {

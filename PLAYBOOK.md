@@ -269,7 +269,7 @@ drops an event once its day is over at the venue: to keep a page after that,
 build it with `catalog.getEvent(id)`. The platform sends no change event for
 events yet, so also rebuild on a schedule (§5). Publish event pages only once the
 store's API answers `GET /events`: without that route the live read gets a 404,
-which the pages show as closed sales.
+which the pages show as closed sales (or, once the event is over, as passed).
 
 The API also accepts a server-only Bearer secret without Origin. In
 `wine-turbo/apps/customer-site/server/public-api`, `auth.ts` bypasses the

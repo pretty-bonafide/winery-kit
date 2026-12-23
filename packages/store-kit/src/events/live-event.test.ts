@@ -81,6 +81,28 @@ it('fails a read whose body never ends', async () => {
   expect(await readWith(stalls, 5)).toEqual({ kind: 'failed' });
 });
 
+it.each([
+  [404, 'not-found'],
+  [500, 'failed'],
+])('lets go of a %i whose body never ends', async (status, kind) => {
+  const cancel = vi.fn();
+  // As the browser does: aborting the request cancels a body still arriving.
+  const stalls: typeof fetch = async (_, init) => {
+    init?.signal?.addEventListener('abort', cancel);
+    return new Response(new ReadableStream(), { status });
+  };
+  expect(await readWith(stalls)).toEqual({ kind });
+  expect(cancel).toHaveBeenCalledOnce();
+});
+
+it.each([200, 404, 500])('leaves no timer behind after a %i', async (status) => {
+  vi.useFakeTimers();
+  await readWith(async () => Response.json(FIXTURE, { status }));
+  const timers = vi.getTimerCount();
+  vi.useRealTimers();
+  expect(timers).toBe(0);
+});
+
 it('fails a read that never answers', async () => {
   const hangs: typeof fetch = (_, init) =>
     new Promise((_resolve, reject) => {
