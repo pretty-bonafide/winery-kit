@@ -28,9 +28,8 @@ What must change, where the site has it:
 - **must, own list cards:** they show retail to everyone until they use `useCustomerPrice`
   for the price, `CustomerPrice` (store-ui) or your own markup to show it, and pass
   `customerPrice` to `usePurchaseAction` for the add. The README has the card in full.
-- **must, a drawer of your own:** read the cart with `useCartSidebar`, not `useCartStore`,
-  or a page that is left keeps the customer's prices. Check `line.priceStatus` before
-  showing `line.unitPrice`, and any total beside it, and offer the hook's `retryRead()`. The
+- **must, a drawer of your own:** check `line.priceStatus` before showing
+  `line.unitPrice`, and any total beside it, and offer the cart's `retryRead()`. The
   same goes for `cart.subtotalFailed` and `cart.subtotal`. `CartSidebar` does all of this
   for any `mapLine`.
 - **must, prices in the built pages** (a wine page or a list): take them out of the HTML.
@@ -77,9 +76,10 @@ The wine page:
   out. `PurchasePanel` and `PurchasePanel.Summary` do this without a change.
 - **notice:** on those pages the customer's prices, the drawer's too, are hidden when the
   page is left or its tab is hidden, and come back once one session read says that the same
-  customer is signed in. The wine page then reads its price once more. For another
-  customer, or none, the page reloads, and also when the winery has turned the switch on or
-  off meanwhile.
+  customer is signed in and each has been read once more: the wine page's price, the
+  cards', the cart (with its quote while the drawer is open), and what
+  `useCustomerCommerce` and `useVariationCommerce` give. For another customer, or none, the
+  page reloads, and also when the winery has turned the switch on or off meanwhile.
 - **notice:** prices answered as to a visitor (`signedIn: false`), while the page shows a
   customer, are not shown as theirs: they didn't load, and the session is read again.
 - **may:** style the new lines with the classes `retailBeside`, `promotionLine`,
@@ -93,7 +93,8 @@ The cart drawer:
   where the page said $40. When that read fails it hands over no price.
 - **notice:** analytics: `price_cents` on `product_added_to_cart` and
   `cart_subtotal_cents` on `checkout_started` follow the price this customer sees, before
-  promotions. Before, a wine added on the page counted as retail.
+  promotions. Before, a wine added on the page counted as retail. While an amount in the
+  cart isn't known, `checkout_started` leaves `cart_subtotal_cents` out.
 - **notice:** adding a size that is already in the cart gives its line the price the page
   shows. Before, only tickets did.
 - **notice:** the drawer shows the store's cart whole (lines, quantities, prices and the

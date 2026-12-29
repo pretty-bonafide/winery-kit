@@ -68,8 +68,9 @@ export default function CartRuntime({
     customerCommerceStore.configure({
       storefrontApi: customerContextConfig,
       variationIds,
+      siteHoldsSession,
     });
-  }, [customerContextConfig, variationIds]);
+  }, [customerContextConfig, siteHoldsSession, variationIds]);
 
   return null;
 }

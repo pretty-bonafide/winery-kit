@@ -5,12 +5,14 @@
 import { act, createElement, Fragment } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { track } from '../analytics/tracker.js';
 import { cartStore } from '../cart/cart-store.js';
 import { resetCartTokenSignOutForTests } from '../cart/cart-token-sign-out.js';
 import { customerSessionStore } from '../storefront-api/customer-session-store.js';
 import CartRuntime from './CartRuntime.js';
 import { CartSidebar } from './CartSidebar.js';
 import { exampleCartSidebarThemes } from './cart-sidebar-example-themes.js';
+import { useCartSidebar } from './use-cart-sidebar.js';
 import { usePurchasePanel } from './use-purchase-panel.js';
 
 const VARIATION = { id: 'var-1', sku: 'cab', price: 4800, isDefault: true, unitName: 'Bottle' };
@@ -179,6 +181,8 @@ let store: Store;
 let root: Root | null = null;
 let container: HTMLElement;
 let panel: ReturnType<typeof usePurchasePanel>;
+/** What a drawer of the site's own reads. */
+let own: ReturnType<typeof useCartSidebar>;
 
 function Panel() {
   panel = usePurchasePanel({
@@ -186,6 +190,7 @@ function Panel() {
     slug: 'cabernet',
     cartSeed: { slug: 'cabernet', title: 'Estate Cabernet' },
   });
+  own = useCartSidebar();
   return null;
 }
 
@@ -388,6 +393,206 @@ describe('a price of her own in the drawer', () => {
     await loadPage();
     await add();
     expect(text('.pgc-price')).toEqual(['$48']);
+  });
+});
+
+describe('a page that is left or hidden, and comes back', () => {
+  const PATCH = 'PATCH /carts/current/items/item-1';
+  let visibility: DocumentVisibilityState = 'visible';
+  const turn = (next: DocumentVisibilityState) => {
+    visibility = next;
+    document.dispatchEvent(new Event('visibilitychange'));
+  };
+  const hide = () => act(() => turn('hidden'));
+  const show = () => act(() => turn('visible'));
+  const ways = [
+    [
+      'the Back button',
+      () =>
+        act(() => {
+          window.dispatchEvent(new Event('pagehide'));
+          turn('hidden');
+        }),
+      () =>
+        act(() => {
+          turn('visible');
+          window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
+        }),
+    ],
+    ['another tab', hide, show],
+  ] as const;
+  const signIn = (customerId: string, price: number, off: number) =>
+    Object.assign(store, { customerId, own: price, off });
+  const amounts = () => [text('.pgc-price'), text('.pgc-total-sub')];
+  const reads = () => [store.count(CART), store.count(QUOTE)];
+  /** Neither the drawer nor what a drawer of the site's own reads has an amount. */
+  const expectNoAmount = () => {
+    expect(drawer()).not.toMatch(/\$\d/);
+    const { cart, lines, subtotal: sum } = own;
+    expect([sum, cart?.subtotal, cart?.quote]).toEqual([0, 0, undefined]);
+    expect(lines.map((line) => [line.unitPrice, line.priceStatus])).toEqual([[0, 'loading']]);
+    expect(JSON.stringify([cart, cartStore.getSnapshot()])).not.toMatch(/savings|3800|4000/);
+  };
+
+  beforeEach(() => {
+    visibility = 'visible';
+    vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility);
+    vi.spyOn(window.location, 'reload').mockImplementation(() => undefined);
+  });
+  afterEach(() => expect(window.location.reload).not.toHaveBeenCalled());
+
+  for (const [what, go, back] of ways) {
+    it(`${what}: amounts read for another customer are not hers`, async () => {
+      await loadPage();
+      await add();
+      close();
+      signIn('cus_2', 3800, 700);
+      await open();
+      expect(amounts()).toEqual([['$38'], ['$38', '$31']]);
+
+      go();
+      expectNoAmount();
+      signIn('cus_1', 4000, 0);
+      store.calls = [];
+      const answer = store.hold(CART);
+      back();
+      await settle();
+      expectNoAmount();
+      expect(text('.pgc-step-qty')).toEqual(['1']);
+      await answer();
+      expect(amounts()).toEqual([['$40'], ['$40']]);
+      expect(text('.pgc-total-promo')).toEqual([]);
+      expect(reads()).toEqual([1, 1]);
+    });
+
+    for (const late of [PATCH, CART])
+      it(`${what}: a change made for another customer, ${late} answered while away, lands once`, async () => {
+        await loadPage();
+        await add();
+        signIn('cus_2', 3800, 700);
+        store.calls = [];
+        const answer = store.hold(late);
+        await press('Increase');
+        go();
+        await answer();
+        expectNoAmount();
+        signIn('cus_1', 4000, 0);
+        const before = store.count(CART);
+        back();
+        await settle();
+        expect(text('.pgc-step-qty')).toEqual(['2']);
+        expect(amounts()).toEqual([['$40'], ['$80']]);
+        expect([store.count(PATCH), store.count(CART) - before]).toEqual([1, 1]);
+        expect(store.items).toEqual([{ id: 'item-1', quantity: 2 }]);
+      });
+
+    it(`${what}, a change still under way on return: its own read brings the amounts`, async () => {
+      await loadPage();
+      await add();
+      store.calls = [];
+      const answer = store.hold(PATCH);
+      await press('Increase');
+      go();
+      back();
+      await settle();
+      expect(reads()).toEqual([0, 0]);
+      expectNoAmount();
+      await answer();
+      expect(amounts()).toEqual([['$40'], ['$80']]);
+      expect([store.count(PATCH), ...reads()]).toEqual([1, 1, 1]);
+    });
+
+    it(`${what}, the drawer closed: the same customer gets one cart read and no quote`, async () => {
+      await loadPage();
+      await add();
+      close();
+      store.calls = [];
+      go();
+      back();
+      await settle();
+      expect(reads()).toEqual([1, 0]);
+      expect(own.subtotal).toBe(4000);
+    });
+
+    it(`${what}, and the new read fails: the price didn’t load, and Try again reads`, async () => {
+      quiet();
+      await loadPage();
+      await add();
+      store.failing.add(CART);
+      go();
+      back();
+      await settle();
+      expect(text('.pgc-price-failed')).toEqual([`${UNREAD} Try again`]);
+      expect(drawer()).not.toMatch(/\$\d/);
+      store.failing.clear();
+      await press('Try again');
+      expect(amounts()).toEqual([['$40'], ['$40']]);
+    });
+
+    it(`${what}, before the first cart read answered: only a new read brings amounts`, async () => {
+      await loadPage();
+      await add();
+      signIn('cus_2', 3800, 0);
+      const answer = store.hold(CART);
+      await loadPage();
+      await open();
+      go();
+      await answer();
+      expectNoAmount();
+      signIn('cus_2', 4000, 0);
+      back();
+      await settle();
+      expect(amounts()).toEqual([['$40'], ['$40']]);
+    });
+
+    for (const [who, change] of [
+      ['a visitor', { signedIn: false }],
+      ['the switch off', { customPrices: { customPricesEnabled: false } }],
+      ['the switch missing', { customPrices: {} }],
+    ] as const)
+      it(`${what}, ${who}: the drawer keeps its amounts and reads nothing`, async () => {
+        Object.assign(store, change);
+        await loadPage();
+        await add();
+        const before = amounts();
+        store.calls = [];
+        go();
+        expect(amounts()).toEqual(before);
+        back();
+        await settle();
+        expect(amounts()).toEqual(before);
+        expect(reads()).toEqual([0, 0]);
+      });
+  }
+
+  it('a refused add from before: sent again, it names no old price', async () => {
+    quiet();
+    signIn('cus_1', 3800, 0);
+    await loadPage();
+    store.failing.add(ADD);
+    await add();
+    hide();
+    signIn('cus_1', 4000, 0);
+    show();
+    await settle();
+    store.failing = new Set([CART]);
+    await press('Increase');
+    expect(store.items).toEqual([{ id: 'item-1', quantity: 2 }]);
+    expect(drawer()).not.toMatch(/\$38|\$76/);
+    store.failing.clear();
+    await press('Try again');
+    expect(amounts()).toEqual([['$40'], ['$80']]);
+  });
+
+  it('checkout meanwhile is reported without a subtotal', async () => {
+    await loadPage();
+    await add();
+    hide();
+    store.hold('GET /auth/session');
+    show();
+    vi.mocked(track).mockClear();
+    await act(async () => void own.checkout().catch(() => {}));
+    expect(track).toHaveBeenCalledExactlyOnceWith({ type: 'checkout_started', cartItemCount: 1 });
   });
 });
 

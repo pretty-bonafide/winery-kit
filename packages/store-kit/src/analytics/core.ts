@@ -125,7 +125,8 @@ export interface ProductAddedToCartInput {
 export interface CheckoutStartedInput {
   type: 'checkout_started';
   cartItemCount: number;
-  cartSubtotalCents: number;
+  /** Left out while an amount in the cart isn't known. */
+  cartSubtotalCents?: number;
 }
 
 /** What a store link opens, from its `data-store-destination` attribute. */
@@ -221,7 +222,9 @@ function buildEventProperties(input: AnalyticsEventInput): AnalyticsEventPropert
       return { ...product, quantity: input.quantity };
     }
     case 'checkout_started':
-      if (!isCount(input.cartItemCount) || !isCount(input.cartSubtotalCents)) return null;
+      if (!isCount(input.cartItemCount)) return null;
+      if (input.cartSubtotalCents === undefined) return { cart_item_count: input.cartItemCount };
+      if (!isCount(input.cartSubtotalCents)) return null;
       return {
         cart_item_count: input.cartItemCount,
         cart_subtotal_cents: input.cartSubtotalCents,

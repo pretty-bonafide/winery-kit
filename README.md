@@ -150,7 +150,8 @@ winery). Purchases and orders are out of scope.
 Money is always integer cents. `price_cents` and `cart_subtotal_cents` are
 before promotions, also for a member. On `product_added_to_cart` and
 `checkout_started` they are this customer's own price where they have one. A gift card's
-`price_cents` is its amount.
+`price_cents` is its amount. `cart_subtotal_cents` is left out while an amount in the
+cart isn't known.
 
 Every event also carries the visitor's stored last-touch acquisition from
 `captureUtmFromLocation` (see [UTM attribution and referrer](#utm-attribution-and-referrer-utm)),
@@ -743,7 +744,9 @@ if (card?.purchase?.kind === 'gift-card') {
   Try again, and a cart that can't be read "Your cart didn't load.":
   `priceFailedMessage`, `cartFailedMessage` and `retryLabel` reword them. A drawer of
   your own reads `line.priceStatus` before it shows `line.unitPrice`, and calls
-  `cartStore.retryRead()`.
+  `cartStore.retryRead()`. Where a customer may have prices of their own, a page that is
+  left or hidden drops the cart's amounts (`priceStatus` is `loading`) and reads the cart
+  again once it is back and the same customer is known.
 
 ## Standard cross-site conventions
 
