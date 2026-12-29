@@ -1,7 +1,8 @@
 // The one page-wide fact a sign-out leaves behind: this document has signed
 // out. It becomes true at the store's 2xx to a `signOut()` on this page,
-// through any session store instance, and is never reset while the document
-// lives: the next page load starts with a fresh module.
+// through any session store instance, or when another tab of the site tells of
+// its own, and is never reset while the document lives: the next page load
+// starts with a fresh module.
 //
 // From that moment until the document unloads, every kit store honours it:
 //  1. nothing new is sent: no session read, purchase-context read, product-card
@@ -12,9 +13,11 @@
 //  3. no cart token storage is touched by the kit: no token is written back,
 //     and no late cart answer clears one (another tab may have saved a new
 //     cart's token under the same key);
-//  4. every session store on the page reads `anonymous` (each one is told at
-//     the moment, `onPageSignedOut`); everything else keeps what it showed,
-//     and a reload makes the page work again. A cart action the visitor starts
+//  4. nothing of the customer stays in memory: each store is told at the moment
+//     (`onPageSignedOut`). Every session store reads `anonymous`, the cart is
+//     empty, and the customer's prices, availability and memberships are gone
+//     from the product cards and the purchase panels. A reload makes the page
+//     work again. A cart action the visitor starts
 //     (an add, a quantity change, a removal, a checkout) reloads the page for
 //     them (`reloadSignedOutPage`).
 //
@@ -27,7 +30,7 @@
 // visitor stopped the navigation, or an answer was still in flight).
 //
 // Internal: not exported from any entry point. `createCustomerSessionStore`
-// marks it and registers each instance; the stores, the clients and the cart
+// marks it; every store registers what it forgets; the stores, the clients and the cart
 // adapter read it.
 
 let signedOut = false;
@@ -35,12 +38,13 @@ let signedOut = false;
 let reloadStarted = false;
 const signedOutListeners = new Set<() => void>();
 
-/** True from this page's successful sign-out until the document unloads. */
+/** True from a successful sign-out, on this page or told by another tab, until
+ * the document unloads. */
 export function hasPageSignedOut(): boolean {
   return signedOut;
 }
 
-/** The store answered this page's sign-out with its 2xx. Never undone. Every
+/** The store confirmed a sign-out, on this page or in another tab. Never undone. Every
  * listener registered with `onPageSignedOut` is told once, at this moment;
  * one that throws is rethrown asynchronously and stops no other. */
 export function markPageSignedOut(): void {
@@ -57,8 +61,8 @@ export function markPageSignedOut(): void {
   }
 }
 
-/** Runs `listener` once, when this page signs out. Each session store instance
- * registers at creation so all of them publish `anonymous` together. */
+/** Runs `listener` once, when this page signs out: each store forgets what it
+ * holds of the customer. Returns what unregisters it. */
 export function onPageSignedOut(listener: () => void): () => void {
   signedOutListeners.add(listener);
   return () => {

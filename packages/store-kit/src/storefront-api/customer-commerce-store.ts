@@ -5,7 +5,7 @@ import {
   type VariationAvailability,
   type VariationPricing,
 } from './customer-context.js';
-import { hasPageSignedOut } from './page-sign-out.js';
+import { hasPageSignedOut, onPageSignedOut } from './page-sign-out.js';
 
 export interface CustomerCommerceState {
   availability: VariationAvailability[] | null;
@@ -61,8 +61,11 @@ function keyFor(storefrontApi: StorefrontApiConfig | undefined, variationIds: st
 }
 
 // Once this page has signed out (page-sign-out.ts) the store reads nothing more
-// and applies nothing in flight: the cards keep what they showed until the page
-// reloads.
+// and applies nothing in flight, and what it held of the customer is gone.
+onPageSignedOut(() => {
+  setState({ availability: null, error: null, isLoading: false, memberships: null, pricing: null });
+});
+
 export const customerCommerceStore = {
   configure(options: ConfigureCustomerCommerceOptions) {
     if (hasPageSignedOut()) return;

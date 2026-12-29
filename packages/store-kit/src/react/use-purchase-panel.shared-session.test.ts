@@ -323,11 +323,15 @@ describe('a failed session read is unknown', () => {
 });
 
 describe('a sign-out on this page', () => {
-  it('publishes anonymous; a panel keeps what it showed and logs no contract violation', async () => {
+  it('publishes anonymous; the drawer and the panel hold nothing of the customer, and no contract violation is logged', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const reload = vi.spyOn(window.location, 'reload').mockImplementation(() => undefined);
+    window.localStorage.setItem(TOKEN_KEY, 'members-cart-token');
+    mocks.fetchContext.mockResolvedValue(MEMBER_PRICED_CONTEXT);
     await renderPage(runtime(), panel('a'));
     expect(panels.a.view.state).toBe('purchasable');
+    expect(JSON.stringify(panels.a.view)).toContain('$40');
+    expect(cartStore.getSnapshot().cart?.itemCount).toBe(2);
 
     await act(async () => {
       await customerSessionStore.signOut();
@@ -336,9 +340,12 @@ describe('a sign-out on this page', () => {
 
     expect(customerSessionStore.getSnapshot().status).toBe('anonymous');
     expect(reload).toHaveBeenCalledTimes(1);
-    // Frozen at its first settled status until the reload replaces it.
-    expect(panels.a.isAuthenticated).toBe(true);
-    expect(panels.a.view.state).toBe('purchasable');
+    // Without the reload, which does nothing here.
+    expect(cartStore.getSnapshot().cart?.lines).toEqual([]);
+    expect(panels.a.isAuthenticated).toBe(false);
+    expect(panels.a.view.memberBadge).toBeUndefined();
+    expect(JSON.stringify(panels.a.view)).toContain('$50');
+    expect(JSON.stringify(panels.a.view)).not.toContain('$40');
     expect(error).not.toHaveBeenCalled();
   });
 
@@ -375,7 +382,7 @@ describe('a sign-out on this page', () => {
     expect(error).not.toHaveBeenCalled();
   });
 
-  it('a panel frozen signed in that gets its product after the sign-out shows nothing new, even at its deadline', async () => {
+  it('a signed-in panel that gets its product after the sign-out shows nothing new, even at its deadline', async () => {
     // The answer the store would give a credentialed read, and none at all
     // (which leaves only the deadline to settle the read).
     for (const context of ['member data', 'no answer'] as const) {
@@ -412,9 +419,8 @@ describe('a sign-out on this page', () => {
       });
       await settle();
 
-      // Still frozen signed in; the buy button never opened and no member
-      // data showed.
-      expect(panels.a.isAuthenticated, context).toBe(true);
+      // Signed out; the buy button never opened and no member data showed.
+      expect(panels.a.isAuthenticated, context).toBe(false);
       expect(panels.a.addDisabled, context).toBe(true);
       expect(panels.a.view.memberBadge, context).toBeUndefined();
       expect(JSON.stringify(panels.a.view), context).not.toContain('You save');
@@ -442,7 +448,7 @@ describe('a sign-out on this page', () => {
     firstRead.open();
     await settle();
 
-    expect(cartStore.getSnapshot().cart).toBeNull();
+    expect(cartStore.getSnapshot().cart?.lines).toEqual([]);
     expect(api.count('GET /carts/current')).toBe(1);
   });
 

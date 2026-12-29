@@ -723,10 +723,8 @@ export function AccountLink({ storefrontApi }) {
     const signOut = () => {
       setSignOutFailed(false);
       // On success the page reloads. A rejection (a CustomerSignOutError) changed
-      // nothing on the page, so say the sign-out failed. With an HTTP `status`
-      // the store refused and the shopper is still signed in; with none (a
-      // network failure, a redirect, a timeout) the outcome is unknown, and the
-      // next session read says which.
+      // nothing on the page: say that the sign-out failed, and keep the button.
+      // Pressing it again is safe, whatever became of the first try.
       customerSessionStore.signOut().catch(() => setSignOutFailed(true));
     };
     return (
@@ -734,7 +732,7 @@ export function AccountLink({ storefrontApi }) {
         <button type="button" onClick={signOut}>
           Sign out{customer?.firstName ? `, ${customer.firstName}` : ''}
         </button>
-        {signOutFailed && <p role="alert">We couldn’t sign you out. Please try again.</p>}
+        {signOutFailed && <p role="alert">We couldn’t sign you out. Try again.</p>}
       </>
     );
   }
@@ -756,28 +754,41 @@ export function AccountLink({ storefrontApi }) {
   parameters or any username and password. A `returnTo` that is not on the page's own
   origin throws.
 - **Sign out** (`signOut({ redirectTo? })`) sends one `POST /auth/logout`, redirects not
-  followed, never renewed. On the endpoint's own 2xx it removes this storefront's cart
-  token (under the `tokenStorageKey` of the `storefrontApi` the session was configured
-  with, or the default key, and from the storage of every cart adapter on the page, a
-  `tokenStorage` the site supplied included), the session becomes `anonymous`, and the
-  page reloads, or goes to `redirectTo` (an http(s) URL on this site, username and
-  password dropped; one that is this document, a fragment at most differing, is gone to
-  and then reloaded). A session subscriber that throws, on this or any publication, is
-  rethrown asynchronously and stops nothing. A `redirectTo` off this site is refused
-  before anything is sent.
-- **A page that has signed out sends nothing further and shows nothing new until it
-  reloads.** From the 2xx until the document unloads, no kit request carrying the store's
-  cookies or the cart token is sent (session, purchase context, product cards, cart), no
+  followed, never renewed; a second press while it runs joins it. It carries the token of
+  the cart the page uses, which `CartRuntime`'s adapter keeps. A page without a cart
+  runtime, or with a cart adapter the kit did not make, takes it from the
+  `tokenStorageKey` of the `storefrontApi` the session was configured with, or the default
+  key. The store moves that cart into the customer's account. On the endpoint's own 2xx
+  the token that was sent is removed if it is still stored there, the session becomes
+  `anonymous`, and the page reloads, or goes to `redirectTo` (an http(s) URL on this
+  site, username and password dropped; one that is this document, a fragment at most
+  differing, is gone to and then reloaded). A session subscriber that throws, on this or
+  any publication, is rethrown asynchronously and stops nothing. A `redirectTo` off this
+  site is refused before anything is sent.
+- **When the token stays.** If nobody was signed in on the store (`not_signed_in`), the
+  cart is the visitor's and stays. After a try that got no confirmation, the same answer
+  means that the earlier try went through, so the token goes. The kit notes each try in
+  local storage (`pg_sign_out_unconfirmed_v1`) to tell the two apart. A store that does
+  not answer what became of the cart yet has not moved it; the token goes, as before.
+- **Other open tabs.** A tab that shows a signed-in customer hears of a confirmed sign-out
+  (a `storage` event on `pg_signed_out_at_v1`), forgets them and reloads. This needs a page
+  that reads the session: one with a purchase panel or `useCustomerSession()`. A page
+  restored from the back-forward cache that shows a customer reads the session again and
+  reloads when that customer is no longer signed in. A tab left open while the customer
+  signs out on the store's own pages isn't told: it shows the customer until it reloads.
+- **A page that has signed out sends nothing further and holds nothing of the customer
+  until it reloads.** The cart is empty, and the customer's prices, availability and
+  memberships are gone from the panels and `customerCommerceStore`. From the 2xx until the
+  document unloads, no kit request carrying the store's cookies or the cart token is sent (session, purchase context, product cards, cart), no
   answer to one still in flight changes anything, and the kit leaves cart token storage
   alone: nothing is written back (`createLocalStorageCartTokenStorage()` drops its writes
   too), and a late `404` or rejected-token `401` clears nothing another tab has saved. A
   cart write or checkout the visitor starts reloads the page for them, once, and rejects
   with `CartRequestError` code `signed_out`; a refresh, a quote or any other background
-  call keeps what is shown without reloading, and a `CartRuntime` remount changes
+  call does nothing and doesn't reload, and a `CartRuntime` remount changes
   nothing. Every session store on the page (`useCustomerSession()`, and any made with
-  `createCustomerSessionStore()`) reads `anonymous`; everything else keeps what it
-  showed. The one answer still applied is a panel's public product read, which carries
-  no cart token and, with the page and the store on different origins as documented,
+  `createCustomerSessionStore()`) reads `anonymous`. The one answer still applied is a
+  panel's public product read, which carries no cart token and, with the page and the store on different origins as documented,
   none of the store's cookies (it uses fetch's default `same-origin` credentials). That
   is what a document the navigation does not replace (the target answers `204`, or the
   visitor stops it) looks like: it works again after a reload, and reloads if it is
@@ -786,18 +797,18 @@ export function AccountLink({ storefrontApi }) {
   token writes; a navigation the visitor starts is not one, so `signIn()` (and
   `startLogin()`) still goes to the store's sign-in, which is how the account link
   recovers, and a cart action's reload is the other.
-- **A `tokenStorage` the site supplies must not throw from `clearCartToken()`.** If it
-  does, the sign-out still completes and the error is logged, but that storage may keep
-  the token.
+- **A `tokenStorage` the site supplies must not throw.** If it does during a
+  sign-out, the sign-out still completes and the error is logged, but that storage may
+  keep the token.
 - **A rejected sign-out** (`CustomerSignOutError`) changed nothing on the page: show the
-  shopper the failure, as above. With an HTTP `status` (`503 sign_out_unavailable`, another
-  refusal) the store refused and the shopper is still signed in. With none (an unreachable
-  store, a redirect: `code` `redirected`, no answer within 6 s: `code` `timeout`) the
-  store's outcome is unknown: it may or may not have ended the sign-in, and the next
-  session read says which.
-- **Pass every island the same `storefrontApi`**, `tokenStorageKey` included, so the
-  session store (configured by the first island that reads it) knows which cart token a
-  sign-out removes.
+  shopper the failure, as above. With an HTTP `status` below 500 the store refused and the
+  shopper is still signed in. With `503 sign_out_unavailable`, any other status from 500
+  up, or none (an unreachable store, a redirect: `code` `redirected`, half an answer:
+  `incomplete_answer`, no full answer within 6 s: `timeout`), part or all of the sign-out
+  may have happened, and signing out again is safe.
+- **Pass every island the same `storefrontApi`**, `tokenStorageKey` included. The session
+  store is configured by the first island that reads it, and a sign-out uses that key
+  when the page has no cart runtime or a cart adapter the kit did not make.
 - **A visitor not known to be signed in** (`anonymous`, or `unknown`) gets the panel's
   purchase-context read without cookies, so it can never show a customer's prices,
   memberships or signed-in badge.
@@ -808,8 +819,8 @@ export function AccountLink({ storefrontApi }) {
   preview host on another domain, a `*.workers.dev` fallback or `localhost` shows every
   visitor signed out.
 - **Until the platform owns it**, a sign-in that ends anywhere other than this page's
-  sign-out (a sign-out on the store, an expiry, another tab) leaves the cart the browser
-  already holds.
+  or another tab's sign-out (a sign-out on the store, an expiry) leaves the cart the
+  browser already holds.
 - **0.7.x sites** (own `/api/auth/*` and `/api/store/*`, `PRIVATE_PG_SECRET`) keep
   working: `customerContextApi` on `CartRuntime` keeps cart requests at
   `credentials: 'omit'`, and `session` / `customerContextApi` on a panel keep 0.7.2's

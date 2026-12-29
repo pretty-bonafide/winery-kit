@@ -171,24 +171,28 @@ RULES.md Rule 5 is the invariant; this is what the reference site does about it:
     winery's domain.
   - **Sign-out reloads or navigates**: it reloads the page, or goes to the
     on-site URL the site passes (and reloads if that is the same document),
-    after removing the cart token under the `tokenStorageKey` of the
-    `storefrontApi` it was configured with, and from the storage of every cart
-    adapter on the page (a site-supplied `tokenStorage` included, which must
-    not throw from its clear: if it does, the sign-out still completes and
-    logs the error, but that storage may keep the token). Pass every island the
-    same `storefrontApi`. Only the logout endpoint's own 2xx counts (no
-    redirect followed, no renewal, 6 s to answer).
-  - **A page that has signed out sends nothing further and shows nothing new
-    until it reloads**: no session, purchase-context, product-card or cart
+    after the store has moved the cart into the customer's account. The kit
+    sends the token of the cart the page uses (a page without `CartRuntime`, or
+    with a cart adapter the kit did not make: the one under the
+    `tokenStorageKey` of the session's `storefrontApi`) and then removes it.
+    Pass every island the same `storefrontApi`; a site-supplied `tokenStorage`
+    must not throw. The token stays when the store answers that nobody was
+    signed in, except on a retry after a try that got no confirmation: then it
+    goes. Only the logout endpoint's own 2xx counts (no redirect followed, no
+    renewal, 6 s to answer in full). The site's other open tabs that show a
+    signed-in customer reload, on pages that read the session (a purchase panel
+    or `useCustomerSession()`).
+  - **A page that has signed out sends nothing further and holds nothing of
+    the customer until it reloads**: an empty cart, no customer prices,
+    availability or memberships, no session, purchase-context, product-card or cart
     request, no answer to one still in flight applied, and cart token storage
     left alone (no token written back, the exported local storage helper
     included, and no late cart answer clearing a token another tab saved). A
     cart write or checkout the visitor starts reloads the page for them, once,
     and rejects with code `signed_out`; background calls never reload, and a
     `CartRuntime` remount changes nothing. Every session store on the page
-    reads `anonymous`, so the account link shows the visitor signed out, and
-    everything else keeps what it showed. The one answer still applied is a
-    panel's public product read: no cart token, and none of the store's
+    reads `anonymous`, so the account link shows the visitor signed out.
+    The one answer still applied is a panel's public product read: no cart token, and none of the store's
     cookies while the page and the store are different origins (it uses
     fetch's default `same-origin` credentials). That is what a document the
     navigation does not replace (a `204`, or a stopped navigation) looks like;
@@ -198,13 +202,13 @@ RULES.md Rule 5 is the invariant; this is what the reference site does about it:
     account link still goes to the store's sign-in (how the page recovers),
     and a cart action's reload is the other.
   - **A failed sign-out changes nothing on the page**, and the site shows the
-    shopper that it failed. A rejection with an HTTP status means the store
-    refused and the shopper is still signed in; one without (a network
-    failure, a redirect, a timeout) means the store's outcome is unknown, and
-    the next session read says which.
-  - **Until the platform owns it, a sign-in that ends anywhere other than this
-    page's sign-out** (a sign-out on the store, an expiry, another tab) leaves
-    the cart the browser already holds.
+    shopper "We couldn't sign you out. Try again." A rejection with an HTTP
+    status below 500 means the store refused and the shopper is still signed
+    in; any other (a `503`, a network failure, a redirect, a timeout) means it
+    was not confirmed and may have happened. Signing out again is safe.
+  - **Until the platform owns it, a sign-in that ends anywhere other than the
+    site's own sign-out** (a sign-out on the store, an expiry) leaves the cart
+    the browser already holds.
   - A site still on 0.7.x runs its own code-exchange session (`/api/auth/*`,
     `/api/store/*`, `PRIVATE_PG_SECRET` as a Worker secret, the `session` and
     `customerContextApi` props) until it moves; that is documented in §7 of the

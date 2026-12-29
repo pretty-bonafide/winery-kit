@@ -1,7 +1,8 @@
-import { hasPageSignedOut } from '../storefront-api/page-sign-out.js';
+import { hasPageSignedOut, onPageSignedOut } from '../storefront-api/page-sign-out.js';
 import { appendUtmToUrl } from '../utm/core.js';
 import { readStoredAcquisition } from '../utm/storage.js';
 import {
+  noteCartAdapterInUse,
   refuseCartAfterSignOut,
   signedOutCartAction,
   signedOutCartError,
@@ -145,12 +146,12 @@ const removedLineSnapshots = new Map<string, CartLine>();
 
 // --- A page that has signed out -----------------------------------------------
 // Once this page has signed out (storefront-api/page-sign-out.ts) the store
-// asks the adapter nothing and applies nothing an adapter answers: a refresh
-// keeps the displayed cart, a reconfiguration changes nothing, a write or
-// checkout the visitor starts reloads the page (once per document) and rejects
-// with `signed_out`, changing nothing, and a write, read or quote still in
-// flight is dropped where it lands. A refresh, a quote or any background call
-// never reloads. The displayed cart stays as it was until the page reloads.
+// is empty (`onPageSignedOut`, at the end of this file), asks the adapter
+// nothing and applies nothing an adapter answers: a reconfiguration changes
+// nothing, a write or checkout the visitor starts reloads the page (once per
+// document) and rejects with `signed_out`, changing nothing, and a write, read
+// or quote still in flight is dropped where it lands. A refresh, a quote or any
+// background call never reloads.
 
 // --- Lazy promotion quote -----------------------------------------------------
 // Order promotions come from a separate quote read that only the open cart
@@ -674,6 +675,26 @@ async function waitForWritableCart() {
   }
 }
 
+/** Forgets everything held beside the displayed cart: queued and failed writes,
+ * the lines and inputs kept for them, a checkout under way and the quote. An
+ * add still waiting for its answer rejects with `error`. */
+function forgetPendingWork(error: CartRequestError) {
+  refreshPromise = null;
+  checkoutWrites = 0;
+  serverLineIds.clear();
+  optimisticInputs.clear();
+  pendingQuantity.clear();
+  for (const timeout of drainTimers.values()) globalThis.clearTimeout(timeout);
+  drainTimers.clear();
+  drainingLines.clear();
+  failedLineErrors.clear();
+  removedLineSnapshots.clear();
+  for (const lineId of [...pendingAdds.keys()]) rejectPendingAdds(lineId, error);
+  quotedGeneration = null;
+  inFlightQuoteGeneration = null;
+  bumpCartGeneration();
+}
+
 export const cartStore = {
   configure(options: ConfigureCartStoreOptions) {
     // A page that has signed out keeps what it shows: a `CartRuntime` remount
@@ -682,22 +703,10 @@ export const cartStore = {
     if (hasPageSignedOut()) return;
     if (options.adapter) {
       adapter = options.adapter;
+      noteCartAdapterInUse(adapter);
       adapterVersion += 1;
-      refreshPromise = null;
       seeded = false;
-      checkoutWrites = 0;
-      serverLineIds.clear();
-      optimisticInputs.clear();
-      pendingQuantity.clear();
-      for (const timeout of drainTimers.values()) globalThis.clearTimeout(timeout);
-      drainTimers.clear();
-      drainingLines.clear();
-      failedLineErrors.clear();
-      removedLineSnapshots.clear();
-      for (const lineId of [...pendingAdds.keys()]) rejectPendingAdds(lineId, cartNotReadyError());
-      quotedGeneration = null;
-      inFlightQuoteGeneration = null;
-      bumpCartGeneration();
+      forgetPendingWork(cartNotReadyError());
       setState({
         // The quote belongs to the previous adapter's server cart.
         cart: state.cart ? { ...state.cart, promotions: [], quote: undefined } : null,
@@ -880,6 +889,13 @@ export const cartStore = {
     setState({ isSidebarOpen: false });
   },
 };
+
+// A page that has signed out holds nothing of that customer's cart. (A cart the
+// sign-out left with the visitor is read again after the reload.)
+onPageSignedOut(() => {
+  forgetPendingWork(signedOutCartError());
+  setState({ cart: emptySnapshot(), error: null, isLoading: false, isMutating: false });
+});
 
 // Standard cross-site event names (all kit-based sites share them); inline
 // scripts and Astro components can poke the store without importing it.

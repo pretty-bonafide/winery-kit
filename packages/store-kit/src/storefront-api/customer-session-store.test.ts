@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cartStore } from '../cart/cart-store.js';
 import { resetCartTokenSignOutForTests } from '../cart/cart-token-sign-out.js';
 import {
   type CartTokenStorage,
@@ -303,7 +304,7 @@ describe('customerSessionStore: sign out, then reload', () => {
     window.localStorage.setItem(TOKEN_KEY, 'members-cart-token');
     const api = fakeApi({
       'GET /auth/session': () => json(SIGNED_IN),
-      // The contract: 200 on success, with no body to depend on.
+      // An older store: 200 on success, with no body to depend on.
       'POST /auth/logout': () => new Response(null, { status: 200 }),
     });
     const page = fakeLocation();
@@ -629,17 +630,24 @@ describe('customerSessionStore: a cart adapter’s own tokenStorage', () => {
     return { page, store };
   }
 
+  /** The page's cart store uses an adapter that keeps its token in `storage`. */
+  function useCartWith(tokenStorage: CartTokenStorage) {
+    cartStore.configure({
+      adapter: createStorefrontApiCartAdapter({
+        ...STORE,
+        tokenStorage,
+        fetcher: fakeApi({}).fetcher,
+      }),
+    });
+  }
+
   for (const [kind, make] of kinds) {
     it(`a successful sign-out removes the token from a tokenStorage ${kind}, and a late write stays out`, async () => {
       const [saved, empty] = make();
-      // A cart adapter whose storage holds the member's token.
+      // The page's cart adapter, whose storage holds the member's token.
       saved.setCartToken('members-cart-token');
-      createStorefrontApiCartAdapter({
-        ...STORE,
-        tokenStorage: saved,
-        fetcher: fakeApi({}).fetcher,
-      });
-      // Another whose cart creation is in flight when the sign-out lands.
+      useCartWith(saved);
+      // Another adapter, whose cart creation is in flight when the sign-out lands.
       const createCart = deferred<Response>();
       const cartApi = fakeApi({
         'POST /carts': () => createCart.promise,
@@ -668,11 +676,7 @@ describe('customerSessionStore: a cart adapter’s own tokenStorage', () => {
     it(`a failed sign-out leaves the token in a tokenStorage ${kind}`, async () => {
       const [saved] = make();
       saved.setCartToken('members-cart-token');
-      createStorefrontApiCartAdapter({
-        ...STORE,
-        tokenStorage: saved,
-        fetcher: fakeApi({}).fetcher,
-      });
+      useCartWith(saved);
 
       const { page, store } = signedInStore(() => json({ error: 'sign_out_unavailable' }, 503));
       await expect(store.signOut()).rejects.toBeInstanceOf(CustomerSignOutError);
@@ -682,9 +686,8 @@ describe('customerSessionStore: a cart adapter’s own tokenStorage', () => {
     });
   }
 
-  it('a tokenStorage that throws while clearing: the sign-out completes, the error is reported, the others are cleared', async () => {
+  it('a tokenStorage that throws while clearing: the sign-out completes, and the error is reported', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    window.localStorage.setItem(TOKEN_KEY, 'members-cart-token');
     const failure = new Error('storage unavailable');
     const throwing: CartTokenStorage = {
       getCartToken: () => 'members-cart-token',
@@ -693,23 +696,13 @@ describe('customerSessionStore: a cart adapter’s own tokenStorage', () => {
         throw failure;
       },
     };
-    // Registered after the throwing one, so it is cleared only if the
-    // sign-out carries on past the throw.
-    const after = memoryStorage('members-cart-token');
-    createStorefrontApiCartAdapter({
-      ...STORE,
-      tokenStorage: throwing,
-      fetcher: fakeApi({}).fetcher,
-    });
-    createStorefrontApiCartAdapter({ ...STORE, tokenStorage: after, fetcher: fakeApi({}).fetcher });
+    useCartWith(throwing);
 
     const { page, store } = signedInStore(() => new Response(null, { status: 200 }));
     await expect(store.signOut()).resolves.toBeUndefined();
 
     expect(page.events).toEqual([{ action: 'reload', tokenAtThatMoment: null }]);
     expect(store.getSnapshot().status).toBe('anonymous');
-    expect(window.localStorage.getItem(TOKEN_KEY)).toBeNull();
-    expect(after.getCartToken()).toBeNull();
     expect(error).toHaveBeenCalledTimes(1);
     expect(error).toHaveBeenCalledWith(expect.stringContaining('could not remove'), failure);
   });
@@ -751,7 +744,7 @@ describe('customerSessionStore: a document that outlives its own sign-out', () =
     expect(page.events.map((event) => event.action)).toEqual(['assign']);
   });
 
-  it('a failed sign-out registers no pageshow listener', async () => {
+  it('after a failed sign-out, a restored page that still shows the signed-in customer does not reload', async () => {
     for (const logout of [
       () => json({ error: 'sign_out_unavailable' }, 503),
       () => {
@@ -759,11 +752,12 @@ describe('customerSessionStore: a document that outlives its own sign-out', () =
       },
     ] as Route[]) {
       const { page, store } = signedInStore(logout);
+      expect(await waitForStatus(store)).toBe('authenticated');
       await expect(store.signOut()).rejects.toBeInstanceOf(CustomerSignOutError);
       firePageshow(true);
+      await new Promise((resolve) => setTimeout(resolve, 0));
       expect(page.events).toEqual([]);
     }
-    expect(pageshowListeners).toEqual([]);
   });
 
   it('publishes anonymous before it navigates, so a document that stays shows the visitor signed out', async () => {
@@ -1021,6 +1015,7 @@ describe('customerSessionStore: a page that has signed out sends nothing and app
       tokenStorage: storage,
       fetcher: cartApi.fetcher,
     });
+    cartStore.configure({ adapter });
     const pending = adapter.removeItem('item_1').catch((e) => e);
     await vi.waitFor(() => expect(cartApi.calls).toHaveLength(1));
 
@@ -1131,12 +1126,11 @@ describe('customerSessionStore: a sign-out has a deadline', () => {
     expect(failure).toBeInstanceOf(CustomerSignOutError);
     expect(failure).toMatchObject({ code: 'timeout', status: undefined });
     expect((failure as Error).message).toContain('did not answer');
-    // Nothing local changed: token kept, no navigation, session as it was, no
-    // listener, no guard latched.
+    // Nothing on the page changed: token kept, no navigation, session as it
+    // was, no guard latched.
     expect(window.localStorage.getItem(TOKEN_KEY)).toBe('members-cart-token');
     expect(page.events).toEqual([]);
     expect(store.getSnapshot().status).toBe('authenticated');
-    expect(pageshowListeners).toEqual([]);
     await expectTokenWritesLand();
   }
 

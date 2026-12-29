@@ -12,10 +12,11 @@ import {
  * state.
  *
  * Pass `storefrontApi` so the island starts the read when nothing else on the
- * page has; every caller shares that one request. Pass the same value the
- * cart's `CartRuntime` gets, `tokenStorageKey` included: a sign-out removes
- * the cart token under that key. Sign in and out with
- * `customerSessionStore.signIn()` / `.signOut()`.
+ * page has; every caller shares that one request. A sign-out sends and removes
+ * the token of the cart the page uses. It looks under this value's
+ * `tokenStorageKey` only on a page without a `CartRuntime`, or with a cart
+ * adapter the kit did not make, so pass the same value the `CartRuntime` gets.
+ * Sign in and out with `customerSessionStore.signIn()` / `.signOut()`.
  */
 export function useCustomerSession(
   storefrontApi?: StorefrontApiConfig & { tokenStorageKey?: string },
