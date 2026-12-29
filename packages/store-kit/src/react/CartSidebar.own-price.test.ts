@@ -47,6 +47,8 @@ class Store {
   /** Requests that fail, and requests that wait, by key. */
   failing = new Set<string>();
   waiting = new Map<string, Promise<void>>();
+  /** What the answer to an add is, when it can't be read. */
+  addAnswer: (() => Response) | null = null;
   calls: string[] = [];
 
   price = () => (this.signedIn && this.own !== null ? this.own : 4800);
@@ -120,6 +122,7 @@ class Store {
         if (this.items.length === 0) this.items.push({ id: 'item-1', quantity: 0 });
         this.items[0].quantity += body.quantity ?? 1;
         // After promotions: never a base price.
+        if (this.addAnswer) return this.addAnswer();
         return Response.json({ itemId: 'item-1', unitPriceCents: price - this.off });
       case 'PATCH /carts/current/items/item-1':
         this.items[0].quantity = body.quantity ?? 0;
@@ -367,6 +370,18 @@ describe('a price of her own in the drawer', () => {
 });
 
 describe('a price that isn’t known', () => {
+  it('while the first read of the cart runs the drawer names no amount', async () => {
+    await loadPage();
+    await add();
+    const answer = store.hold(CART);
+    await loadPage();
+    await open();
+    expect(drawer()).not.toMatch(/\$/);
+    expect(subtotal()).toBeNull();
+    await answer();
+    expect([text('.pgc-price'), subtotal()]).toEqual([['$40'], '$40']);
+  });
+
   for (const [what, key] of [
     ['her price', 'POST /purchase-context'],
     ['the sign-in', 'GET /auth/session'],
@@ -447,6 +462,39 @@ describe('an add that was written stays an add', () => {
     expect(store.items).toEqual([{ id: 'item-1', quantity: 2 }]);
     expect(drawer()).not.toContain('Could not save');
   });
+});
+
+describe('an add whose answer can’t be read is stored', () => {
+  const brokenOff = () =>
+    new Response(new ReadableStream({ start: (stream) => stream.error(new Error('cut')) }));
+  for (const [what, answer] of [
+    ['is cut short', () => new Response('{"itemId":')],
+    ['breaks off', brokenOff],
+  ] as const) {
+    it(`${what}: the line stays, and the next change goes to it`, async () => {
+      store.addAnswer = answer;
+      await loadPage();
+      await add();
+      await press('Increase');
+      expect(store.count(ADD)).toBe(1);
+      expect(store.items).toEqual([{ id: 'item-1', quantity: 2 }]);
+      expect(drawer()).not.toContain('Could not save');
+    });
+
+    it(`${what}, and the cart can’t be read either: a press meanwhile adds nothing twice`, async () => {
+      quiet();
+      store.addAnswer = answer;
+      store.failing.add(CART);
+      await loadPage();
+      const written = store.hold(ADD);
+      await add();
+      await press('Increase');
+      await written();
+      expect(store.count(ADD)).toBe(1);
+      expect(store.items).toEqual([{ id: 'item-1', quantity: 1 }]);
+      expect(drawer()).toContain('could not be matched');
+    });
+  }
 });
 
 describe('a cart that can’t be read', () => {

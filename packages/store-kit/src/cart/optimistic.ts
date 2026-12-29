@@ -173,6 +173,9 @@ export function applyAddItem(
 
   if (existing) {
     existing.quantity += quantity;
+    // The price the page just showed is newer than the line's.
+    const unitPrice = shownPrice(input);
+    if (unitPrice !== undefined) Object.assign(existing, { unitPrice, priceStatus: undefined });
   } else if (input.kind === 'configured-bundle') {
     lines.push(configuredBundleLine(input, lineId, quantity));
   } else {
@@ -184,7 +187,7 @@ export function applyAddItem(
       sku: input.sku,
       title: input.display?.title ?? 'Item',
       quantity,
-      ...linePrice(input.display?.unitPrice),
+      ...linePrice(shownPrice(input)),
       imageUrl: input.display?.imageUrl,
       ...(input.display?.components ? { components: input.display.components } : {}),
       ...(input.event ? { event: input.event } : {}),
@@ -197,6 +200,12 @@ export function applyAddItem(
 /** A price the page doesn't know waits for the cart's answer. */
 function linePrice(cents: number | undefined): Pick<CartLine, 'unitPrice' | 'priceStatus'> {
   return cents === undefined ? { unitPrice: 0, priceStatus: 'loading' } : { unitPrice: cents };
+}
+
+/** The price the page showed for an add, if it knew it. */
+function shownPrice(input: Exclude<CartAddInput, { kind: 'gift-card' }>) {
+  const expected = input.kind === 'configured-bundle' ? input.expectedUnitPriceCents : undefined;
+  return input.display?.unitPrice ?? expected;
 }
 
 function giftCardLine(input: Extract<CartAddInput, { kind: 'gift-card' }>, id: string): CartLine {
@@ -235,7 +244,7 @@ function configuredBundleLine(
     variantId: input.productVariationId,
     title: input.display?.title ?? 'Item',
     quantity,
-    ...linePrice(input.display?.unitPrice ?? input.expectedUnitPriceCents),
+    ...linePrice(shownPrice(input)),
     imageUrl: input.display?.imageUrl,
     ...(input.display?.components ? { components: input.display.components } : {}),
     configuration,
@@ -259,20 +268,6 @@ export function applyUpdateItem(
 
 /** The platform's line for a displayed one, if the answer has it. */
 type ServerLineOf = (lineId: string) => CartLine | undefined;
-
-/** Every line takes its price from the cart's answer. A line the answer doesn't
- * have keeps what it shows. */
-export function takeServerPrices(
-  cart: CartSnapshot,
-  serverLineOf: ServerLineOf,
-  options: ApplyOptions = {},
-): CartSnapshot {
-  const lines = cart.lines.map((line) => {
-    const { unitPrice, priceStatus } = serverLineOf(line.id) ?? line;
-    return { ...line, unitPrice, priceStatus };
-  });
-  return withTotals(cart, lines, options.now ?? defaultNow);
-}
 
 /** The cart as the platform has it: its lines, quantities and prices. A line
  * already shown keeps its place, id, title, picture and caption. */

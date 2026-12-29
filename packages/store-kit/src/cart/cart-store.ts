@@ -2,6 +2,7 @@ import { hasPageSignedOut, onPageSignedOut } from '../storefront-api/page-sign-o
 import { appendUtmToUrl } from '../utm/core.js';
 import { readStoredAcquisition } from '../utm/storage.js';
 import {
+  cartTokenInUse,
   noteCartAdapterInUse,
   refuseCartAfterSignOut,
   signedOutCartAction,
@@ -13,8 +14,6 @@ import type {
   CartAddResult,
   CartErrorPayload,
   CartLine,
-  CartLineComponent,
-  CartLineEvent,
   CartPriceStatus,
   CartQuote,
   CartSnapshot,
@@ -31,7 +30,6 @@ import {
   sameCartLine,
   sameCartLineForAdd,
   takeServerCart,
-  takeServerPrices,
 } from './optimistic.js';
 import { decidePromotionQuote, withoutQuotedSavings } from './promotion-quote.js';
 import { restCartAdapter } from './rest-cart-client.js';
@@ -115,9 +113,6 @@ const bootItemCount = loadPersistedItemCount();
 if (bootItemCount != null) state = { ...state, persistedItemCount: bootItemCount };
 let adapter: CartAdapter = restCartAdapter;
 let refreshPromise: Promise<CartSnapshot> | null = null;
-/** A read could not take the cart whole (a change was waiting, or it failed):
- * read it again once the changes are written. */
-let readWhenWritten = false;
 let adapterVersion = 0;
 
 // --- Local-first model -------------------------------------------------------
@@ -125,10 +120,11 @@ let adapterVersion = 0;
 // in a small outbox, and checkout is the durability boundary: it waits for the
 // outbox and refuses to continue while any visible line failed to persist.
 //
-// Prices come from the platform alone: the page's own price only fills a new
-// line until the cart answers. Each answer to a write reprices every line, and
-// opening the sheet reads the cart and its quote again, shown together, so that
-// a line and the subtotal under it are never from different moments.
+// The platform's cart is taken over in one place, `readCart`: whole (lines,
+// quantities and prices, with the quote), and only while no change is waiting,
+// under way or failed. A change overtakes a read under way, which is then
+// dropped whole; one new read follows once the changes are written. The answer
+// to an add tells only of the line it wrote.
 let checkoutWrites = 0;
 const serverLineIds = new Map<string, string>();
 const optimisticInputs = new Map<string, CartAddInput>();
@@ -237,50 +233,36 @@ function serverLineIn(serverCart: CartSnapshot) {
   return (lineId: string) => byId.get(serverIdFor(lineId) ?? '');
 }
 
-/** What an answer to a write changes on the displayed cart: every line's price,
- * and promotions where the adapter sends them along. */
-function takeWriteAnswer(serverCart: CartSnapshot) {
-  mergeServerPromotions(serverCart);
-  setState({ cart: takeServerPrices(currentCart(), serverLineIn(serverCart)) });
-}
-
-/** A price still awaited with nothing under way to bring it didn't load. */
-function failAwaitedPrices() {
-  setPriceStatus('loading', 'failed', (id) => !pendingQuantity.has(id) && !drainingLines.has(id));
-}
-
-function setPriceStatus(
-  from: CartPriceStatus,
-  to: CartPriceStatus,
-  applies: (lineId: string) => boolean = () => true,
-) {
+function setPriceStatus(from: CartPriceStatus, to: CartPriceStatus) {
   const { cart } = state;
-  if (!cart?.lines.some((line) => line.priceStatus === from && applies(line.id))) return;
+  if (!cart?.lines.some((line) => line.priceStatus === from)) return;
   const lines = cart.lines.map((line) =>
-    line.priceStatus === from && applies(line.id) ? { ...line, priceStatus: to } : line,
+    line.priceStatus === from ? { ...line, priceStatus: to } : line,
   );
   setState({ cart: { ...cart, lines } });
 }
 
-/** For adapters without `getPromotions`, promotions ride on write responses.
- * A write response is not tied to the displayed contents: responses can land
- * out of order, and a failed write leaves the display ahead of the server. Its
- * promotions keep their names and nudges and carry no amount. */
-function mergeServerPromotions(serverCart: CartSnapshot) {
-  if (canQuote()) return;
-  if (!('promotions' in serverCart)) return;
-  setState({
-    cart: { ...currentCart(), promotions: withoutQuotedSavings(serverCart.promotions ?? []) },
-  });
+/** No read brings the cart now. A price still awaited didn't load, unless a
+ * change is under way (a read follows it), and the quote is asked by itself. */
+function goOnWithoutRead() {
+  if (isOutboxIdle()) setPriceStatus('loading', 'failed');
+  syncPromotions();
 }
 
 function isOutboxIdle() {
   return pendingQuantity.size === 0 && drainingLines.size === 0 && drainTimers.size === 0;
 }
 
-/** The displayed cart's contents changed: any quote so far is out of date. */
+/** The displayed cart is the platform's: nothing is left to write. */
+function isSettled() {
+  return isOutboxIdle() && failedLineErrors.size === 0;
+}
+
+/** The displayed cart's contents changed: any quote so far is out of date, and
+ * so is a read under way. */
 function bumpCartGeneration() {
   cartGeneration += 1;
+  refreshPromise = null;
 }
 
 /** An edited cart keeps its promotions' names and nudges, not the quote's amounts. */
@@ -381,6 +363,7 @@ function endCheckout() {
 function markLineFailed(lineId: string, error: unknown) {
   const payload = toCartErrorPayload(error);
   failedLineErrors.set(lineId, payload);
+  bumpCartGeneration();
   setState({ error: payload });
 }
 
@@ -413,85 +396,39 @@ function serverIdFor(localId: string): string | null {
   return isOptimisticLineId(localId) ? null : localId;
 }
 
-/** Learn the real server id for a just-added line from the add response, so
- * later edits (and checkout) target the right line. An answer that names the id
- * without having the line is still a stored add. The displayed line keeps
- * its local quantity and takes only what the platform names: what a
- * bundle holds, a ticket's event, and a gift card's or configured bundle's
- * title. */
-function adoptServerLineId(optId: string, input: CartAddInput, serverCart: CartAddResult) {
-  const serverLine = findAddedServerLine(input, serverCart);
-  const serverId = serverLine?.id ?? serverCart.addedLineId;
-  if (!serverId) return false;
-  adoptWrittenLine(optId, serverId);
-  // The platform owns what it names once it answers. Its components replace
-  // the caption the add guessed from the product read (whose names can differ,
-  // e.g. a wine named by its unit); a server line without components keeps the
-  // displayed caption. A gift card's or a configured bundle's title is the
-  // platform's too (the add titled it from the product read); a product line
-  // keeps its CMS title, as it always has. Only an answer for the current
-  // adapter gets here (the drain drops one that lands after a
-  // `configure({ adapter })` or a sign-out), and it changes only the line this
-  // add wrote, while that line is still shown.
-  const { cart } = state;
-  const shown = cart?.lines.find((line) => line.id === optId);
-  if (cart && shown && serverLine) {
-    const { components, event } = serverLine;
-    const takesEvent = event !== undefined && !sameEvent(shown.event, event);
-    const takesTitle =
-      (input.kind === 'gift-card' || input.kind === 'configured-bundle') &&
-      serverLine.title.trim() !== '' &&
-      serverLine.title !== shown.title;
-    const takesComponents =
-      components !== undefined && !sameComponents(shown.components, components);
-    if (takesTitle || takesComponents || takesEvent) {
-      setState({
-        cart: {
-          ...cart,
-          lines: cart.lines.map((line) =>
-            line.id === optId
-              ? {
-                  ...line,
-                  ...(takesTitle ? { title: serverLine.title } : {}),
-                  ...(takesComponents ? { components } : {}),
-                  ...(takesEvent ? { event } : {}),
-                }
-              : line,
-          ),
-        },
-      });
-    }
-  }
-  return true;
-}
-
-/** The add is stored: from here its line is addressed, never added again. */
-function adoptWrittenLine(optId: string, serverId: string) {
-  serverLineIds.set(optId, serverId);
+/** The add is written: from here its line is addressed by its server id and
+ * never added again. Without an id the next cart read brings the line. */
+function noteWritten(optId: string, serverId: string | undefined) {
+  if (serverId) serverLineIds.set(optId, serverId);
   optimisticInputs.delete(optId);
+  clearLineState(optId);
 }
 
-function sameEvent(a: CartLineEvent | undefined, b: CartLineEvent): boolean {
-  return (
-    a !== undefined &&
-    a.id === b.id &&
-    a.startsAt === b.startsAt &&
-    a.timezone === b.timezone &&
-    a.ticketClassName === b.ticketClassName
+/** Learn from the add's answer what the platform names on the line it wrote: its
+ * id (later edits and checkout target it), its price, what a bundle holds, a
+ * ticket's event, and a gift card's or configured bundle's title. A product line
+ * keeps its CMS title, and a line without platform components its caption. The
+ * local quantity stays. */
+function adoptServerLine(optId: string, input: CartAddInput, serverCart: CartAddResult) {
+  const serverLine = findAddedServerLine(input, serverCart);
+  noteWritten(optId, serverLine?.id ?? serverCart.addedLineId);
+  const { cart } = state;
+  if (!cart || !serverLine) return;
+  const { unitPrice, priceStatus, components, event, title } = serverLine;
+  const takesTitle = settlesOnAnswer(input) && title.trim() !== '';
+  const lines = cart.lines.map((line) =>
+    line.id === optId
+      ? {
+          ...line,
+          unitPrice,
+          priceStatus,
+          ...(components ? { components } : {}),
+          ...(event ? { event } : {}),
+          ...(takesTitle ? { title } : {}),
+        }
+      : line,
   );
-}
-
-function sameComponents(
-  a: readonly CartLineComponent[] | undefined,
-  b: readonly CartLineComponent[],
-): boolean {
-  return (
-    a !== undefined &&
-    a.length === b.length &&
-    a.every(
-      (entry, index) => entry.title === b[index]?.title && entry.quantity === b[index]?.quantity,
-    )
-  );
+  setState({ cart: withLines(cart, lines) });
 }
 
 /** The server line an add wrote: the one whose id the add answered. Without an
@@ -612,12 +549,7 @@ function drainLine(localId: string) {
     if (!pendingQuantity.has(localId) && !failedLineErrors.has(localId)) {
       clearLineState(localId);
     }
-    // The last write settling is when a quote can match the displayed cart.
-    if (readWhenWritten && isOutboxIdle()) readCartAgain();
-    else {
-      failAwaitedPrices();
-      syncPromotions();
-    }
+    readCartAgain();
   });
   drainingLines.set(localId, promise);
   return promise;
@@ -670,16 +602,13 @@ async function drainLineQueue(localId: string, version: number) {
         try {
           const serverCart = await adapter.addItem(withQuantity(input, target));
           if (isStale()) return;
-          if (!adoptServerLineId(localId, input, serverCart)) throw missingServerLineError();
-          takeWriteAnswer(serverCart);
-          // Saved, so an earlier refusal of this line no longer stands.
-          clearLineState(localId);
+          adoptServerLine(localId, input, serverCart);
         } catch (error) {
           if (isStale()) return;
           // Stored, and only not read: the line stays, and is not sent again.
-          if (error instanceof CartUnreadError && error.lineId) {
-            adoptWrittenLine(localId, error.lineId);
-            clearLineState(localId);
+          if (error instanceof CartUnreadError) {
+            noteWritten(localId, error.lineId);
+            setPriceStatus('loading', 'failed');
             continue;
           }
           if (pendingQuantity.has(localId)) continue;
@@ -692,16 +621,14 @@ async function drainLineQueue(localId: string, version: number) {
       }
 
       try {
-        const serverCart = await (target <= 0
+        await (target <= 0
           ? adapter.removeItem(serverId)
           : adapter.updateItem(serverId, target)
         ).catch((error: unknown) => {
-          // Stored, and only not read: there is no answer to take prices from.
-          if (error instanceof CartUnreadError) return null;
-          throw error;
+          // Stored, and only not read.
+          if (!(error instanceof CartUnreadError)) throw error;
         });
         if (isStale()) return;
-        if (serverCart) takeWriteAnswer(serverCart);
         clearLineState(localId);
         if (target <= 0) {
           serverLineIds.delete(localId);
@@ -739,8 +666,6 @@ async function waitForWritableCart() {
  * the lines and inputs kept for them, a checkout under way and the quote. An
  * add still waiting for its answer rejects with `error`. */
 function forgetPendingWork(error: CartRequestError) {
-  refreshPromise = null;
-  readWhenWritten = false;
   checkoutWrites = 0;
   serverLineIds.clear();
   optimisticInputs.clear();
@@ -763,9 +688,8 @@ function readCartAgain() {
 
 async function readCart(version: number): Promise<CartSnapshot> {
   const generation = cartGeneration;
+  const cartToken = cartTokenInUse();
   const isFirst = state.cart === null;
-  const isStale = () => hasPageSignedOut() || version !== adapterVersion;
-  readWhenWritten = false;
   if (isFirst) setState({ error: null, isLoading: true });
 
   // The quote is asked beside the cart and shown with it. A line that has no
@@ -773,57 +697,52 @@ async function readCart(version: number): Promise<CartSnapshot> {
   const isPriceMissing = currentCart().lines.some((line) => line.priceStatus);
   const quoteRead =
     !isPriceMissing && promotionDecision(null) === 'quote' ? readQuoteOrNull() : undefined;
+  const [answer, quote] = await Promise.all([
+    adapter.getCart().then(
+      (serverCart) => ({ serverCart }),
+      (error: unknown) => ({ error }),
+    ),
+    quoteRead,
+  ]);
 
-  let serverCart: CartSnapshot;
-  let quote: CartQuote | null | undefined;
-  try {
-    [serverCart, quote] = await Promise.all([adapter.getCart(), quoteRead]);
-  } catch (error) {
-    if (isStale()) return currentCart();
-    if (quoteRead) inFlightQuoteGeneration = null;
-    failAwaitedPrices();
-    if (!isFirst) {
-      console.error('[storefront] cart read failed', error);
-      return currentCart();
-    }
-    readWhenWritten = true;
-    setState({ error: toCartErrorPayload(error), isLoading: false });
-    throw error;
-  }
-
-  if (isStale()) return currentCart();
+  if (hasPageSignedOut() || version !== adapterVersion) return currentCart();
   if (quoteRead) inFlightQuoteGeneration = null;
-  if (generation !== cartGeneration || !isOutboxIdle() || failedLineErrors.size > 0) {
-    // The shopper's change wins: take the prices, and the rest once it is written.
-    readWhenWritten = true;
-    setState({
-      cart: takeServerPrices(currentCart(), serverLineIn(serverCart)),
-      isLoading: false,
-    });
-    failAwaitedPrices();
-    if (isOutboxIdle() && failedLineErrors.size === 0) {
-      refreshPromise = null;
-      readCartAgain();
-    } else syncPromotions();
+  // Overtaken by a change, which is followed by a read of its own.
+  if (generation !== cartGeneration) {
+    if (!refreshPromise) {
+      setState({ isLoading: false });
+      goOnWithoutRead();
+    }
+    return currentCart();
+  }
+  // Another tab changed the page's cart: read that one.
+  if (cartToken !== cartTokenInUse()) {
+    refreshPromise = null;
+    return cartStore.refresh();
+  }
+  if ('error' in answer) {
+    if (isFirst) {
+      setState({ error: toCartErrorPayload(answer.error), isLoading: false });
+      throw answer.error;
+    }
+    console.error('[storefront] cart read failed', answer.error);
+    goOnWithoutRead();
     return currentCart();
   }
 
+  const { serverCart } = answer;
   bumpCartGeneration();
   const before = currentCart();
   const cart = takeServerCart(editedCart(before), serverCart, serverLineIn(serverCart));
   // The same wine added again is a new line, so its old id is forgotten.
   for (const { id } of before.lines)
     if (!cart.lines.some((line) => line.id === id)) serverLineIds.delete(id);
-  if (quoteRead) {
-    if (quote) quotedGeneration = cartGeneration;
-    setState({
-      cart: { ...cart, promotions: quote?.promotions ?? [], quote: quote?.totals },
-      isLoading: false,
-    });
-  } else {
-    setState({ cart, isLoading: false });
-    syncPromotions();
-  }
+  if (quote) quotedGeneration = cartGeneration;
+  setState({
+    cart: quoteRead ? { ...cart, promotions: quote?.promotions ?? [], quote: quote?.totals } : cart,
+    isLoading: false,
+  });
+  if (!quoteRead) syncPromotions();
   return currentCart();
 }
 
@@ -872,16 +791,15 @@ export const cartStore = {
   },
 
   /** Reads the cart from the server and shows it, with its quote when the sheet
-   * is open. What the shopper changed meanwhile wins: such a read brings prices
-   * only, and the cart is read again once the change is written. Rejects only
-   * when there was no cart to show yet; a later read that fails changes nothing. */
+   * is open. While a change waits, is under way or failed it reads nothing: the
+   * cart is read once the changes are written. Rejects only when there was no
+   * cart to show yet; a later read that fails changes nothing. */
   async refresh() {
     if (!state.isConfigured) return currentCart();
     if (hasPageSignedOut()) return currentCart();
     if (refreshPromise) return refreshPromise;
-    // A write under way answers with the cart; this read comes after it.
-    if (!isOutboxIdle()) {
-      readWhenWritten = true;
+    if (!isSettled()) {
+      goOnWithoutRead();
       return currentCart();
     }
 
@@ -919,7 +837,8 @@ export const cartStore = {
 
     const line = currentCart().lines.find((cartLine) => cartLine.id === localId);
     const quantity = input.kind === 'gift-card' ? 1 : (input.quantity ?? 1);
-    if (isOptimisticLineId(localId)) {
+    // A line whose add was written is never added again (`noteWritten`).
+    if (!existing || optimisticInputs.has(localId)) {
       optimisticInputs.set(localId, withQuantity(input, quantity));
     }
     pendingQuantity.set(localId, line?.quantity ?? quantity);

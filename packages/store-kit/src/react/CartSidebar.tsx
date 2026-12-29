@@ -597,7 +597,7 @@ export function CartSidebarView({
     quote?.subtotal ?? lines.reduce((sum, v) => sum + v.unitPrice * v.purchaseQty, 0);
   // An amount that isn't known is left out, never $0.
   const isPriceMissing = lines.some((line) => line.priceStatus);
-  const isSubtotalUnknown = failed || (!quote && isPriceMissing);
+  const isSubtotalUnknown = failed || loading || (!quote && isPriceMissing);
   const wishlistCount = lines.reduce((sum, v) => sum + (v.wishlistQty ?? 0), 0);
   const wishlistSubtotal = lines.reduce((sum, v) => sum + v.unitPrice * (v.wishlistQty ?? 0), 0);
 

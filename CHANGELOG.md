@@ -16,18 +16,24 @@ first part).
 
 - **notice:** a purchase panel on the store's sign-in hands the cart the price it read for
   this customer, before promotions. Before, it handed over retail, and the drawer said $48
-  where the page said $40. When that read fails it hands over no price. The
-  `product_added_to_cart` event carries the same price.
-- **notice:** every line takes its price from the store's answer to a change. Before, a
-  line added on the page kept the page's price until a reload.
-- **notice:** opening the drawer reads the cart and its quote again and shows the store's
-  lines, quantities and prices: also a change made in another tab. `cartStore.refresh()`
-  and `pg:cart-refresh` read it every time too. Before, only the first read counted.
+  where the page said $40. When that read fails it hands over no price.
+- **notice:** analytics: `price_cents` on `product_added_to_cart` and
+  `cart_subtotal_cents` on `checkout_started` follow the price this customer sees, before
+  promotions. Before, a wine added on the page counted as retail.
+- **notice:** adding a size that is already in the cart gives its line the price the page
+  shows. Before, only tickets did.
+- **notice:** the drawer shows the store's cart whole (lines, quantities, prices and the
+  quote): when it opens, and once after the shopper's changes are written, which is one
+  more cart request. That includes a change made in another tab. Before, a line added on
+  the page kept the page's price until a reload. `cartStore.refresh()` and
+  `pg:cart-refresh` read it every time too. Before, only the first read counted.
 - **notice:** a price that isn't known is never $0. The line waits, or says "The price
-  didn't load." with Try again, and the subtotal shows only when it is known. Checkout
-  stays open. A cart that can't be read says "Your cart didn't load." with Try again.
+  didn't load." with Try again, and the subtotal shows only when it is known, so
+  not while the cart loads. Checkout stays open. A cart that can't be read says "Your cart
+  didn't load." with Try again.
 - **notice:** a change that was stored stays when the cart can't be read after it. Before,
   the line said "Could not save this change", and changing it could add the wine twice.
+  An add counts as stored also when its answer breaks off.
 - **notice:** a cart or a quote that doesn't answer within 10 seconds didn't load.
 - **must**, for a drawer of your own: check `line.priceStatus` before showing
   `line.unitPrice`, and offer `cartStore.retryRead()`. `CartSidebar` does this for any

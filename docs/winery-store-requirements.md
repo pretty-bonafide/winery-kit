@@ -264,10 +264,11 @@ test suites) and `winery-kit/packages/store-ui` (PurchasePanel compound API);
 - `CartSnapshot`: `{ id, currency: 'USD', itemCount, subtotal (cents), checkoutUrl, lines, promotions?, quote?, updatedAt }`
 - `CartLine`: `{ id, productId, purchaseOptionId?, variantId?, sku?, title, quantity, unitPrice (cents), priceStatus?, imageUrl?, components?, giftCard?, configuration?, event?, quantityFixed? }`
 - **Prices are before promotions.** `unitPrice` is the store's `listPrice`, a customer's own
-  price included, and `subtotal` adds the lines up. The page's price only fills a new line
-  until the cart answers. Every answer to a change reprices every line, and opening the
-  drawer reads the cart and its quote again and shows the two together. While it stays
-  open it keeps what it shows. The store's cart read also answers
+  price included, and `subtotal` adds the lines up. The page's price only fills the line
+  it adds to until the cart answers. The store's cart is shown whole (lines, quantities,
+  prices and the quote): when the drawer opens, and once after the shopper's changes are
+  written. A read that a change overtook, or of a cart another tab has replaced, is
+  dropped. While the drawer stays open it keeps what it shows. The store's cart read also answers
   `price` and `subtotal` with promotions taken off; the kit does not use them. A club
   member's price is a promotion like any other.
 - **The drawer's amounts are the checkout quote's.** `quote: { subtotal, savings }` is on

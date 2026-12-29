@@ -128,7 +128,8 @@ describe('cartStore: gift cards', () => {
         ...snapshot([serverGift('g1'), serverGift('g2')]),
         addedLineId: 'g2',
       });
-    cartStore.configure({ adapter: stubAdapter({ addItem }), initialCart: EMPTY });
+    const getCart = async () => snapshot([serverGift('g1'), serverGift('g2')]);
+    cartStore.configure({ adapter: stubAdapter({ addItem, getCart }), initialCart: EMPTY });
 
     const first = cartStore.addItem(GIFT);
     const second = cartStore.addItem(GIFT);
@@ -205,7 +206,9 @@ describe('cartStore: configured bundles', () => {
   it('adopts the line the add wrote and keeps the caption the platform sent', async () => {
     const addItem = vi.fn(async () => ({ ...snapshot([serverPack()]), addedLineId: 'srv-pack' }));
     const removeItem = vi.fn(async () => EMPTY);
-    cartStore.configure({ adapter: stubAdapter({ addItem, removeItem }), initialCart: EMPTY });
+    const getCart = async () => snapshot([serverPack()]);
+    const adapter = stubAdapter({ addItem, removeItem, getCart });
+    cartStore.configure({ adapter, initialCart: EMPTY });
 
     const add = cartStore.addItem(PACK);
     await flushDebouncedCartWork();
@@ -297,7 +300,7 @@ describe('cartStore: configured bundles', () => {
       Promise.reject(refusal('This choice is no longer offered.')),
     );
     cartStore.configure({
-      adapter: stubAdapter({ updateItem }),
+      adapter: stubAdapter({ updateItem, getCart: async () => snapshot([serverPack()]) }),
       initialCart: snapshot([serverPack()]),
     });
 

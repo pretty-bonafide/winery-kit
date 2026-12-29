@@ -554,7 +554,8 @@ function invalidAdd(message: string) {
 // The add's answer is `{ draftId, itemId, productId, unitPriceCents }`. An
 // answer the kit cannot read costs only the id, never the add.
 async function readAddedLineId(response: Response): Promise<string | undefined> {
-  const body = asRecord(await readJsonBody(response));
+  // The add is stored, also when its answer breaks off.
+  const body = asRecord(await readJsonBody(response).catch(() => null));
   return getString(body, 'itemId') ?? undefined;
 }
 

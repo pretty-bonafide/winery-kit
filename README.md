@@ -148,7 +148,8 @@ winery). Purchases and orders are out of scope.
 | `store_link_clicked` | `trackStoreLinkClicks()`, when the visitor clicks a link to the store (see [Store link clicks](#store-link-clicks-trackstorelinkclicks)) | `destination` (`club_join`, `shop`, `account`, `reservation`, `gift_card` or `other`), `link_path` (the store URL's path), `path` (the current page's path) |
 
 Money is always integer cents. `price_cents` and `cart_subtotal_cents` are
-catalog prices, before promotions, also for a member. A gift card's
+before promotions, also for a member. On `product_added_to_cart` and
+`checkout_started` they are this customer's own price where they have one. A gift card's
 `price_cents` is its amount.
 
 Every event also carries the visitor's stored last-touch acquisition from
