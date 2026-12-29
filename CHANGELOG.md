@@ -30,7 +30,10 @@ The wine page:
   out. `PurchasePanel` and `PurchasePanel.Summary` do this without a change.
 - **notice:** on those pages the customer's prices, the drawer's too, are hidden when the
   page is left or its tab is hidden, and come back once one session read says that the same
-  customer is signed in. For another customer, or none, the page reloads.
+  customer is signed in. For another customer, or none, the page reloads, and also
+  when the winery has turned the switch on or off meanwhile.
+- **notice:** prices answered as to a visitor (`signedIn: false`), while the page shows a
+  customer, are not shown as theirs: they didn't load, and the session is read again.
 - **must**, for a panel that arranges `PriceLabel`, `Price` and `RetailPrice` itself: add
   `PurchasePanel.RetailBeside` and `PurchasePanel.PromotionLine`, or retail and the
   promotion are missing. Nothing is wrong without them.

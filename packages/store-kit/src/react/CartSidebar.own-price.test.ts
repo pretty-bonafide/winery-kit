@@ -301,6 +301,21 @@ describe('a price of her own in the drawer', () => {
     }
   });
 
+  it('what a promotion takes off is hidden with the other amounts while the tab is', async () => {
+    store.off = 800;
+    await loadPage();
+    await add();
+    expect(text('.pgc-total-promo')).toEqual(['Harvest sale−$8']);
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    act(() => void document.dispatchEvent(new Event('visibilitychange')));
+    expect(text('.pgc-total-promo')).toEqual(['Harvest sale']);
+    expect(drawer()).not.toMatch(/\$\d/);
+    visibility.mockReturnValue('visible');
+    act(() => void document.dispatchEvent(new Event('visibilitychange')));
+    await settle();
+    expect(text('.pgc-total-promo')).toEqual(['Harvest sale−$8']);
+  });
+
   it('35: a new price waits until the drawer is opened again, and comes with its subtotal', async () => {
     await loadPage();
     await add();

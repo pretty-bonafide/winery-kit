@@ -120,6 +120,10 @@ export interface CustomerSessionStore {
   /** Starts the page's one session read. Every consumer may call it: a call
    * after the first does nothing (one read per page load). */
   configure(options: ConfigureCustomerSessionOptions): void;
+  /** Asks the store again who is signed in, after an answer that was not this
+   * customer's: the page reloads when they are gone. Does nothing where nobody
+   * has prices of their own. */
+  recheck(): void;
   /** Try again, after the read (`unknown`) or the check of a page that came
    * back (`customPrices` `failed`) got no answer. Otherwise does nothing. */
   retryRead(): void;
@@ -313,13 +317,22 @@ export function createCustomerSessionStore(
   // The sign-out under way: a second press joins it.
   let signingOut: Promise<void> | null = null;
   let isWatching = false;
+  let hasLeft = false;
+  const isAway = () =>
+    hasLeft || (typeof document !== 'undefined' && document.visibilityState === 'hidden');
   const listeners = new Set<() => void>();
 
   // Every subscriber hears every publication: one that throws is reported to
   // the page's error handling (rethrown in a microtask) and stops neither the
   // others nor the caller (a sign-out still reloads or navigates).
+  //
+  // A page that is away (left, or hidden) shows none of the customer's own
+  // prices, whatever is published meanwhile and whenever its answer comes.
   function publish(next: CustomerSessionState) {
-    state = next;
+    state =
+      isAway() && next.status === 'authenticated' && next.customPrices
+        ? { ...next, customPrices: 'away' }
+        : next;
     for (const listener of listeners) {
       try {
         listener();
@@ -410,12 +423,21 @@ export function createCustomerSessionStore(
   function watchForReturn() {
     if (isWatching || typeof window === 'undefined') return;
     isWatching = true;
-    window.addEventListener('pagehide', hideCustomPrices);
+    window.addEventListener('pagehide', () => {
+      hasLeft = true;
+      hideCustomPrices();
+    });
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'hidden') hideCustomPrices();
-      else if (state.customPrices) checkCustomer();
+      if (document.visibilityState === 'hidden') {
+        hideCustomPrices();
+        return;
+      }
+      // Comes before `pageshow` when the Back button brings the page back.
+      hasLeft = false;
+      if (state.customPrices) checkCustomer();
     });
     window.addEventListener('pageshow', (event) => {
+      hasLeft = false;
       if (!event.persisted) return;
       if (hasPageSignedOut()) getLocation().reload();
       else if (state.status === 'authenticated') checkCustomer();
@@ -426,12 +448,14 @@ export function createCustomerSessionStore(
     if (!state.customPrices || state.status !== 'authenticated') return;
     // A check under way no longer counts: the page may be away for long.
     generation += 1;
-    publish({ ...state, customPrices: 'away' });
+    publish(state);
   }
 
   /** Reloads the page unless the customer it shows is still signed in. */
   function checkCustomer() {
     if (!config || state.customPrices === 'checking') return;
+    // Still hidden: it is asked once the page is seen.
+    if (state.customPrices && isAway()) return;
     const checkGeneration = generation;
     const { customer, customPrices } = state;
     const isStale = () => checkGeneration !== generation || hasPageSignedOut();
@@ -441,7 +465,8 @@ export function createCustomerSessionStore(
         if (isStale()) return;
         const next = stateOf(view);
         const isSame = next.customer?.id === customer?.id;
-        if (!isSame || (customPrices && !next.customPrices)) getLocation().reload();
+        const isSwitched = Boolean(next.customPrices) !== Boolean(customPrices);
+        if (!isSame || isSwitched) getLocation().reload();
         else if (customPrices) publish(next);
       },
       // No answer is not a sign-out: the page stays, without the prices.
@@ -464,6 +489,10 @@ export function createCustomerSessionStore(
       hearOtherTabs(pageSession);
       watchForReturn();
       read(next);
+    },
+
+    recheck() {
+      if (state.customPrices) checkCustomer();
     },
 
     retryRead() {
@@ -529,6 +558,7 @@ export function createCustomerSessionStore(
     reset() {
       stopHearingOtherTabs(pageSession);
       config = null;
+      hasLeft = false;
       generation += 1;
       publish(hasPageSignedOut() ? signedOutState : initialState);
     },

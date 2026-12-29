@@ -487,7 +487,8 @@ nowhere else: a page on a preview host on another domain, a `*.workers.dev` fall
   the winery's switch; without it none of this applies). The page hides them, in the
   purchase panel and the kit's drawer, the moment it is left or its tab is hidden, so the
   browser keeps a page without them. When it comes back, one session read decides within
-  6 s: the same customer, and they return; another or none, and the page reloads; no answer,
+  6 s: the same customer, and they return; another or none, or a
+  changed switch, and the page reloads; no answer,
   and they say "The price didn't load." with Try again. `customPrices` on the shared session
   is `on`, `away`, `checking` or `failed` meanwhile. A page that stays visible while the
   customer signs out in another tab, on the store's own pages, learns nothing until it is

@@ -90,6 +90,7 @@ const membershipsResponseSchema = z.object({
 });
 
 const purchaseContextResponseSchema = z.object({
+  signedIn: z.boolean().optional(),
   pricing: z.array(pricingEntrySchema),
   availability: z.array(availabilityEntrySchema),
   memberships: z.array(z.unknown()),
@@ -141,6 +142,8 @@ export interface CustomerMembership {
 }
 
 export interface CustomerPurchaseContext {
+  /** False when the store answered as to a visitor. Absent from an older store. */
+  signedIn?: boolean;
   availability: VariationAvailability[];
   memberships: CustomerMembership[];
   pricing: VariationPricing[];
@@ -305,6 +308,7 @@ export function parsePurchaseContextResponse(body: unknown): CustomerPurchaseCon
   if (!parsed.success) return null;
 
   return {
+    signedIn: parsed.data.signedIn,
     availability: normalizeAvailabilityEntries(parsed.data.availability),
     memberships: normalizeMembershipEntries(parsed.data.memberships),
     pricing: normalizePricingEntries(parsed.data.pricing),

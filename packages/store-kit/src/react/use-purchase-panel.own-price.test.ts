@@ -58,6 +58,8 @@ const store = {
   customer: 'cus_1' as string | null,
   session: {} as Row,
   pricing: [] as Row[],
+  /** The sign-in ran out: the prices are answered as to a visitor. */
+  hasRunOut: false,
   /** Seconds until the answer; a failure; or never. */
   answers: {} as Record<string, number | 'fails' | 'never'>,
   calls: [] as string[],
@@ -68,7 +70,7 @@ async function answer(input: RequestInfo | URL, init: RequestInit = {}) {
   const key = `${init.method ?? 'GET'} ${String(input).replace(STORE.baseUrl, '')}`;
   store.calls.push(key);
   // Whoever is signed in now, for a request that carries the cookies.
-  const isCustomer = store.customer !== null && init.credentials !== 'omit';
+  const isCustomer = store.customer !== null && init.credentials !== 'omit' && !store.hasRunOut;
   const body = bodyOf(key, isCustomer);
   const how = store.answers[key] ?? 0;
   if (how === 'never') return new Promise<Response>(() => {});
@@ -85,6 +87,7 @@ function bodyOf(key: string, isCustomer: boolean) {
         : { status: 'anonymous' };
     case CONTEXT:
       return {
+        signedIn: isCustomer,
         pricing: isCustomer ? store.pricing : [row()],
         memberships: [],
         availability: [],
@@ -185,6 +188,7 @@ beforeEach(() => {
     customer: 'cus_1',
     session: { customPricesEnabled: true },
     pricing: [own()],
+    hasRunOut: false,
     answers: {},
     calls: [],
   });
@@ -369,6 +373,29 @@ describe('36: a price that didn’t load', () => {
   });
 });
 
+describe('prices answered as to a visitor, on a page that shows a customer', () => {
+  it('are not hers: the session is asked again, and Try again brings $40', async () => {
+    store.hasRunOut = true;
+    await loadPage();
+    expect([shown(), kind(), count(SESSION)]).toEqual(['', 'failed', 2]);
+    store.hasRunOut = false;
+    await retry();
+    expect(shown()).toBe('$40 | Retail price $48');
+    expect([...named]).toEqual(['$40', '$48']);
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it('reload the page when she is gone', async () => {
+    store.answers[SESSION] = 1;
+    await loadPage();
+    // The session answer is on its way; she signs out before the prices are asked.
+    store.customer = null;
+    await pass(2100);
+    expect(reload).toHaveBeenCalledOnce();
+    expect([...named]).toEqual([]);
+  });
+});
+
 describe('a page that is left or hidden, and comes back', () => {
   const drawer = () => document.querySelector('.pgc-root')?.textContent ?? '';
   const ways = [
@@ -448,6 +475,33 @@ describe('a page that is left or hidden, and comes back', () => {
     expect(shown()).toBe('$40 | Retail price $48');
     expect(count(SESSION)).toBe(3);
   });
+
+  for (const [what, go, back] of ways)
+    it(`${what}, before the session answered: nothing of hers shows until she is known again`, async () => {
+      store.answers[SESSION] = 1;
+      await loadPage();
+      go();
+      await pass(3000);
+      expect([shown(), kind(), [...named]]).toEqual(['', 'loading', []]);
+      await back(500);
+      expect([...named]).toEqual([]);
+      await pass(600);
+      expect(shown()).toBe('$40 | Retail price $48');
+      expect(count(SESSION)).toBe(2);
+    });
+
+  for (const [what, before, after] of [
+    ['on', {}, { customPricesEnabled: true }],
+    ['off', { customPricesEnabled: true }, {}],
+  ])
+    it(`the winery turned the switch ${what} meanwhile: the Back button reloads the page`, async () => {
+      store.session = before;
+      await loadPage();
+      leave();
+      store.session = after;
+      await goBack();
+      expect(reload).toHaveBeenCalledOnce();
+    });
 
   it('hidden while her price loads: it has six seconds again once the page is back', async () => {
     store.answers[CONTEXT] = 5;

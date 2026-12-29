@@ -50,6 +50,7 @@ import {
   resolveVariationForOptionValue,
 } from '../pdp/purchase-panel-state.js';
 import { type PriceRead, shownPrice } from '../pdp/shown-price.js';
+import { answerForCustomer } from '../storefront-api/answer-for-customer.js';
 import { createStorefrontAuthClient } from '../storefront-api/auth.js';
 import type { StorefrontApiConfig } from '../storefront-api/config.js';
 import type {
@@ -542,9 +543,10 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
     let cancelled = false;
     let settled = false;
     const isWanted = () => !cancelled && !settled && !hasPageSignedOut();
-    const settle = (context: CustomerPurchaseContext | null) => {
+    const settle = (answer: CustomerPurchaseContext | null) => {
       if (!isWanted()) return;
       settled = true;
+      const context = ownPriceWait ? answerForCustomer(answer) : answer;
       clearTimeout(deadline);
       setContextRead({ visitor: sessionStatus, pricing: context?.pricing ?? null });
       setAvailability(context?.availability ?? null);
