@@ -262,11 +262,12 @@ const STYLES = `
 .pgc-close:hover{background:var(--pgc-accent);color:var(--pgc-accent-text);}
 .pgc-body{flex:1;min-height:0;overflow-y:auto;padding:0 24px;}
 .pgc-note{padding:32px 0;font-size:14px;color:var(--pgc-text-muted);}
-.pgc-empty{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:16px;height:100%;}
+.pgc-empty{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:16px;}
 .pgc-empty-title{margin:0;font-family:var(--pgc-font-display);font-size:30px;color:var(--pgc-text-primary);}
 .pgc-empty-link{font-size:12px;font-weight:600;letter-spacing:3px;text-transform:uppercase;color:var(--pgc-wishlist);text-decoration:none;cursor:pointer;}
 .pgc-saved{display:flex;flex-wrap:wrap;gap:4px 12px;margin:0;font-size:12.5px;line-height:1.4;color:var(--pgc-text-muted);}
 .pgc-lines + .pgc-saved{padding:20px 0;}
+.pgc-saved:empty{position:absolute;padding:0;}
 .pgc-saved-link{color:var(--pgc-text-primary);text-decoration:underline;text-underline-offset:3px;}
 .pgc-lines{list-style:none;margin:0;padding:0;}
 .pgc-item{display:flex;gap:16px;padding:20px 0;border-bottom:1px solid var(--pgc-border);}
@@ -599,15 +600,6 @@ export function CartSidebarView({
 
   if (!open) return null;
 
-  const savedCartLine = savedCart ? (
-    <p className="pgc-saved">
-      <span>{savedCartMessage(savedCart.itemCount)}</span>
-      <a className="pgc-saved-link" href={savedCart.url} onClick={onClose}>
-        {savedCartLabel}
-      </a>
-    </p>
-  ) : null;
-
   return (
     <>
       <style>{STYLES}</style>
@@ -636,19 +628,11 @@ export function CartSidebarView({
           </button>
         </header>
 
-        <div className="pgc-body">
+        <div className={`pgc-body${isEmpty && !loading ? ' pgc-empty' : ''}`}>
           {loading ? (
             <p className="pgc-note">Loading cart…</p>
           ) : isEmpty ? (
-            <div className="pgc-empty">
-              <p className="pgc-empty-title">{emptyMessage}</p>
-              {savedCartLine}
-              {browseHref ? (
-                <a className="pgc-empty-link" href={browseHref} onClick={onClose}>
-                  {browseLabel}
-                </a>
-              ) : null}
-            </div>
+            <p className="pgc-empty-title">{emptyMessage}</p>
           ) : (
             <>
               {nudgePromos.length > 0 ? (
@@ -687,9 +671,24 @@ export function CartSidebarView({
                   />
                 ))}
               </ul>
-              {savedCartLine}
             </>
           )}
+          {/* In place before the answer comes, so that a screen reader hears it arrive. */}
+          <div className="pgc-saved" role="status">
+            {savedCart && !loading ? (
+              <>
+                <span>{savedCartMessage(savedCart.itemCount)}</span>
+                <a className="pgc-saved-link" href={savedCart.url} onClick={onClose}>
+                  {savedCartLabel}
+                </a>
+              </>
+            ) : null}
+          </div>
+          {isEmpty && !loading && browseHref ? (
+            <a className="pgc-empty-link" href={browseHref} onClick={onClose}>
+              {browseLabel}
+            </a>
+          ) : null}
         </div>
 
         {errorMessage ? <p className="pgc-error">{errorMessage}</p> : null}

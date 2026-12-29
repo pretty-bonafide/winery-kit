@@ -360,9 +360,9 @@ test suites) and `winery-kit/packages/store-ui` (PurchasePanel compound API);
   base URL. The kit reads `GET /carts/saved` each time the drawer opens while the page's
   shared session (§7) is `authenticated`, never on page load. Closing the drawer, another
   customer, another cart token or a sign-out drops the number and an answer still under
-  way; while the drawer is open a new customer or token asks again. A visitor, 0, a failed
-  read and a `404` (an older store) show nothing. `savedCartMessage` and `savedCartLabel`
-  reword it.
+  way; while the drawer is open a new customer or token asks again. The line arrives in a
+  polite status region, and the focus stays. A visitor, 0, a failed read and a `404` (an
+  older store) show nothing. `savedCartMessage` and `savedCartLabel` reword it.
 - Errors render inline in the sidebar (typed error payload, see §9); recoverable errors keep
   buttons enabled for retry.
 

@@ -407,7 +407,9 @@ export function createStorefrontApiCartAdapter(
     if (!response.ok) return null;
     const saved = storefrontSavedCartSchema.safeParse(await readJsonBody(response));
     if (!saved.success) return null;
-    return { itemCount: saved.data.itemCount, url: new URL('/cart', baseUrl).href };
+    // The API address may be relative to the page.
+    const storeUrl = new URL(baseUrl, globalThis.location?.href);
+    return { itemCount: saved.data.itemCount, url: new URL('/cart', storeUrl).href };
   }
 
   async function requireCartToken() {

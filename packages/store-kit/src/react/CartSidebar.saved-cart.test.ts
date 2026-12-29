@@ -1,6 +1,6 @@
 // The line about items in the customer's own cart on the store: the connected
 // drawer, the shared session and the real cart adapter, against a fake store.
-import { act, createElement } from 'react';
+import { act, createElement, useLayoutEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { cartStore } from '../cart/cart-store.js';
@@ -13,6 +13,8 @@ import { customerSessionStore } from '../storefront-api/customer-session-store.j
 import { markPageSignedOut } from '../storefront-api/page-sign-out.js';
 import { CartSidebar, type CartSidebarProps } from './CartSidebar.js';
 import { exampleCartSidebarThemes } from './cart-sidebar-example-themes.js';
+import { useCartStore } from './use-cart-store.js';
+import { useCustomerSession } from './use-customer-session.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -32,7 +34,18 @@ const open = async () => {
   await settle();
 };
 const close = () => act(() => cartStore.closeSidebar());
-const line = () => document.querySelector('.pgc-saved')?.textContent ?? null;
+const line = () => document.querySelector('.pgc-saved')?.textContent || null;
+
+/** Each draw of the page: whose it is, its cart token and the line on it. */
+let draws: [string | undefined, string | null, string | null][];
+function Draws() {
+  const customerId = useCustomerSession().customer?.id;
+  useCartStore();
+  useLayoutEffect(() => {
+    draws.push([customerId, localStorage.getItem(DEFAULT_CART_TOKEN_STORAGE_KEY), line()]);
+  });
+  return null;
+}
 
 /** An answer that waits until it is given. */
 function held() {
@@ -44,8 +57,10 @@ function held() {
 }
 
 async function signIn(session: unknown) {
-  customerSessionStore.reset();
-  customerSessionStore.configure({ storefrontApi: STORE, fetcher: async () => json(session) });
+  act(() => {
+    customerSessionStore.reset();
+    customerSessionStore.configure({ storefrontApi: STORE, fetcher: async () => json(session) });
+  });
   await settle();
 }
 
@@ -55,7 +70,14 @@ async function page(session: unknown, props: Partial<CartSidebarProps> = {}) {
   document.body.append(container);
   root = createRoot(container);
   act(() =>
-    root?.render(createElement(CartSidebar, { theme: exampleCartSidebarThemes.noir, ...props })),
+    root?.render([
+      createElement(CartSidebar, {
+        key: 'cart',
+        theme: exampleCartSidebarThemes.noir,
+        ...props,
+      }),
+      createElement(Draws, { key: 'draws' }),
+    ]),
   );
 }
 
@@ -63,7 +85,13 @@ beforeEach(() => {
   resetCartTokenSignOutForTests();
   localStorage.clear();
   savedReads = [];
+  draws = [];
   answer = items(2);
+  openStore(STORE.baseUrl);
+});
+
+/** The page's cart, on the fake store at `baseUrl`. */
+function openStore(baseUrl: string) {
   const fetcher = (async (input: RequestInfo | URL, init: RequestInit = {}) => {
     const url = String(input);
     if (url.endsWith('/carts/saved')) {
@@ -73,10 +101,10 @@ beforeEach(() => {
     return json({ error: 'not_found' }, 404);
   }) as typeof fetch;
   cartStore.configure({
-    adapter: createStorefrontApiCartAdapter({ ...STORE, fetcher }),
+    adapter: createStorefrontApiCartAdapter({ ...STORE, baseUrl, fetcher }),
     initialCart: null,
   });
-});
+}
 
 afterEach(() => {
   act(() => root?.unmount());
@@ -212,5 +240,54 @@ describe('CartSidebar: items in the customer’s own cart on the store', () => {
     next.give(0);
     await settle();
     expect(line()).toBeNull();
+  });
+
+  it('is never drawn, not even once, for another customer or cart token', async () => {
+    await page(ADA);
+    await open();
+    expect(line()).toContain('2 items');
+    draws = [];
+    await signIn(BEA);
+    // The first draw after Ada, while the session is read, has no number.
+    expect(draws[0]).toEqual([undefined, null, null]);
+
+    expect(line()).toContain('2 items');
+    draws = [];
+    answer = items(0);
+    localStorage.setItem(DEFAULT_CART_TOKEN_STORAGE_KEY, 'cart-b');
+    act(() => cartStore.openSidebar());
+    expect(draws[0]).toEqual(['cus_bea', 'cart-b', null]);
+  });
+
+  it.each([
+    ['/api/public/v1/', () => `${window.location.origin}/cart`],
+    [
+      '//store.example.com/api/public/v1',
+      () => `${window.location.protocol}//store.example.com/cart`,
+    ],
+  ])('links to the store’s cart with the API address %s', async (baseUrl, expected) => {
+    openStore(baseUrl);
+    await page(ADA);
+    await open();
+    expect(document.querySelector<HTMLAnchorElement>('.pgc-saved a')?.href).toBe(expected());
+  });
+
+  it('arrives in a status region that was there before, and the focus stays', async () => {
+    const late = held();
+    answer = late.answer;
+    await page(ADA);
+    act(() => cartStore.openSidebar());
+    const region = document.querySelector('.pgc-saved');
+    const focused = document.activeElement;
+    expect(region?.getAttribute('role')).toBe('status');
+    expect(region?.childNodes).toHaveLength(0);
+    expect(focused?.getAttribute('aria-label')).toBe('Close cart');
+
+    await settle();
+    late.give(2);
+    await settle();
+    expect(document.querySelector('.pgc-saved')).toBe(region);
+    expect(region?.textContent).toContain('2 items');
+    expect(document.activeElement).toBe(focused);
   });
 });
