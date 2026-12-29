@@ -497,8 +497,11 @@ nowhere else: a page on a preview host on another domain, a `*.workers.dev` fall
 - **Prices on list cards.** `useCustomerPrice` reads them with `POST /pricing/base`
   (credentialed, at most 500 sizes in a request), only for a signed-in customer of a winery
   with custom prices. An answer with `signedIn: false` is not used. A size that is missing
-  from a good answer didn't load; it is never shown at retail. The page drops what it read
-  when it is left or hidden, and the cards ask again once the same customer is known.
+  from a good answer didn't load; it is never shown at retail.
+- **Left or hidden, the page drops the prices it read**, the list cards' and the purchase
+  panel's (with its availability and memberships), and doesn't use an answer still under
+  way: somebody else may have been signed in when it was given. The cards and the panel ask
+  again once the same customer is known.
 - **A page that has signed out sends nothing further and holds nothing of the customer until
   it reloads.** The displayed cart is empty, the purchase panels and the product cards' read
   drop the customer's prices, availability and memberships, and a panel shows a signed-out

@@ -375,7 +375,8 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
   const priceRead = followsSharedSession
     ? priceReadOf(sharedSession, pricing, priceWait.failed)
     : undefined;
-  const ownPriceWait = isAuthenticated && sharedSession.customPrices ? priceWait : null;
+  const customPrices = isAuthenticated ? sharedSession.customPrices : undefined;
+  const ownPriceWait = customPrices ? priceWait : null;
   const [productRead, setProductRead] = useState(0);
   const [availability, setAvailability] = useState<VariationAvailability[] | null>(null);
   const [memberships, setMemberships] = useState<CustomerMembership[] | null>(null);
@@ -412,9 +413,7 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
 
   // One time limit from the first moment to the price: the session read, the
   // product and the price together. A late price is not used.
-  const hasOwnPricing = isAuthenticated && pricing !== null;
-  const isWaitingForPrice =
-    priceRead === 'loading' && !hasOwnPricing && sharedSession.customPrices !== 'away';
+  const isWaitingForPrice = priceRead === 'loading' && sharedSession.customPrices !== 'away';
   useEffect(() => {
     if (!isWaitingForPrice) return;
     const deadline = setTimeout(() => {
@@ -509,8 +508,21 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
     if (contextBaseUrl === undefined || contextPublishableKey === undefined) return;
     if (sessionStatus === 'pending') return;
     if (lens === 'allocation' && sessionStatus !== 'authenticated') return;
-    // The wait for the customer's price is over: fail open, as below.
-    if (ownPriceWait?.failed) {
+    // The page went away: what was read is dropped, and what was asked is not
+    // used (the cleanup below), as on the list cards. Somebody else may have
+    // been signed in when it was answered. It is read again once the customer
+    // is known again.
+    if (customPrices === 'away') {
+      setContextRead(null);
+      setAvailability(null);
+      setMemberships(null);
+      setPriceWait((wait) => (wait.failed ? { failed: false } : wait));
+      return;
+    }
+    if (customPrices === 'checking') return;
+    // The wait for the customer's price is over, or it isn't known who is
+    // signed in: fail open, as below.
+    if (ownPriceWait?.failed || customPrices === 'failed') {
       setContextRead({ visitor: sessionStatus, pricing: null });
       setAvailability(null);
       setMemberships(null);
@@ -576,6 +588,7 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
     contextPublishableKey,
     contextVariationIds,
     sessionStatus,
+    customPrices,
     ownPriceWait,
     lens,
   ]);

@@ -423,8 +423,62 @@ describe('a page that is left or hidden, and comes back', () => {
       await pass(600);
       expect(shown()).toBe('$40 | Retail price $48');
       expect(drawer()).toContain('$39');
-      expect([count(SESSION), count(CONTEXT)]).toEqual([2, 1]);
+      // One fresh read, sent only once she is known again.
+      expect(store.calls.lastIndexOf(CONTEXT)).toBeGreaterThan(store.calls.lastIndexOf(SESSION));
+      expect([count(SESSION), count(CONTEXT)]).toEqual([2, 2]);
       expect(reload).not.toHaveBeenCalled();
+    });
+
+    for (const [when, delay, before] of [
+      ['shown before the page leaves', 0, ['$38', '$48']],
+      ['arriving while it is away', 1, []],
+    ] as const)
+      it(`${what}: a price answered for another customer, ${when}, is not hers`, async () => {
+        store.answers[CONTEXT] = 'fails';
+        await loadPage();
+        // Ben signs in in a second window, and Try again asks for his price.
+        store.customer = 'cus_2';
+        store.pricing = [own({ basePrice: 3800, customerPrice: 3800 })];
+        store.answers[CONTEXT] = delay;
+        await retry();
+        expect([...named]).toEqual(before);
+        go();
+        await pass(2000);
+        named.clear();
+
+        store.customer = 'cus_1';
+        store.pricing = [own()];
+        await back(500);
+        await pass(1000);
+        expect(shown()).toBe('$40 | Retail price $48');
+        expect([...named]).toEqual(['$40', '$48']);
+        expect([count(SESSION), count(CONTEXT)]).toEqual([2, 3]);
+        expect(reload).not.toHaveBeenCalled();
+      });
+
+    it(`${what}, after a price that didn’t load: it is asked for again`, async () => {
+      store.answers[CONTEXT] = 'fails';
+      await loadPage();
+      expect(kind()).toBe('failed');
+      delete store.answers[CONTEXT];
+      go();
+      await back();
+      expect(shown()).toBe('$40 | Retail price $48');
+      expect(count(CONTEXT)).toBe(2);
+    });
+
+    it(`${what}, and the check fails: the add still works, also while Try again asks`, async () => {
+      await loadPage();
+      go();
+      store.answers[SESSION] = 'fails';
+      await back();
+      expect([kind(), panel.addDisabled, count(CONTEXT)]).toEqual(['failed', false, 1]);
+      store.answers[SESSION] = 1;
+      await retry();
+      expect([kind(), panel.addDisabled, count(CONTEXT)]).toEqual(['loading', false, 1]);
+      await pass(1000);
+      expect(shown()).toBe('$40 | Retail price $48');
+      expect(count(CONTEXT)).toBe(2);
     });
 
     for (const [who, customer] of [
@@ -548,7 +602,9 @@ describe('a page that is left or hidden, and comes back', () => {
       await pass(500);
       await comeBack(5000);
       expect(kind()).toBeUndefined();
-      expect(count(SESSION)).toBe(1);
+      hide();
+      await comeBack();
+      expect([count(SESSION), count(CONTEXT)]).toEqual([1, 1]);
     });
 
   for (const [what, before, after] of [
@@ -570,7 +626,9 @@ describe('a page that is left or hidden, and comes back', () => {
     hide();
     await pass(60_000);
     expect(kind()).toBe('loading');
-    await comeBack();
+    await comeBack(4900);
+    expect(kind()).toBe('loading');
+    await pass(200);
     expect(shown()).toBe('$40 | Retail price $48');
   });
 
