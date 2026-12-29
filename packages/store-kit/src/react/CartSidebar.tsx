@@ -128,6 +128,8 @@ export interface CartSidebarViewProps {
   loading?: boolean;
   /** The cart didn't load, so nothing is known of what is in it. */
   failed?: boolean;
+  /** The amounts aren't known: the cart couldn't be read after a change. */
+  subtotalFailed?: boolean;
   /** See `CartSidebarProps.priceFailedMessage`. */
   priceFailedMessage?: string;
   /** See `CartSidebarProps.cartFailedMessage`. */
@@ -571,6 +573,7 @@ export function CartSidebarView({
   savedCartLabel = 'View saved cart',
   loading = false,
   failed = false,
+  subtotalFailed = false,
   priceFailedMessage = "The price didn't load.",
   cartFailedMessage = "Your cart didn't load.",
   retryLabel = 'Try again',
@@ -597,18 +600,22 @@ export function CartSidebarView({
     quote?.subtotal ?? lines.reduce((sum, v) => sum + v.unitPrice * v.purchaseQty, 0);
   // An amount that isn't known is left out, never $0.
   const isPriceMissing = lines.some((line) => line.priceStatus);
-  const isSubtotalUnknown = failed || loading || (!quote && isPriceMissing);
+  const isSubtotalUnknown = failed || loading || subtotalFailed || isPriceMissing;
+  // One Try again: beside a price that is missing, or else in the subtotal's place.
+  const hasPriceRetry = lines.some((line) => line.priceStatus && line.syncStatus !== 'failed');
+  const showsSubtotalRetry = subtotalFailed && !hasPriceRetry && onRetry !== undefined;
   const wishlistCount = lines.reduce((sum, v) => sum + (v.wishlistQty ?? 0), 0);
   const wishlistSubtotal = lines.reduce((sum, v) => sum + v.unitPrice * (v.wishlistQty ?? 0), 0);
 
   const appliedPromos = promotions.filter((promo) => promo.applied);
   const nudgePromos = promotions.filter((promo) => !promo.applied && promo.nudge);
-  const promoSavings =
-    quote?.savings ?? appliedPromos.reduce((sum, promo) => sum + (promo.savings ?? 0), 0);
+  const promoSavings = isSubtotalUnknown
+    ? 0
+    : (quote?.savings ?? appliedPromos.reduce((sum, promo) => sum + (promo.savings ?? 0), 0));
 
   const isEmpty = lines.length === 0;
   const isWishlistOnly = purchaseCount === 0 && wishlistCount > 0;
-  const hasFailedLines = lines.some((line) => line.syncStatus === 'failed');
+  const hasFailedLines = lines.some((line) => line.syncStatus === 'failed' && !line.canCheckout);
   const primaryLabel = mutating
     ? 'Saving...'
     : hasFailedLines
@@ -764,13 +771,19 @@ export function CartSidebarView({
 
         <footer className="pgc-footer">
           <div className="pgc-totals">
-            <div className={`pgc-total-purchase${isSubtotalUnknown ? ' pgc-unknown' : ''}`}>
+            <div className={`pgc-total-purchase${isSubtotalUnknown && !showsSubtotalRetry ? ' pgc-unknown' : ''}`}>
               {/* No count: a bundle or a gift card is one line but not one bottle, and the
                   lines above already show what's in the cart. */}
               <span className={`pgc-total-sub-label${isEmpty ? ' is-empty' : ''}`}>Subtotal</span>
-              <span className={`pgc-total-sub${isEmpty ? ' is-empty' : ''}`}>
-                {isSubtotalUnknown ? '\u00a0' : formatUsdCents(purchaseSubtotal)}
-              </span>
+              {showsSubtotalRetry ? (
+                <button type="button" className="pgc-retry" onClick={onRetry}>
+                  {retryLabel}
+                </button>
+              ) : (
+                <span className={`pgc-total-sub${isEmpty ? ' is-empty' : ''}`}>
+                  {isSubtotalUnknown ? '\u00a0' : formatUsdCents(purchaseSubtotal)}
+                </span>
+              )}
             </div>
             {wishlistCount > 0 ? (
               <div className="pgc-total-wishlist">
@@ -796,7 +809,7 @@ export function CartSidebarView({
                 <span>{formatUsdCents(promoSavings)}</span>
               </div>
             ) : null}
-            {promoSavings > 0 && !isSubtotalUnknown ? (
+            {promoSavings > 0 ? (
               <div className="pgc-total-final">
                 <div className="pgc-total-purchase">
                   <span className="pgc-total-sub-label">Total</span>
@@ -879,6 +892,7 @@ export function CartSidebar({
         return {
           ...view,
           syncStatus: sync.status,
+          canCheckout: sync.canCheckout,
           syncMessage: sync.error && errorText(sync.error, ticketCopy),
         };
       }),
@@ -900,6 +914,7 @@ export function CartSidebar({
       savedCartLabel={savedCartLabel}
       loading={isLoading}
       failed={!cart && error !== null && !isLoading}
+      subtotalFailed={cart?.subtotalFailed}
       priceFailedMessage={priceFailedMessage}
       cartFailedMessage={cartFailedMessage}
       retryLabel={retryLabel}

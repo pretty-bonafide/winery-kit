@@ -425,15 +425,6 @@ describe('a price that isn’t known', () => {
     expect(store.count(ADD)).toBe(1);
   });
 
-  it('shows the subtotal when the quote knows it and the line’s price didn’t load', async () => {
-    quiet();
-    for (const key of ['POST /purchase-context', CART]) store.failing.add(key);
-    await loadPage();
-    await add();
-    expect(text('.pgc-price-failed')).toHaveLength(1);
-    expect(subtotal()).toBe('$40');
-  });
-
   it('a cart read that never answers didn’t load, after ten seconds', async () => {
     quiet();
     store.failing.add('POST /purchase-context');
@@ -461,6 +452,58 @@ describe('an add that was written stays an add', () => {
     expect(store.count('PATCH /carts/current/items/item-1')).toBe(1);
     expect(store.items).toEqual([{ id: 'item-1', quantity: 2 }]);
     expect(drawer()).not.toContain('Could not save');
+  });
+});
+
+describe('a change', () => {
+  const PATCH = 'PATCH /carts/current/items/item-1';
+
+  it('costs one cart read and one quote, however many presses', async () => {
+    await loadPage();
+    await add();
+    store.calls = [];
+    act(() => void cartStore.updateItem(cartStore.getSnapshot().cart?.lines[0]?.id ?? '', 2));
+    await press('Increase');
+    expect(store.calls.toSorted()).toEqual([CART, PATCH, QUOTE]);
+  });
+
+  it('whose cart can’t be read after it: the subtotal is empty until Try again reads', async () => {
+    quiet();
+    await loadPage();
+    await add();
+    store.own = 4500;
+    store.failing.add(CART);
+    store.calls = [];
+    await press('Increase');
+    expect(store.count(QUOTE)).toBe(1);
+    expect(text('.pgc-price')).toEqual(['$40']);
+    expect(subtotal()).toBeNull();
+    expect(text('.pgc-retry')).toEqual(['Try again']);
+    expect(checkoutButton()?.disabled).toBe(false);
+
+    await press('Try again');
+    expect(subtotal()).toBeNull();
+    store.failing.clear();
+    await press('Try again');
+    expect([text('.pgc-price'), subtotal()]).toEqual([['$45'], '$90']);
+    expect(text('.pgc-retry')).toEqual([]);
+  });
+
+  it('that failed: the line shows the store’s quantity, and checkout opens with it', async () => {
+    quiet();
+    await loadPage();
+    await add();
+    for (const key of [PATCH, CART]) store.failing.add(key);
+    await press('Increase');
+    expect(text('.pgc-line-status-failed')).toHaveLength(1);
+    expect(subtotal()).toBeNull();
+    expect(checkoutButton()?.disabled).toBe(true);
+
+    store.failing.delete(CART);
+    await press('Try again');
+    expect([text('.pgc-step-qty'), subtotal()]).toEqual([['1'], '$40']);
+    expect(text('.pgc-line-status-failed')).toHaveLength(1);
+    expect(checkoutButton()?.disabled).toBe(false);
   });
 });
 

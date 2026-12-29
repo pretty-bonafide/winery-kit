@@ -266,15 +266,20 @@ test suites) and `winery-kit/packages/store-ui` (PurchasePanel compound API);
 - **Prices are before promotions.** `unitPrice` is the store's `listPrice`, a customer's own
   price included, and `subtotal` adds the lines up. The page's price only fills the line
   it adds to until the cart answers. The store's cart is shown whole (lines, quantities,
-  prices and the quote): when the drawer opens, and once after the shopper's changes are
-  written. A read that a change overtook, or of a cart another tab has replaced, is
+  prices and the quote): when the drawer opens, and once after the shopper's changes, written
+  or failed. A read that a change overtook, or of a cart another tab has replaced, is
   dropped. While the drawer stays open it keeps what it shows. The store's cart read also answers
   `price` and `subtotal` with promotions taken off; the kit does not use them. A club
   member's price is a promotion like any other.
 - **The drawer's amounts are the checkout quote's.** `quote: { subtotal, savings }` is on
   the snapshot while a quote for its contents is there, and the drawer shows its
-  subtotal, saving and total. While a quote is pending or after it failed, the drawer
-  adds up the lines and shows no saving.
+  subtotal, saving and total. It is asked only beside a cart read. While that is pending
+  or after the quote failed, the drawer adds up the lines and shows no saving. When the
+  cart can't be read after a change, `subtotalFailed` is set and the drawer shows Try
+  again in the subtotal's place.
+- **A failed change shows what the store has**, with its message, and checkout is open
+  again once the cart was read (`lineSync[id].canCheckout`). A failed add stays beside
+  the store's cart, and that line and a refused ticket hold checkout back.
 - **A price that isn't known is never $0.** `priceStatus` is `loading` until the cart
   answers and `failed` when it didn't: the line says "The price didn't load." with Try
   again (`cartStore.retryRead()`), and the subtotal shows only when it is known. Checkout

@@ -390,7 +390,8 @@ describe('a line whose removal fails', () => {
         await takeAway(text);
         expect(container.querySelectorAll('.pgc-item')).toHaveLength(2);
         expect(messageOn(text)).toBeTruthy();
-        expect(checkoutButton()?.disabled).toBe(true);
+        // The drawer shows what the store has, so checkout is open.
+        expect(checkoutButton()?.disabled).toBe(false);
 
         await more(text);
         expect(messageOn(text)).toBeUndefined();

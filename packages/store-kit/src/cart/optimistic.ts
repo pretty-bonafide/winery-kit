@@ -267,7 +267,7 @@ export function applyUpdateItem(
 }
 
 /** The platform's line for a displayed one, if the answer has it. */
-type ServerLineOf = (lineId: string) => CartLine | undefined;
+type ServerLineOf = (line: CartLine) => CartLine | undefined;
 
 /** The cart as the platform has it: its lines, quantities and prices. A line
  * already shown keeps its place, id, title, picture and caption. */
@@ -279,7 +279,7 @@ export function takeServerCart(
 ): CartSnapshot {
   const shown = new Set<CartLine>();
   const kept = cart.lines.flatMap((line) => {
-    const serverLine = serverLineOf(line.id);
+    const serverLine = serverLineOf(line);
     if (!serverLine) return [];
     shown.add(serverLine);
     const { quantity, unitPrice, priceStatus } = serverLine;

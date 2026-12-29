@@ -59,6 +59,9 @@ export interface CartStoreState {
 export interface CartLineSyncState {
   status: 'failed';
   error?: CartErrorPayload;
+  /** The change failed, and the line shows what the platform has again: it no
+   * longer holds checkout back. */
+  canCheckout?: true;
 }
 
 interface ConfigureCartStoreOptions {
@@ -121,10 +124,11 @@ let adapterVersion = 0;
 // outbox and refuses to continue while any visible line failed to persist.
 //
 // The platform's cart is taken over in one place, `readCart`: whole (lines,
-// quantities and prices, with the quote), and only while no change is waiting,
-// under way or failed. A change overtakes a read under way, which is then
-// dropped whole; one new read follows once the changes are written. The answer
-// to an add tells only of the line it wrote.
+// quantities and prices, with the quote), whenever no change is waiting or under
+// way. A change overtakes a read under way, which is then dropped whole; one new
+// read follows once the changes are through, written or failed. A failed change
+// then shows what the platform has, and a failed add stays beside its cart. The
+// answer to an add tells only of the line it wrote.
 let checkoutWrites = 0;
 const serverLineIds = new Map<string, string>();
 const optimisticInputs = new Map<string, CartAddInput>();
@@ -148,7 +152,14 @@ const QUANTITY_WRITE_DEBOUNCE_MS = 500;
 const pendingQuantity = new Map<string, number>();
 const drainingLines = new Map<string, Promise<void>>();
 const drainTimers = new Map<string, ReturnType<typeof setTimeout>>();
-const failedLineErrors = new Map<string, CartErrorPayload>();
+/** Lines with a failed change. Each holds checkout back: a failed write until the
+ * platform's cart is shown again (a failed add is not in it), a line checkout
+ * refused until it is changed. */
+interface LineFailure {
+  error: CartErrorPayload;
+  holdsCheckout: 'until-read' | 'until-changed' | false;
+}
+const failedLines = new Map<string, LineFailure>();
 const removedLineSnapshots = new Map<string, CartLine>();
 
 // --- A page that has signed out -----------------------------------------------
@@ -167,7 +178,8 @@ const removedLineSnapshots = new Map<string, CartLine>();
 // that lands after the cart moved on is discarded (see promotion-quote.ts).
 let cartGeneration = 0;
 let quotedGeneration: number | null = null;
-let inFlightQuoteGeneration: number | null = null;
+/** The generation of the platform's cart taken over last. */
+let readGeneration = 0;
 
 const listeners = new Set<CartStoreListener>();
 
@@ -179,8 +191,9 @@ function buildLineSync(): Record<string, CartLineSyncState> {
   const visibleLineIds = new Set(state.cart?.lines.map((line) => line.id) ?? []);
   const lineSync: Record<string, CartLineSyncState> = {};
 
-  for (const [lineId, error] of failedLineErrors) {
-    if (visibleLineIds.has(lineId)) lineSync[lineId] = { status: 'failed', error };
+  for (const [lineId, { error, holdsCheckout }] of failedLines) {
+    if (!visibleLineIds.has(lineId)) continue;
+    lineSync[lineId] = { status: 'failed', error, ...(holdsCheckout ? {} : { canCheckout: true }) };
   }
 
   return lineSync;
@@ -227,10 +240,15 @@ function withLines(cart: CartSnapshot, lines: CartLine[]): CartSnapshot {
   };
 }
 
-/** The platform's line for a displayed one, in one of its answers. */
+/** The platform's line for a displayed one, in its cart. A line whose add failed
+ * is not in there, and stays as it is. */
 function serverLineIn(serverCart: CartSnapshot) {
   const byId = new Map(serverCart.lines.map((line) => [line.id, line]));
-  return (lineId: string) => byId.get(serverIdFor(lineId) ?? '');
+  return (line: CartLine) => {
+    const serverId = serverIdFor(line.id);
+    if (serverId !== null) return byId.get(serverId);
+    return optimisticInputs.has(line.id) ? line : undefined;
+  };
 }
 
 function setPriceStatus(from: CartPriceStatus, to: CartPriceStatus) {
@@ -242,20 +260,8 @@ function setPriceStatus(from: CartPriceStatus, to: CartPriceStatus) {
   setState({ cart: { ...cart, lines } });
 }
 
-/** No read brings the cart now. A price still awaited didn't load, unless a
- * change is under way (a read follows it), and the quote is asked by itself. */
-function goOnWithoutRead() {
-  if (isOutboxIdle()) setPriceStatus('loading', 'failed');
-  syncPromotions();
-}
-
 function isOutboxIdle() {
   return pendingQuantity.size === 0 && drainingLines.size === 0 && drainTimers.size === 0;
-}
-
-/** The displayed cart is the platform's: nothing is left to write. */
-function isSettled() {
-  return isOutboxIdle() && failedLineErrors.size === 0;
 }
 
 /** The displayed cart's contents changed: any quote so far is out of date, and
@@ -271,12 +277,6 @@ function editedCart({ quote: _quote, ...cart }: CartSnapshot): CartSnapshot {
   return { ...cart, promotions: withoutQuotedSavings(cart.promotions) };
 }
 
-/** Show one quote's promotions and amounts, or none. */
-function setQuote({ promotions, totals }: CartQuote) {
-  if (!state.cart) return;
-  setState({ cart: { ...state.cart, promotions, quote: totals } });
-}
-
 function canQuote() {
   return adapter.getQuote !== undefined || adapter.getPromotions !== undefined;
 }
@@ -289,7 +289,6 @@ async function readQuote(): Promise<CartQuote> {
 /** The quote, or null when it failed. Promotions are an optional nudge, not cart
  * state, so a failure shows none; the next sheet open or edit asks again. */
 async function readQuoteOrNull(): Promise<CartQuote | null> {
-  inFlightQuoteGeneration = cartGeneration;
   try {
     return await readQuote();
   } catch (error) {
@@ -302,43 +301,22 @@ function promotionDecision(quoted: number | null) {
   return decidePromotionQuote({
     canQuote: canQuote(),
     isSidebarOpen: state.isSidebarOpen,
-    lineCount: state.cart?.lines.length ?? 0,
+    lineCount: currentCart().lines.filter((line) => serverIdFor(line.id) !== null).length,
     hasPromotions: (state.cart?.promotions?.length ?? 0) > 0,
     outboxIdle: isOutboxIdle(),
-    hasFailedWrites: failedLineErrors.size > 0,
     cartGeneration,
     quotedGeneration: quoted,
-    inFlightGeneration: inFlightQuoteGeneration,
   });
 }
 
-/** Imperative shell around decidePromotionQuote: gathers the facts, then
- * quotes, clears, or does nothing. Safe to call after any state change. */
+/** Imperative shell around decidePromotionQuote: clears stale promotions, or
+ * reads the cart with its quote. Safe to call after any state change. */
 function syncPromotions() {
   if (!state.isConfigured || hasPageSignedOut()) return;
   const decision = promotionDecision(quotedGeneration);
-  if (decision === 'clear') setQuote({ promotions: [] });
-  if (decision === 'quote') void quotePromotions();
-}
-
-async function quotePromotions() {
-  const version = adapterVersion;
-  const generation = cartGeneration;
-  const quote = await readQuoteOrNull();
-
-  // configure() with a new adapter resets the quote bookkeeping itself.
-  if (version !== adapterVersion || hasPageSignedOut()) return;
-  inFlightQuoteGeneration = null;
-  if (generation !== cartGeneration) {
-    // The cart changed while this was in flight: drop the result and quote
-    // the newer cart if it is still visible.
-    syncPromotions();
-    return;
-  }
-  // A failed quote leaves this generation unquoted. No immediate re-sync, which
-  // would retry a failing quote in a loop.
-  if (quote) quotedGeneration = generation;
-  setQuote(quote ?? { promotions: [] });
+  if (decision === 'clear' && state.cart)
+    setState({ cart: { ...state.cart, promotions: [], quote: undefined } });
+  if (decision === 'quote') readCartAgain();
 }
 
 function restoreRemovedLine(lineId: string) {
@@ -360,10 +338,13 @@ function endCheckout() {
   setState({ isMutating: checkoutWrites > 0 });
 }
 
-function markLineFailed(lineId: string, error: unknown) {
+function markLineFailed(
+  lineId: string,
+  error: unknown,
+  holdsCheckout: LineFailure['holdsCheckout'] = 'until-read',
+) {
   const payload = toCartErrorPayload(error);
-  failedLineErrors.set(lineId, payload);
-  bumpCartGeneration();
+  failedLines.set(lineId, { error: payload, holdsCheckout });
   setState({ error: payload });
 }
 
@@ -378,12 +359,12 @@ function markRefusedTicketLines(error: unknown, asked: readonly CartLine[]) {
   for (const { id, quantity } of currentCart().lines) {
     const serverId = serverIdFor(id);
     if (serverId === null || !refusal.itemIds.includes(serverId)) continue;
-    if (askedQuantity.get(id) === quantity) markLineFailed(id, error);
+    if (askedQuantity.get(id) === quantity) markLineFailed(id, error, 'until-changed');
   }
 }
 
 function clearLineState(lineId: string) {
-  failedLineErrors.delete(lineId);
+  failedLines.delete(lineId);
   setState({});
 }
 
@@ -480,13 +461,13 @@ function rollBackRefusedAdd(localId: string, error: unknown) {
   if (quantityBefore <= 0) {
     optimisticInputs.delete(localId);
     serverLineIds.delete(localId);
-    failedLineErrors.delete(localId);
+    failedLines.delete(localId);
     setState({
       cart: editedCart(applyRemoveItem(cart, localId)),
       error: toCartErrorPayload(error),
     });
   } else {
-    failedLineErrors.delete(localId);
+    failedLines.delete(localId);
     setState({
       cart: editedCart(applyUpdateItem(cart, localId, quantityBefore)),
       error: toCartErrorPayload(error),
@@ -542,11 +523,11 @@ function drainLine(localId: string) {
     }
     // An add waiting on this line settles once nothing more is queued for it.
     if (!pendingQuantity.has(localId) && !drainTimers.has(localId)) {
-      const failed = failedLineErrors.get(localId);
-      if (failed) rejectPendingAdds(localId, new CartRequestError(failed));
+      const failed = failedLines.get(localId);
+      if (failed) rejectPendingAdds(localId, new CartRequestError(failed.error));
       else resolvePendingAdds(localId);
     }
-    if (!pendingQuantity.has(localId) && !failedLineErrors.has(localId)) {
+    if (!pendingQuantity.has(localId) && !failedLines.has(localId)) {
       clearLineState(localId);
     }
     readCartAgain();
@@ -572,6 +553,12 @@ function flushScheduledDrains() {
     drainTimers.delete(lineId);
     void drainLine(lineId);
   }
+}
+
+/** One read follows the last change, so the adapter's own is left out if it can. */
+function writeQuantity(serverId: string, quantity: number): Promise<unknown> {
+  if (adapter.writeQuantity) return adapter.writeQuantity(serverId, quantity);
+  return quantity <= 0 ? adapter.removeItem(serverId) : adapter.updateItem(serverId, quantity);
 }
 
 async function drainLineQueue(localId: string, version: number) {
@@ -621,10 +608,7 @@ async function drainLineQueue(localId: string, version: number) {
       }
 
       try {
-        await (target <= 0
-          ? adapter.removeItem(serverId)
-          : adapter.updateItem(serverId, target)
-        ).catch((error: unknown) => {
+        await writeQuantity(serverId, target).catch((error: unknown) => {
           // Stored, and only not read.
           if (!(error instanceof CartUnreadError)) throw error;
         });
@@ -657,7 +641,7 @@ async function waitForWritableCart() {
     await Promise.allSettled([...drainingLines.values()]);
   }
 
-  if (failedLineErrors.size > 0) {
+  if ([...failedLines.values()].some((failure) => failure.holdsCheckout)) {
     throw blockedCheckoutError();
   }
 }
@@ -673,12 +657,11 @@ function forgetPendingWork(error: CartRequestError) {
   for (const timeout of drainTimers.values()) globalThis.clearTimeout(timeout);
   drainTimers.clear();
   drainingLines.clear();
-  failedLineErrors.clear();
+  failedLines.clear();
   removedLineSnapshots.clear();
   for (const lineId of [...pendingAdds.keys()]) rejectPendingAdds(lineId, error);
   quotedGeneration = null;
-  inFlightQuoteGeneration = null;
-  bumpCartGeneration();
+  refreshPromise = null;
 }
 
 /** A read whose failure the state already says. */
@@ -692,11 +675,8 @@ async function readCart(version: number): Promise<CartSnapshot> {
   const isFirst = state.cart === null;
   if (isFirst) setState({ error: null, isLoading: true });
 
-  // The quote is asked beside the cart and shown with it. A line that has no
-  // price yet doesn't wait for it: the quote then follows (`syncPromotions`).
-  const isPriceMissing = currentCart().lines.some((line) => line.priceStatus);
-  const quoteRead =
-    !isPriceMissing && promotionDecision(null) === 'quote' ? readQuoteOrNull() : undefined;
+  // The quote is asked beside the cart and shown with it, or not at all.
+  const quoteRead = promotionDecision(null) === 'quote' ? readQuoteOrNull() : undefined;
   const [answer, quote] = await Promise.all([
     adapter.getCart().then(
       (serverCart) => ({ serverCart }),
@@ -706,13 +686,9 @@ async function readCart(version: number): Promise<CartSnapshot> {
   ]);
 
   if (hasPageSignedOut() || version !== adapterVersion) return currentCart();
-  if (quoteRead) inFlightQuoteGeneration = null;
   // Overtaken by a change, which is followed by a read of its own.
   if (generation !== cartGeneration) {
-    if (!refreshPromise) {
-      setState({ isLoading: false });
-      goOnWithoutRead();
-    }
+    if (!refreshPromise) setState({ isLoading: false });
     return currentCart();
   }
   // Another tab changed the page's cart: read that one.
@@ -726,22 +702,38 @@ async function readCart(version: number): Promise<CartSnapshot> {
       throw answer.error;
     }
     console.error('[storefront] cart read failed', answer.error);
-    goOnWithoutRead();
+    setPriceStatus('loading', 'failed');
+    // What a change made of the amounts isn't known.
+    if (readGeneration !== cartGeneration)
+      setState({ cart: { ...currentCart(), subtotalFailed: true } });
     return currentCart();
   }
 
   const { serverCart } = answer;
   bumpCartGeneration();
   const before = currentCart();
-  const cart = takeServerCart(editedCart(before), serverCart, serverLineIn(serverCart));
-  // The same wine added again is a new line, so its old id is forgotten.
-  for (const { id } of before.lines)
-    if (!cart.lines.some((line) => line.id === id)) serverLineIds.delete(id);
+  const cart = {
+    ...takeServerCart(editedCart(before), serverCart, serverLineIn(serverCart)),
+    subtotalFailed: undefined,
+  };
+  // The same wine added again is a new line, so what was kept for it is forgotten.
+  for (const { id } of before.lines) {
+    if (cart.lines.some((line) => line.id === id)) continue;
+    serverLineIds.delete(id);
+    failedLines.delete(id);
+  }
+  for (const [id, failure] of failedLines)
+    if (failure.holdsCheckout === 'until-read' && serverIdFor(id) !== null)
+      failedLines.set(id, { ...failure, holdsCheckout: false });
   if (quote) quotedGeneration = cartGeneration;
+  readGeneration = cartGeneration;
   setState({
     cart: quoteRead ? { ...cart, promotions: quote?.promotions ?? [], quote: quote?.totals } : cart,
     isLoading: false,
   });
+  // Only a line whose add failed still waits for a price.
+  setPriceStatus('loading', 'failed');
+  // The sheet opened, or the first line came, while this read ran without a quote.
   if (!quoteRead) syncPromotions();
   return currentCart();
 }
@@ -768,6 +760,7 @@ export const cartStore = {
     }
     if ('initialCart' in options) {
       bumpCartGeneration();
+      readGeneration = cartGeneration;
       setState({ cart: options.initialCart ?? null });
     }
     syncPromotions();
@@ -791,17 +784,14 @@ export const cartStore = {
   },
 
   /** Reads the cart from the server and shows it, with its quote when the sheet
-   * is open. While a change waits, is under way or failed it reads nothing: the
-   * cart is read once the changes are written. Rejects only when there was no
-   * cart to show yet; a later read that fails changes nothing. */
+   * is open. While a change waits or is under way it reads nothing: the cart is
+   * read once the changes are through. Rejects only when there was no cart to
+   * show yet; a later read that fails changes nothing. */
   async refresh() {
     if (!state.isConfigured) return currentCart();
     if (hasPageSignedOut()) return currentCart();
     if (refreshPromise) return refreshPromise;
-    if (!isSettled()) {
-      goOnWithoutRead();
-      return currentCart();
-    }
+    if (!isOutboxIdle()) return currentCart();
 
     const read = readCart(adapterVersion).finally(() => {
       if (refreshPromise === read) refreshPromise = null;
@@ -860,7 +850,7 @@ export const cartStore = {
     if (quantity <= 0) return cartStore.removeItem(lineId);
     const fixed = currentCart().lines.find((line) => line.id === lineId)?.quantityFixed === true;
     if (fixed) return Promise.reject(quantityFixedError());
-    failedLineErrors.delete(lineId);
+    failedLines.delete(lineId);
     bumpCartGeneration();
     setState({ cart: editedCart(applyUpdateItem(currentCart(), lineId, quantity)), error: null });
     pendingQuantity.set(lineId, quantity);
@@ -874,7 +864,7 @@ export const cartStore = {
     if (!state.isConfigured) return Promise.reject(cartNotReadyError());
     const line = currentCart().lines.find((cartLine) => cartLine.id === lineId);
     if (line) removedLineSnapshots.set(lineId, line);
-    failedLineErrors.delete(lineId);
+    failedLines.delete(lineId);
     bumpCartGeneration();
     setState({ cart: editedCart(applyRemoveItem(currentCart(), lineId)), error: null });
     // Queue a server delete; for a not-yet-acknowledged line it fires once the

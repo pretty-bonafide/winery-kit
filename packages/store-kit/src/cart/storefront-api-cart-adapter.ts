@@ -349,6 +349,26 @@ export function createStorefrontApiCartAdapter(
     return readWrittenCart(await readAddedLineId(added));
   }
 
+  /** `null` removes the line. */
+  async function writeLine(lineId: string, quantity: number | null) {
+    const cartToken = await requireCartToken();
+    const response = await request(`/carts/current/items/${encodeURIComponent(lineId)}`, {
+      cartToken,
+      ...(quantity === null ? { method: 'DELETE' } : { body: { quantity }, method: 'PATCH' }),
+    });
+    try {
+      await parseOkResponse(
+        response,
+        quantity === null ? 'cart_request_failed' : 'invalid_quantity',
+      );
+    } catch (error) {
+      // The line ids belonged to the dead token's cart — nothing to mutate.
+      // Reset and let the next read report the now-empty cart.
+      if (!isCartTokenRejection(error)) throw error;
+      resetRejectedCartToken(quantity === null ? 'item removal' : 'item update', cartToken);
+    }
+  }
+
   async function updateItem(lineId: string, quantity: number) {
     if (!Number.isInteger(quantity) || quantity < 0) {
       throw new CartRequestError({
@@ -356,36 +376,12 @@ export function createStorefrontApiCartAdapter(
         message: 'Quantity must be 0 or greater.',
       });
     }
-
-    const cartToken = await requireCartToken();
-    const response = await request(`/carts/current/items/${encodeURIComponent(lineId)}`, {
-      body: { quantity },
-      cartToken,
-      method: 'PATCH',
-    });
-    try {
-      await parseOkResponse(response, 'invalid_quantity');
-    } catch (error) {
-      // The line ids belonged to the dead token's cart — nothing to mutate.
-      // Reset and let getCart() report the now-empty cart.
-      if (!isCartTokenRejection(error)) throw error;
-      resetRejectedCartToken('item update', cartToken);
-    }
+    await writeLine(lineId, quantity);
     return readWrittenCart();
   }
 
   async function removeItem(lineId: string) {
-    const cartToken = await requireCartToken();
-    const response = await request(`/carts/current/items/${encodeURIComponent(lineId)}`, {
-      cartToken,
-      method: 'DELETE',
-    });
-    try {
-      await parseOkResponse(response, 'cart_request_failed');
-    } catch (error) {
-      if (!isCartTokenRejection(error)) throw error;
-      resetRejectedCartToken('item removal', cartToken);
-    }
+    await writeLine(lineId, null);
     return readWrittenCart();
   }
 
@@ -459,6 +455,7 @@ export function createStorefrontApiCartAdapter(
     addItem: honoursSignOut(addItem),
     updateItem: honoursSignOut(updateItem),
     removeItem: honoursSignOut(removeItem),
+    writeQuantity: honoursSignOut((lineId, quantity) => writeLine(lineId, quantity || null)),
     createCheckout: honoursSignOut(createCheckout),
     getSavedCart: honoursSignOut(getSavedCart),
   };

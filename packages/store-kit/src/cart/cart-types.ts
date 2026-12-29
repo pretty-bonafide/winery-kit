@@ -212,6 +212,9 @@ export interface CartSnapshot {
   /** The checkout quote's own amounts for these contents. Absent until quoted,
    * after a failed quote, and from the moment the cart changes. */
   quote?: CartQuoteTotals;
+  /** The cart couldn't be read after a change: `subtotal` isn't known until
+   * `cartStore.retryRead()` or another read brings it. */
+  subtotalFailed?: boolean;
   updatedAt: string;
 }
 
@@ -291,6 +294,8 @@ export interface CartLineView {
    * failed states for actionable recovery; host apps may pass pending when they
    * intentionally want to surface background persistence. */
   syncStatus?: 'pending' | 'failed';
+  /** With `failed`: the line shows what the store has, so checkout stays open. */
+  canCheckout?: boolean;
   syncMessage?: string;
 }
 
@@ -427,9 +432,7 @@ export interface CartAdapter {
   getCart(signal?: AbortSignal): Promise<CartSnapshot>;
   /** Order-level promotions for the current cart, fetched on demand (only
    * while the cart sheet is open and the cart has lines). Optional: an adapter
-   * without it may still carry `promotions` on the snapshots it returns; the
-   * store shows those from a write response by name and nudge, with no
-   * `savings`, since only a quote is priced for the displayed contents. */
+   * without it may still carry `promotions` on the cart `getCart` returns. */
   getPromotions?(signal?: AbortSignal): Promise<CartPromotionView[]>;
   /** The same quote with its amounts. The store reads this one when an adapter
    * has both. */
@@ -439,6 +442,10 @@ export interface CartAdapter {
   addItem(input: CartAddInput): Promise<CartAddResult>;
   updateItem(lineId: string, quantity: number): Promise<CartSnapshot>;
   removeItem(lineId: string): Promise<CartSnapshot>;
+  /** Writes a quantity (0 removes the line) without reading the cart. The store
+   * uses it instead of `updateItem` and `removeItem`, and reads the cart once
+   * after the last change. */
+  writeQuantity?(lineId: string, quantity: number): Promise<void>;
   createCheckout(input?: CreateCheckoutInput): Promise<{ url: string }>;
   /** The customer's saved cart; `null` when there is nothing to show. */
   getSavedCart?(): Promise<SavedCart | null>;

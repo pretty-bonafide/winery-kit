@@ -11,10 +11,8 @@ const READY: PromotionQuoteFacts = {
   lineCount: 2,
   hasPromotions: false,
   outboxIdle: true,
-  hasFailedWrites: false,
   cartGeneration: 3,
   quotedGeneration: null,
-  inFlightGeneration: null,
 };
 
 describe('decidePromotionQuote', () => {
@@ -53,20 +51,8 @@ describe('decidePromotionQuote', () => {
     expect(decidePromotionQuote({ ...READY, outboxIdle: false })).toBe('skip');
   });
 
-  it('never quotes while a write has failed, and clears promotions it still shows', () => {
-    expect(decidePromotionQuote({ ...READY, hasFailedWrites: true })).toBe('skip');
-    expect(decidePromotionQuote({ ...READY, hasFailedWrites: true, hasPromotions: true })).toBe(
-      'clear',
-    );
-  });
-
   it('skips when the displayed promotions already match this cart', () => {
     expect(decidePromotionQuote({ ...READY, quotedGeneration: 3 })).toBe('skip');
-  });
-
-  it('allows one quote in flight at a time', () => {
-    expect(decidePromotionQuote({ ...READY, inFlightGeneration: 3 })).toBe('skip');
-    expect(decidePromotionQuote({ ...READY, inFlightGeneration: 2 })).toBe('skip');
   });
 });
 

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { CartSidebarView } from '../src/react/CartSidebar';
-import type { CartLineView, CartPromotionView, CartQuoteTotals, SavedCart } from '../src/cart/cart-types';
+import type { CartLineView, CartPromotionView, SavedCart } from '../src/cart/cart-types';
 import {
   exampleCartSidebarThemes,
   type ExampleCartThemeName,
@@ -181,7 +181,7 @@ interface DemoArgs {
   savedCart?: SavedCart;
   loading?: boolean;
   failed?: boolean;
-  quote?: CartQuoteTotals;
+  subtotalFailed?: boolean;
   mutating?: boolean;
   errorMessage?: string | null;
   initialLines: CartLineView[];
@@ -270,9 +270,11 @@ const failedLine: CartLineView = { ...unpriced, priceStatus: 'failed' };
 // Just added, on a page that doesn't know the price: until the cart answers.
 export const PriceWaiting: Story = { args: { initialLines: [cabernet, waitingLine] } };
 export const PriceFailed: Story = { args: { initialLines: [cabernet, failedLine] } };
-// The checkout quote still answered, so the subtotal is known.
-export const PriceFailedSubtotalKnown: Story = {
-  args: { initialLines: [cabernet, failedLine], quote: { subtotal: 17300, savings: 0 } },
+// The cart couldn't be read after a change: the lines keep their prices.
+export const SubtotalFailed: Story = { args: { subtotalFailed: true } };
+// The store refused a change of quantity, and the line shows what the store has.
+export const ChangeFailed: Story = {
+  args: { initialLines: [{ ...cabernet, syncStatus: 'failed', canCheckout: true }, chardonnay] },
 };
 export const CartFailed: Story = { args: { initialLines: [], failed: true } };
 export const ErrorState: Story = { args: { errorMessage: 'We couldn’t update your cart. Please try again.' } };
