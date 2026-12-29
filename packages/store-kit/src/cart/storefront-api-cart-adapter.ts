@@ -407,8 +407,8 @@ export function createStorefrontApiCartAdapter(
     if (!response.ok) return null;
     const saved = storefrontSavedCartSchema.safeParse(await readJsonBody(response));
     if (!saved.success) return null;
-    // The API address may be relative to the page.
-    const storeUrl = new URL(baseUrl, globalThis.location?.href);
+    // The API address may be relative, as in the page's own requests.
+    const storeUrl = new URL(baseUrl, globalThis.document?.baseURI);
     return { itemCount: saved.data.itemCount, url: new URL('/cart', storeUrl).href };
   }
 

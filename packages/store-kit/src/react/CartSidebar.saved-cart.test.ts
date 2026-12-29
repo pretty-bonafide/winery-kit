@@ -272,22 +272,43 @@ describe('CartSidebar: items in the customer’s own cart on the store', () => {
     expect(document.querySelector<HTMLAnchorElement>('.pgc-saved a')?.href).toBe(expected());
   });
 
-  it('arrives in a status region that was there before, and the focus stays', async () => {
+  it('resolves a relative API address against the page’s <base>, as fetch does', async () => {
+    const base = document.createElement('base');
+    base.href = 'https://store.example.com/shop/';
+    document.head.append(base);
+    openStore('/api/public/v1');
+    await page(ADA);
+    await open();
+    const href = document.querySelector<HTMLAnchorElement>('.pgc-saved a')?.href;
+    base.remove();
+    expect(href).toBe('https://store.example.com/cart');
+  });
+
+  it('is announced in a hidden status region there from the opening; the focus stays', async () => {
     const late = held();
     answer = late.answer;
     await page(ADA);
     act(() => cartStore.openSidebar());
-    const region = document.querySelector('.pgc-saved');
+    const status = document.querySelector('[role="status"]');
     const focused = document.activeElement;
-    expect(region?.getAttribute('role')).toBe('status');
-    expect(region?.childNodes).toHaveLength(0);
+    expect(status?.textContent).toBe('');
+    expect(status?.closest('.pgc-body')).toBeNull();
     expect(focused?.getAttribute('aria-label')).toBe('Close cart');
 
     await settle();
     late.give(2);
     await settle();
-    expect(document.querySelector('.pgc-saved')).toBe(region);
-    expect(region?.textContent).toContain('2 items');
+    expect(document.querySelector('[role="status"]')).toBe(status);
+    expect(status?.textContent).toBe('You have 2 items saved in a separate cart.');
     expect(document.activeElement).toBe(focused);
+  });
+
+  it('keeps the empty drawer’s markup that sites style', async () => {
+    await page(ADA, { browseHref: '/wines' });
+    await open();
+    expect(line()).toContain('2 items');
+    expect(document.querySelector('.pgc-body > .pgc-empty > .pgc-saved')).not.toBeNull();
+    expect(document.querySelector('.pgc-empty-title + .pgc-empty-link')).not.toBeNull();
+    expect(document.querySelector('.pgc-body')?.className).toBe('pgc-body');
   });
 });
