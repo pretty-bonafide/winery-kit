@@ -595,11 +595,13 @@ export function CartSidebarView({
   const panelRef = useRef<HTMLElement>(null);
   const titleId = useId();
 
-  const purchaseCount = lines.reduce((sum, v) => sum + v.purchaseQty, 0);
+  // A line whose add failed is not in the cart.
+  const added = lines.filter((line) => !line.notAdded);
+  const purchaseCount = added.reduce((sum, v) => sum + v.purchaseQty, 0);
   const purchaseSubtotal =
-    quote?.subtotal ?? lines.reduce((sum, v) => sum + v.unitPrice * v.purchaseQty, 0);
+    quote?.subtotal ?? added.reduce((sum, v) => sum + v.unitPrice * v.purchaseQty, 0);
   // An amount that isn't known is left out, never $0.
-  const isPriceMissing = lines.some((line) => line.priceStatus);
+  const isPriceMissing = added.some((line) => line.priceStatus);
   const isSubtotalUnknown = failed || loading || subtotalFailed || isPriceMissing;
   // One Try again: beside a price that is missing, or else in the subtotal's place.
   const hasPriceRetry = lines.some((line) => line.priceStatus && line.syncStatus !== 'failed');
@@ -893,6 +895,7 @@ export function CartSidebar({
           ...view,
           syncStatus: sync.status,
           canCheckout: sync.canCheckout,
+          notAdded: sync.notAdded,
           syncMessage: sync.error && errorText(sync.error, ticketCopy),
         };
       }),

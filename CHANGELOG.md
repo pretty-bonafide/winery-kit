@@ -39,12 +39,15 @@ first part).
 - **notice:** a change of quantity or a removal that failed shows what the store has, with
   its message, and checkout is open again. Before, the line kept the refused quantity and
   held checkout back. A failed add and a refused ticket still do.
+- **notice:** a wine whose add failed stays in the drawer with its message, but counts in
+  neither the subtotal nor the number of items. Before, it did.
 - **notice:** a cart or a quote that doesn't answer within 10 seconds didn't load.
 - **must**, for a drawer of your own: check `line.priceStatus` before showing
   `line.unitPrice`, and offer `cartStore.retryRead()`. `CartSidebar` does this for any
   `mapLine`. The same goes for `cart.subtotalFailed` and `cart.subtotal`.
 - **may**, for a drawer of your own: leave checkout open for a line whose
-  `lineSync[id].canCheckout` is set.
+  `lineSync[id].canCheckout` is set, and leave a line with `lineSync[id].notAdded` out of
+  a total you add up yourself (`cart.subtotal` and `cart.itemCount` already do).
 - **may**, for a cart adapter of your own: `writeQuantity(lineId, quantity)` writes without
   reading the cart, which saves a request. `updateItem` and `removeItem` work as before.
 - **may:** reword the new sentences with `priceFailedMessage`, `cartFailedMessage` and

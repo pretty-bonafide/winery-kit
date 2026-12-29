@@ -436,6 +436,29 @@ describe('a price that isn’t known', () => {
   });
 });
 
+describe('an add that was refused', () => {
+  it('stays in the drawer, and counts only once it is in the cart', async () => {
+    quiet();
+    store.failing.add(ADD);
+    await loadPage();
+    await add();
+    const counted = () => cartStore.getSnapshot().persistedItemCount;
+    expect([text('.pgc-line-status-failed').length, text('.pgc-step-qty')]).toEqual([1, ['1']]);
+    expect([subtotal(), counted()]).toEqual(['$0', 0]);
+
+    store.failing.clear();
+    await press('Increase');
+    expect([text('.pgc-price'), subtotal(), counted()]).toEqual([['$40'], '$80', 2]);
+
+    // A refused change is a line of the cart: it counts, also before the next read.
+    for (const key of ['PATCH /carts/current/items/item-1', CART]) store.failing.add(key);
+    await press('Increase');
+    const { cart, lineSync } = cartStore.getSnapshot();
+    expect(Object.values(lineSync)).toMatchObject([{ status: 'failed' }]);
+    expect(cart?.itemCount).toBe(3);
+  });
+});
+
 describe('an add that was written stays an add', () => {
   it('keeps the line, its price and its id when the read after it fails', async () => {
     quiet();

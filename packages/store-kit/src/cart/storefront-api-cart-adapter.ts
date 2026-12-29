@@ -351,6 +351,12 @@ export function createStorefrontApiCartAdapter(
 
   /** `null` removes the line. */
   async function writeLine(lineId: string, quantity: number | null) {
+    if (quantity !== null && (!Number.isInteger(quantity) || quantity < 0)) {
+      throw new CartRequestError({
+        code: 'invalid_quantity',
+        message: 'Quantity must be 0 or greater.',
+      });
+    }
     const cartToken = await requireCartToken();
     const response = await request(`/carts/current/items/${encodeURIComponent(lineId)}`, {
       cartToken,
@@ -370,12 +376,6 @@ export function createStorefrontApiCartAdapter(
   }
 
   async function updateItem(lineId: string, quantity: number) {
-    if (!Number.isInteger(quantity) || quantity < 0) {
-      throw new CartRequestError({
-        code: 'invalid_quantity',
-        message: 'Quantity must be 0 or greater.',
-      });
-    }
     await writeLine(lineId, quantity);
     return readWrittenCart();
   }
@@ -455,7 +455,9 @@ export function createStorefrontApiCartAdapter(
     addItem: honoursSignOut(addItem),
     updateItem: honoursSignOut(updateItem),
     removeItem: honoursSignOut(removeItem),
-    writeQuantity: honoursSignOut((lineId, quantity) => writeLine(lineId, quantity || null)),
+    writeQuantity: honoursSignOut((lineId, quantity) =>
+      writeLine(lineId, quantity === 0 ? null : quantity),
+    ),
     createCheckout: honoursSignOut(createCheckout),
     getSavedCart: honoursSignOut(getSavedCart),
   };

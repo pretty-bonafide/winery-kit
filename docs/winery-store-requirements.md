@@ -279,7 +279,8 @@ test suites) and `winery-kit/packages/store-ui` (PurchasePanel compound API);
   again in the subtotal's place.
 - **A failed change shows what the store has**, with its message, and checkout is open
   again once the cart was read (`lineSync[id].canCheckout`). A failed add stays beside
-  the store's cart, and that line and a refused ticket hold checkout back.
+  the store's cart but counts in no total (`lineSync[id].notAdded`), and that line and a
+  refused ticket hold checkout back.
 - **A price that isn't known is never $0.** `priceStatus` is `loading` until the cart
   answers and `failed` when it didn't: the line says "The price didn't load." with Try
   again (`cartStore.retryRead()`), and the subtotal shows only when it is known. Checkout

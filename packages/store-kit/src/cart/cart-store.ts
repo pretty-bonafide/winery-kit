@@ -30,6 +30,7 @@ import {
   sameCartLine,
   sameCartLineForAdd,
   takeServerCart,
+  totalsOf,
 } from './optimistic.js';
 import { decidePromotionQuote, withoutQuotedSavings } from './promotion-quote.js';
 import { restCartAdapter } from './rest-cart-client.js';
@@ -62,6 +63,9 @@ export interface CartLineSyncState {
   /** The change failed, and the line shows what the platform has again: it no
    * longer holds checkout back. */
   canCheckout?: true;
+  /** The add failed: the line isn't in the platform's cart, so it counts in
+   * neither the cart's subtotal nor its number of items. */
+  notAdded?: true;
 }
 
 interface ConfigureCartStoreOptions {
@@ -193,18 +197,32 @@ function buildLineSync(): Record<string, CartLineSyncState> {
 
   for (const [lineId, { error, holdsCheckout }] of failedLines) {
     if (!visibleLineIds.has(lineId)) continue;
-    lineSync[lineId] = { status: 'failed', error, ...(holdsCheckout ? {} : { canCheckout: true }) };
+    lineSync[lineId] = {
+      status: 'failed',
+      error,
+      ...(holdsCheckout ? {} : { canCheckout: true }),
+      ...(serverIdFor(lineId) === null && optimisticInputs.has(lineId) ? { notAdded: true } : {}),
+    };
   }
 
   return lineSync;
 }
 
+/** The cart with the totals of what is in it: a line whose add failed is not. */
+function withoutFailedAdds(cart: CartSnapshot | null, lineSync: CartStoreState['lineSync']) {
+  if (!cart?.lines.some((line) => lineSync[line.id]?.notAdded)) return cart;
+  return { ...cart, ...totalsOf(cart.lines.filter((line) => !lineSync[line.id]?.notAdded)) };
+}
+
 function setState(nextState: Partial<CartStoreState>) {
   state = { ...state, ...nextState };
-  state = { ...state, lineSync: buildLineSync() };
+  const lineSync = buildLineSync();
+  const cart = withoutFailedAdds(state.cart, lineSync);
+  const isCartNew = 'cart' in nextState || cart !== state.cart;
+  state = { ...state, cart, lineSync };
   // Mirror the live count to localStorage whenever the cart changes, so the next
   // cold load can show it immediately (see persistedItemCount).
-  if ('cart' in nextState) {
+  if (isCartNew) {
     const persistedItemCount = state.cart?.itemCount ?? null;
     state = { ...state, persistedItemCount };
     persistItemCount(persistedItemCount);
@@ -234,8 +252,7 @@ function withLines(cart: CartSnapshot, lines: CartLine[]): CartSnapshot {
   return {
     ...cart,
     lines: active,
-    itemCount: active.reduce((total, line) => total + line.quantity, 0),
-    subtotal: active.reduce((total, line) => total + line.quantity * line.unitPrice, 0),
+    ...totalsOf(active),
     updatedAt: new Date().toISOString(),
   };
 }

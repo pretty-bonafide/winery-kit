@@ -296,6 +296,8 @@ export interface CartLineView {
   syncStatus?: 'pending' | 'failed';
   /** With `failed`: the line shows what the store has, so checkout stays open. */
   canCheckout?: boolean;
+  /** The add failed (`CartLineSyncState.notAdded`): the subtotal leaves it out. */
+  notAdded?: boolean;
   syncMessage?: string;
 }
 

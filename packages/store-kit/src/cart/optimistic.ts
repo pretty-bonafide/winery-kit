@@ -126,6 +126,13 @@ function normalizeQuantity(quantity: number, fallback: number): number {
   return Number.isFinite(quantity) ? Math.max(0, Math.floor(quantity)) : fallback;
 }
 
+export function totalsOf(lines: readonly CartLine[]) {
+  return {
+    itemCount: lines.reduce((total, line) => total + line.quantity, 0),
+    subtotal: lines.reduce((total, line) => total + line.quantity * line.unitPrice, 0),
+  };
+}
+
 /** Active lines (quantity > 0) and the totals derived from them. Wishlist /
  * discount enrichment is presentation-only and lives in the view-model, so the
  * snapshot subtotal stays a plain charged sum here. */
@@ -134,8 +141,7 @@ function withTotals(cart: CartSnapshot, lines: CartLine[], now: () => string): C
   return {
     ...cart,
     lines: active,
-    itemCount: active.reduce((total, line) => total + line.quantity, 0),
-    subtotal: active.reduce((total, line) => total + line.quantity * line.unitPrice, 0),
+    ...totalsOf(active),
     updatedAt: now(),
   };
 }
