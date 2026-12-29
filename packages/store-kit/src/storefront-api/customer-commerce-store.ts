@@ -138,6 +138,7 @@ export const customerCommerceStore = {
         return version === loadVersion ? nextState : state;
       })
       .catch((error) => {
+        if (hasPageSignedOut()) return state;
         const message =
           error instanceof Error ? error.message : 'Customer commerce request failed.';
         if (version === loadVersion) setState({ error: message, isLoading: false });

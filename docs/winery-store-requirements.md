@@ -397,10 +397,11 @@ nowhere else: a page on a preview host on another domain, a `*.workers.dev` fall
   `{ status: 'anonymous' }` or `{ status: 'authenticated', customer: { id, firstName?, email? } }`.
   The kit reads it once per page load and every consumer shares the answer: every purchase
   panel given no `session` (both lenses) and any account link the site renders with
-  `useCustomerSession()`. The status is `pending` until the read ends, then
-  `authenticated` or `anonymous` as the store answered, or `unknown` when the read failed,
-  was answered with an error, or had not answered within 6 s
-  (`CUSTOMER_SESSION_DEADLINE_MS`). `unknown` is logged, renders as signed out, and causes
+  `useCustomerSession()`. Two cases read again: another tab signs out while the read runs,
+  and the Back button brings back a page that shows a customer. The status is `pending`
+  until the read ends, then `authenticated` or `anonymous` as the store answered, or
+  `unknown` when the read failed, was answered with an error, or had not answered within
+  6 s (`CUSTOMER_SESSION_DEADLINE_MS`). `unknown` is logged, renders as signed out, and causes
   nothing else. `customer` is for display only (an account greeting), never an
   authorization fact: the platform decides every request itself. Against today's platform,
   which can answer `401 { error: 'token_expired' }`, the read calls `POST {API}/auth/refresh`
