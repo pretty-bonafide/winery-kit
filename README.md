@@ -575,6 +575,46 @@ const action = usePurchaseAction({
 });
 ```
 
+**A card's price** comes from `useCustomerPrice`, so that a customer with a price of
+their own sees it in the list too:
+
+```tsx
+const variationIds = product?.variations.map((variation) => variation.id);
+const price = useCustomerPrice({ storefrontApi, variationIds });
+const action = usePurchaseAction({
+  input: plan.kind === 'add' ? plan.input : null,
+  viewedProduct: plan.viewedProduct,
+  customerPrice: price, // the drawer opens with the price the card shows
+});
+
+<CustomerPrice price={price} classes={classes}>
+  {/* the site's own price, for visitors and for wineries without custom prices */}
+  $48
+</CustomerPrice>
+```
+
+`price.shown` is `undefined` where the site's own price stands. Otherwise its `kind` is
+`loading`, `failed`, `retail` or `own`, and `price` ("$40", or "from $40" for sizes at
+different prices) and `retailNote` ("Retail price $48") are the texts. No card shows an
+amount before the page's one session read has answered. For a visitor, or a winery
+without custom prices, nothing more is asked. For a customer the sizes named within 50 ms
+go out in one request, each size once per page, and the whole wait is six seconds at most.
+Name every size the card stands for: with one of them unknown, the lowest price is too, and
+the card says "The price didn't load." Leave `variationIds` undefined while the product
+isn't read, never `[]`. When the product read itself failed, Try again
+has to read the product too: wrap `price.retry` for that. A price in the page's built HTML shows before any script runs: leave
+it out.
+
+`price.retry()` asks again for every price on the page that didn't load. For one message
+above the list instead of one on each card:
+
+```tsx
+const { somePricesFailed, retry } = useCustomerPrice({ storefrontApi, variationIds: [] });
+```
+
+and `hideRetry` on each `CustomerPrice`. Keep `CustomerPrice` outside the card's link: it
+can hold a button.
+
 **`buildStorefrontCartProduct` and `resolveCartProduct`** return the same add as
 before for a product, the captioned add for a fixed bundle, and no `cartProduct`
 (null) for a gift card, a configured bundle or a product not sold here, so an

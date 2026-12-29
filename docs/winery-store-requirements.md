@@ -485,7 +485,7 @@ nowhere else: a page on a preview host on another domain, a `*.workers.dev` fall
   customer signs out on the store's own pages is not told.
 - **The customer's own prices** (`customPricesEnabled: true` in the session answer, which is
   the winery's switch; without it none of this applies). The page hides them, in the
-  purchase panel and the kit's drawer, the moment it is left or its tab is hidden, so the
+  purchase panel, the list cards and the kit's drawer, the moment it is left or its tab is hidden, so the
   browser keeps a page without them. When it comes back, one session read decides within
   6 s: the same customer, and they return; another or none, or a
   changed switch, and the page reloads; no answer,
@@ -494,6 +494,10 @@ nowhere else: a page on a preview host on another domain, a `*.workers.dev` fall
   customer signs out in another tab, on the store's own pages, learns nothing until it is
   hidden and shown again. A drawer of the site's own over `useCartStore` hides nothing;
   `useCartSidebar` does.
+- **Prices on list cards.** `useCustomerPrice` reads them with `POST /pricing/base`
+  (credentialed, at most 500 sizes in a request), only for a signed-in customer of a winery
+  with custom prices. An answer with `signedIn: false` is not used. A size that is missing
+  from a good answer didn't load; it is never shown at retail.
 - **A page that has signed out sends nothing further and holds nothing of the customer until
   it reloads.** The displayed cart is empty, the purchase panels and the product cards' read
   drop the customer's prices, availability and memberships, and a panel shows a signed-out
@@ -671,6 +675,7 @@ GET    /carts/saved                  items in the signed-in customer's own cart 
                                      (credentialed; `X-Cart-Token` when there is one) → { itemCount }
 POST   /checkout/session             start checkout { attribution? } → { checkoutUrl, sessionId }
 GET    /products/:slug               product + variations + prices
+POST   /pricing/base                 prices before promotions, for list cards (credentialed)
 POST   /purchase-context             pricing + customer availability + memberships (credentialed PDP read)
 POST   /pricing/preview              promotion-evaluated customer pricing (credentialed)
 POST   /availability/customer        per-variation availability status + limits (credentialed)

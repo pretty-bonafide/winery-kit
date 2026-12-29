@@ -49,7 +49,7 @@ import {
   resolveCartProduct,
   resolveVariationForOptionValue,
 } from '../pdp/purchase-panel-state.js';
-import { type PriceRead, shownPrice } from '../pdp/shown-price.js';
+import { shownPrice } from '../pdp/shown-price.js';
 import { answerForCustomer } from '../storefront-api/answer-for-customer.js';
 import { createStorefrontAuthClient } from '../storefront-api/auth.js';
 import type { StorefrontApiConfig } from '../storefront-api/config.js';
@@ -61,14 +61,12 @@ import type {
   VariationPricing,
 } from '../storefront-api/customer-context.js';
 import { createCustomerContextClient } from '../storefront-api/customer-context.js';
-import {
-  type CustomerSessionState,
-  customerSessionStore,
-} from '../storefront-api/customer-session-store.js';
+import { customerSessionStore } from '../storefront-api/customer-session-store.js';
 import { hasPageSignedOut, onPageSignedOut } from '../storefront-api/page-sign-out.js';
 import type { StorefrontProductVariation, StorefrontPurchase } from '../storefront-api/products.js';
 import { fetchStorefrontProductBySlug } from '../storefront-api/products.js';
 import { notePanelHasSiteSession } from './legacy-session-warning.js';
+import { priceReadOf } from './price-read.js';
 import { panelProductView } from './product-view.js';
 import { useCartStore } from './use-cart-store.js';
 import { useCustomerSession } from './use-customer-session.js';
@@ -255,20 +253,6 @@ function readCustomerContext(
       }
       apply(context);
     });
-}
-
-/** What a panel on the shared session knows of the price. `undefined`: this
- * visitor has no price of their own to wait for, and sees what they always did. */
-function priceReadOf(
-  { status, customPrices }: CustomerSessionState,
-  pricing: VariationPricing[] | null,
-  hasFailed: boolean,
-): PriceRead | undefined {
-  if (status === 'pending' || customPrices === 'away' || customPrices === 'checking')
-    return 'loading';
-  if (status === 'unknown' || customPrices === 'failed') return 'failed';
-  if (!customPrices) return undefined;
-  return pricing ?? (hasFailed ? 'failed' : 'loading');
 }
 
 // The store's sign-in returning to the current page, or nothing when it cannot

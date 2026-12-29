@@ -11,13 +11,57 @@ breaks), **notice** (it behaves differently with no code change) and **may**
 
 ## Unreleased
 
-A customer with a price of their own sees that price in the cart drawer and on the wine
-page (WINE-8684, first two parts).
+A customer with a price of their own sees that price in the cart drawer, on the wine page
+and on the site's list cards (WINE-8684).
+
+**What a site's developer does for 0.22.0.** Do it before the winery switches custom prices
+on. Until then, and for every visitor, the prices are the ones the site shows now; they
+only wait for the page's one session read.
+
+What comes by itself with the two new versions, for a site on the store's sign-in:
+
+- the wine page, in `PurchasePanel` and `PurchasePanel.Summary`;
+- the drawer, in `CartSidebar`.
+
+What must change, where the site has it:
+
+- **must, own list cards:** they show retail to everyone until they use `useCustomerPrice`
+  for the price, `CustomerPrice` (store-ui) or your own markup to show it, and pass
+  `customerPrice` to `usePurchaseAction` for the add. The README has the card in full.
+- **must, a drawer of your own:** read the cart with `useCartSidebar`, not `useCartStore`,
+  or a page that is left keeps the customer's prices. Check `line.priceStatus` before
+  showing `line.unitPrice`, and any total beside it, and offer the hook's `retryRead()`. The
+  same goes for `cart.subtotalFailed` and `cart.subtotal`. `CartSidebar` does all of this
+  for any `mapLine`.
+- **must, prices in the built pages** (a wine page or a list): take them out of the HTML.
+  They show before any script runs, so a customer would see retail first.
+- **must, a panel that arranges `PriceLabel`, `Price` and `RetailPrice` itself:** add
+  `PurchasePanel.RetailBeside` and `PurchasePanel.PromotionLine`, or retail and the
+  promotion are missing.
+- **must, a panel that prints `view.summary.price` itself:** it is empty while the price
+  loads or didn't. Read `view.summary.shown` (`loading`, `failed`, `retail` or `own`) and
+  offer `retryPrice()`. `summary.retailNote` and `summary.promotionNote` are the two texts.
+
+A site that still holds its own sign-in (`session` or `customerContextApi`) moves to the
+store's sign-in first; its wine page is as it was.
+
+The rest of this entry says what is different.
+
+The list cards:
+
+- **may:** `useCustomerPrice({ storefrontApi, variationIds })` gives a card what to show, by
+  the wine page's rules. All cards on a page share one request (`POST /pricing/base`, up to
+  500 sizes each), sent only for a signed-in customer of a winery with custom prices.
+- **may:** `CustomerPrice` shows it: "Your price $40" with "Retail price $48" beside it, or
+  the lowest price with "from". A promotion is not named on a card.
+- **may:** a price that didn't load says so on its card, and Try again asks for all of them
+  at once. For one message above the list instead, use `somePricesFailed` and `retry` there,
+  and `hideRetry` on the cards.
+- **notice:** a list page that used no sign-in before now makes the page's one session read,
+  and its cards name no amount until it has answered.
 
 The wine page:
 
-- **must**, for a site whose built page already contains a price: take it out before the
-  winery switches custom prices on. It shows before any script runs.
 - **notice:** a purchase panel on the store's sign-in names no amount until the page's one
   session read has answered, so the built page has none either. When that read fails, every
   visitor reads "The price didn't load." with Try again. Before, the panel showed retail.
@@ -34,12 +78,6 @@ The wine page:
   when the winery has turned the switch on or off meanwhile.
 - **notice:** prices answered as to a visitor (`signedIn: false`), while the page shows a
   customer, are not shown as theirs: they didn't load, and the session is read again.
-- **must**, for a panel that arranges `PriceLabel`, `Price` and `RetailPrice` itself: add
-  `PurchasePanel.RetailBeside` and `PurchasePanel.PromotionLine`, or retail and the
-  promotion are missing. Nothing is wrong without them.
-- **must**, for a panel that prints `view.summary.price` itself: it is empty while the price
-  loads or didn't. Read `view.summary.shown` (`loading`, `failed`, `retail` or `own`) and
-  offer `retryPrice()`. `summary.retailNote` and `summary.promotionNote` are the two texts.
 - **may:** style the new lines with the classes `retailBeside`, `promotionLine`,
   `priceFailed` and `priceRetry`. Without them the first two take `priceUnit` and
   `savingsNote`.
@@ -74,9 +112,6 @@ The cart drawer:
 - **notice:** a wine whose add failed stays in the drawer with its message, but counts in
   neither the subtotal nor the number of items. Before, it did.
 - **notice:** a cart or a quote that doesn't answer within 10 seconds didn't load.
-- **must**, for a drawer of your own: check `line.priceStatus` before showing
-  `line.unitPrice`, and offer `cartStore.retryRead()`. `CartSidebar` does this for any
-  `mapLine`. The same goes for `cart.subtotalFailed` and `cart.subtotal`.
 - **may**, for a drawer of your own: leave checkout open for a line whose
   `lineSync[id].canCheckout` is set, and leave a line with `lineSync[id].notAdded` out of
   a total you add up yourself (`cart.subtotal` and `cart.itemCount` already do).
