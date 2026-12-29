@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { CartSidebarView } from '../src/react/CartSidebar';
-import type { CartLineView, CartPromotionView } from '../src/cart/cart-types';
+import type { CartLineView, CartPromotionView, SavedCart } from '../src/cart/cart-types';
 import {
   exampleCartSidebarThemes,
   type ExampleCartThemeName,
@@ -178,6 +178,7 @@ interface DemoArgs {
   emptyMessage?: string;
   browseHref?: string;
   browseLabel?: string;
+  savedCart?: SavedCart;
   loading?: boolean;
   mutating?: boolean;
   errorMessage?: string | null;
@@ -246,6 +247,10 @@ type Story = StoryObj<DemoArgs>;
 // --- States (flip the `themeName` control to preview any state in any theme) ---
 export const MultipleItems: Story = {};
 export const Empty: Story = { args: { initialLines: [] } };
+// A signed-in customer has items in their own cart on the store.
+const savedCart: SavedCart = { itemCount: 2, url: 'https://store.example.com/cart' };
+export const SavedItems: Story = { args: { savedCart } };
+export const SavedItemsEmpty: Story = { args: { initialLines: [], savedCart } };
 export const SingleItem: Story = { args: { initialLines: [chardonnay] } };
 export const Discounted: Story = { args: { initialLines: [memberDiscount, saleDiscount] } };
 export const WishlistMix: Story = { args: { initialLines: [cabernet, atLimit] } };

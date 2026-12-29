@@ -11,10 +11,12 @@ import type {
   CartPromotionView,
   CartQuoteTotals,
   CartTicketCopy,
+  SavedCart,
 } from '../cart/cart-types.js';
 import { toCartErrorPayload } from '../cart/cart-types.js';
 import { formatUsdCents } from '../money.js';
 import { useCartSidebar } from './use-cart-sidebar.js';
+import { useSavedCart } from './use-saved-cart.js';
 
 /**
  * Visual treatment for the cart sidebar, supplied by the host site. The
@@ -68,6 +70,11 @@ export interface CartSidebarProps {
   emptyMessage?: string;
   browseHref?: string;
   browseLabel?: string;
+  /** The line about items in the signed-in customer's own cart on the store.
+   * Defaults to `You have 2 items saved in a separate cart.` */
+  savedCartMessage?: (itemCount: number) => string;
+  /** The link beside that line. Default `View saved cart`. */
+  savedCartLabel?: string;
   /** Cart-level (order) promotions — a threshold nudge while unmet and a savings
    * line once applied. Empty/omitted renders nothing. When omitted, the
    * connected sidebar uses promotions normalized onto `cart.promotions`. When
@@ -106,6 +113,12 @@ export interface CartSidebarViewProps {
   emptyMessage?: string;
   browseHref?: string;
   browseLabel?: string;
+  /** Items in the customer's own cart on the store; nothing shows without it. */
+  savedCart?: SavedCart | null;
+  /** See `CartSidebarProps.savedCartMessage`. */
+  savedCartMessage?: (itemCount: number) => string;
+  /** See `CartSidebarProps.savedCartLabel`. */
+  savedCartLabel?: string;
   loading?: boolean;
   mutating?: boolean;
   errorMessage?: string | null;
@@ -147,6 +160,11 @@ function defaultMapLine(line: CartLine): CartLineView {
 /** The default caption beneath a gift-card line: who the card is sent to. */
 export function giftCardRecipientCaption(giftCard: CartLineGiftCard): string {
   return giftCard.recipientEmail ? `For ${giftCard.recipientEmail}` : '';
+}
+
+/** The default line about items in the customer's own cart on the store. */
+function savedCartText(itemCount: number): string {
+  return `You have ${itemCount} ${itemCount === 1 ? 'item' : 'items'} saved in a separate cart.`;
 }
 
 /** What the cart says about an error: the site's words for a refused ticket, the
@@ -247,6 +265,9 @@ const STYLES = `
 .pgc-empty{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:16px;height:100%;}
 .pgc-empty-title{margin:0;font-family:var(--pgc-font-display);font-size:30px;color:var(--pgc-text-primary);}
 .pgc-empty-link{font-size:12px;font-weight:600;letter-spacing:3px;text-transform:uppercase;color:var(--pgc-wishlist);text-decoration:none;cursor:pointer;}
+.pgc-saved{display:flex;flex-wrap:wrap;gap:4px 12px;margin:0;font-size:12.5px;line-height:1.4;color:var(--pgc-text-muted);}
+.pgc-lines + .pgc-saved{padding:20px 0;}
+.pgc-saved-link{color:var(--pgc-text-primary);text-decoration:underline;text-underline-offset:3px;}
 .pgc-lines{list-style:none;margin:0;padding:0;}
 .pgc-item{display:flex;gap:16px;padding:20px 0;border-bottom:1px solid var(--pgc-border);}
 .pgc-img{position:relative;flex:0 0 auto;width:72px;height:104px;background:var(--pgc-surface-warm);display:flex;align-items:center;justify-content:center;overflow:hidden;}
@@ -497,6 +518,9 @@ export function CartSidebarView({
   emptyMessage = 'Your cart is empty.',
   browseHref,
   browseLabel = 'Browse wines',
+  savedCart = null,
+  savedCartMessage = savedCartText,
+  savedCartLabel = 'View saved cart',
   loading = false,
   mutating = false,
   errorMessage = null,
@@ -575,6 +599,15 @@ export function CartSidebarView({
 
   if (!open) return null;
 
+  const savedCartLine = savedCart ? (
+    <p className="pgc-saved">
+      <span>{savedCartMessage(savedCart.itemCount)}</span>
+      <a className="pgc-saved-link" href={savedCart.url} onClick={onClose}>
+        {savedCartLabel}
+      </a>
+    </p>
+  ) : null;
+
   return (
     <>
       <style>{STYLES}</style>
@@ -609,6 +642,7 @@ export function CartSidebarView({
           ) : isEmpty ? (
             <div className="pgc-empty">
               <p className="pgc-empty-title">{emptyMessage}</p>
+              {savedCartLine}
               {browseHref ? (
                 <a className="pgc-empty-link" href={browseHref} onClick={onClose}>
                   {browseLabel}
@@ -653,6 +687,7 @@ export function CartSidebarView({
                   />
                 ))}
               </ul>
+              {savedCartLine}
             </>
           )}
         </div>
@@ -731,6 +766,8 @@ export function CartSidebar({
   emptyMessage,
   browseHref,
   browseLabel,
+  savedCartMessage,
+  savedCartLabel,
   promotions,
   includesCaption,
   recipientCaption,
@@ -751,6 +788,7 @@ export function CartSidebar({
     removeItem,
     updateQuantity,
   } = useCartSidebar();
+  const savedCart = useSavedCart(isSidebarOpen);
 
   const currency: CartCurrency = cart?.currency ?? 'USD';
   const views = useMemo(
@@ -779,6 +817,9 @@ export function CartSidebar({
       emptyMessage={emptyMessage}
       browseHref={browseHref}
       browseLabel={browseLabel}
+      savedCart={savedCart}
+      savedCartMessage={savedCartMessage}
+      savedCartLabel={savedCartLabel}
       loading={isLoading}
       mutating={isMutating}
       errorMessage={error && errorText(error, ticketCopy)}

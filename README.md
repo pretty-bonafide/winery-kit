@@ -673,6 +673,13 @@ if (card?.purchase?.kind === 'gift-card') {
   fixed bundle, with `configuration: { choices, modifierIds }`. The same choice
   added again joins its line, as on the platform; a different choice is its own
   line.
+- **Items saved in the store's own cart.** For a signed-in customer `CartSidebar` says
+  "You have 2 items saved in a separate cart." with the link "View saved cart" to `/cart`
+  on the store's host. It asks `GET /carts/saved` each time the drawer opens, and keeps
+  nothing after it closes. It needs a page that reads the session: one with a purchase
+  panel or `useCustomerSession()`. A visitor, a count of 0, a failed read and a store that
+  doesn't have the read yet show no line. `savedCartMessage` (a function of the count) and
+  `savedCartLabel` reword it.
 
 ## Standard cross-site conventions
 
