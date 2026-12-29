@@ -30,6 +30,8 @@ const pricingEntrySchema = z
   .object({
     variationId: z.string().min(1),
     retailPrice: z.number(),
+    basePrice: z.number().optional(),
+    basePriceKind: z.string().optional(),
     customerPrice: z.number(),
     savings: savingsSchema.nullable(),
     appliedPromotions: z.array(appliedPromotionSchema),
@@ -96,6 +98,10 @@ const purchaseContextResponseSchema = z.object({
 export interface VariationPricing {
   variationId: string;
   retailPrice: number;
+  /** The price before promotions: this customer's own when `basePriceKind` is
+   * `custom`. Both are absent when no size in the answer has a price of its own. */
+  basePrice?: number;
+  basePriceKind?: string;
   customerPrice: number;
   savings: { amount: number; basisPoints: number } | null;
   appliedPromotions: { id: string; name: string; description?: string }[];
@@ -224,6 +230,8 @@ function normalizePricingEntries(
   return entries.map((entry) => ({
     variationId: entry.variationId,
     retailPrice: entry.retailPrice,
+    ...(entry.basePrice === undefined ? {} : { basePrice: entry.basePrice }),
+    ...(entry.basePriceKind === undefined ? {} : { basePriceKind: entry.basePriceKind }),
     customerPrice: entry.customerPrice,
     savings: entry.savings,
     appliedPromotions: entry.appliedPromotions.map((promotion) => ({

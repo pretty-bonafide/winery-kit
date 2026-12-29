@@ -10,7 +10,8 @@ export function useCartStore() {
 
   useEffect(() => {
     if (cartState.isConfigured && !cartState.cart && !cartState.isLoading) {
-      void cartStore.refresh();
+      // The store's state says when it failed.
+      cartStore.refresh().catch(() => {});
     }
   }, [cartState.cart, cartState.isConfigured, cartState.isLoading]);
 

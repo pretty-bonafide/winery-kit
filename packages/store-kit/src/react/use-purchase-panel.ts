@@ -45,6 +45,7 @@ import {
   resolveCartProduct,
   resolveVariationForOptionValue,
 } from '../pdp/purchase-panel-state.js';
+import { type PriceRead, shownPrice } from '../pdp/shown-price.js';
 import { createStorefrontAuthClient } from '../storefront-api/auth.js';
 import type { StorefrontApiConfig } from '../storefront-api/config.js';
 import type {
@@ -650,11 +651,6 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
   const selectedVariation = variations.find(
     (variation) => variation.id === view.selectedVariationId,
   );
-  const selectedPricing = pricing?.find((entry) => entry.variationId === view.selectedVariationId);
-  const addInput =
-    cartProduct && selectedVariation
-      ? buildSelectedCartInput(cartProduct, selectedVariation, selectedPricing, cartSeed.title)
-      : cartProduct;
   // With a site session the buy button is not enabled before the permission
   // answer: pending until the session has settled and, when a read is due, its
   // first answer has landed (success or failure; a failed read fails open).
@@ -665,6 +661,24 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
     (lens === 'retail' || sessionStatus === 'authenticated');
   const isPermissionPending =
     hasSiteSession && (sessionStatus === 'pending' || (isReadDue && !isContextSettled));
+  // The cart line's price. A panel on the shared session hands over the price it
+  // read for this customer, and none when a read failed. A 0.7.x site's cart is
+  // an anonymous one (`CartRuntime`), so its lines start at retail.
+  const priceRead: PriceRead =
+    sharedSession.status === 'unknown' || (isContextSettled && pricing === null)
+      ? 'failed'
+      : (pricing ?? 'loading');
+  const addInput =
+    cartProduct && selectedVariation
+      ? buildSelectedCartInput(
+          cartProduct,
+          selectedVariation,
+          followsSharedSession
+            ? shownPrice(selectedVariation.id, priceRead)
+            : pricing?.find((entry) => entry.variationId === selectedVariation.id),
+          cartSeed.title,
+        )
+      : cartProduct;
   // The action's own (card) viewRef is never attached here: the panel reports
   // the page view above.
   const addAction = usePurchaseAction({

@@ -58,6 +58,7 @@ import type {
   StorefrontPurchase,
 } from '../storefront-api/products.js';
 import { bundleComponentTitle, cartLineTitle, variationLabel } from './line-names.js';
+import type { ShownPrice } from './shown-price.js';
 import { type ViewedProduct, viewedProductOf } from './viewed-product.js';
 
 export type PurchaseLens = 'retail' | 'allocation';
@@ -584,15 +585,22 @@ export function resolveCartProduct(
  * base input (which carries the display block and product id). The base title
  * is composed for the *default* variation, so pass the bare product title (the
  * CMS seed title) to re-title the line for the selected variation of a product
- * with options; without it the base title is kept. The line's price is the
- * catalog price, also for a member: the cart shows a member's price as a saving. */
+ * with options; without it the base title is kept. The line's price is the one
+ * before promotions: the cart shows those, a member's price included, as a
+ * saving. Pass the `ShownPrice` of a page that reads the customer's own prices;
+ * one that isn't known is left out, and the cart's own answer fills it in. */
 export function buildSelectedCartInput(
   base: AddToCartInput,
   variation: StorefrontProductVariation,
-  pricing?: VariationPricing,
+  pricing?: VariationPricing | ShownPrice,
   productTitle?: string,
 ): AddToCartInput {
-  const unitPrice = pricing?.retailPrice ?? variation.price ?? base.display?.unitPrice;
+  const unitPrice =
+    pricing && 'kind' in pricing
+      ? 'cents' in pricing
+        ? pricing.cents
+        : undefined
+      : (pricing?.retailPrice ?? variation.price ?? base.display?.unitPrice);
   const title =
     productTitle === undefined ? base.display?.title : cartLineTitle(productTitle, variation);
 

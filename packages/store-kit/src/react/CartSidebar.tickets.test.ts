@@ -301,15 +301,15 @@ describe('a ticket line', () => {
 describe("a ticket's price", () => {
   const amount = (selector: string) => container.querySelector(selector)?.textContent;
 
-  it('is the one the page read last, for the whole line, over a subtotal from the store', async () => {
+  it('is the store’s, whatever the page read', async () => {
     openCart();
     await add(tickets(GENERAL, 1));
     platform.prices['var-general'] = 14000;
     await add(tickets({ ...GENERAL, price: 15000 }, 1));
-    expect(lineOf('General').querySelector('.pgc-price')?.textContent).toBe('$150');
+    expect(lineOf('General').querySelector('.pgc-price')?.textContent).toBe('$140');
     expect(amount('.pgc-total-sub')).toBe('$280');
     await less('General');
-    expect(lineOf('General').querySelector('.pgc-price')?.textContent).toBe('$150');
+    expect(lineOf('General').querySelector('.pgc-price')?.textContent).toBe('$140');
   });
 
   it('has a promotion taken off once', async () => {

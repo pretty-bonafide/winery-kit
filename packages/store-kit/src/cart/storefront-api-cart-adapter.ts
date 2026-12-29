@@ -17,7 +17,7 @@ import type {
   CreateCheckoutInput,
   SavedCart,
 } from './cart-types.js';
-import { CartRequestError } from './cart-types.js';
+import { CartRequestError, CartUnreadError } from './cart-types.js';
 import { checkoutSessionBodyOf } from './checkout-input.js';
 import {
   normalizeStorefrontCartResponse,
@@ -96,11 +96,28 @@ export function createEmptyCartSnapshot(now: () => Date = () => new Date()): Car
   };
 }
 
-/** How long making a new cart may take before the adds waiting for it fail. */
-const CART_CREATION_DEADLINE_MS = 10_000;
+/** How long making a new cart, or reading one or its quote, may take before it fails. */
+const CART_DEADLINE_MS = 10_000;
 
 function cartNotAvailableError() {
   return new CartRequestError({ code: 'cart_unavailable', message: 'Cart is not available.' });
+}
+
+/** Runs a request and the reading of its body under the deadline. */
+async function withDeadline<T>(run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const controller = new AbortController();
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<never>((_, reject) => {
+    deadline = setTimeout(() => {
+      reject(cartNotAvailableError());
+      controller.abort();
+    }, CART_DEADLINE_MS);
+  });
+  try {
+    return await Promise.race([run(controller.signal), timedOut]);
+  } finally {
+    clearTimeout(deadline);
+  }
 }
 
 export function createStorefrontApiCartAdapter(
@@ -176,30 +193,18 @@ export function createStorefrontApiCartAdapter(
   }
 
   // Every add waiting for the first cart waits for this one request, so it has a
-  // deadline, covering the request and its body. The token is saved only when it
-  // came in time: a late one must not replace the cart made after it.
+  // deadline. The token is saved only when it came in time: a late one must not
+  // replace the cart made after it.
   async function createCartToken() {
-    const controller = new AbortController();
-    let deadline: ReturnType<typeof setTimeout> | undefined;
-    const timedOut = new Promise<never>((_, reject) => {
-      deadline = setTimeout(() => {
-        reject(cartNotAvailableError());
-        controller.abort();
-      }, CART_CREATION_DEADLINE_MS);
-    });
-    const created = async () =>
+    const { cartToken } = await withDeadline(async (signal) =>
       parseJsonResponse(
-        await request('/carts', { method: 'POST', signal: controller.signal }),
+        await request('/carts', { method: 'POST', signal }),
         storefrontCartCreateResponseSchema,
         'cart_unavailable',
-      );
-    try {
-      const { cartToken } = await Promise.race([created(), timedOut]);
-      tokenStorage.setCartToken(cartToken);
-      return cartToken;
-    } finally {
-      clearTimeout(deadline);
-    }
+      ),
+    );
+    tokenStorage.setCartToken(cartToken);
+    return cartToken;
   }
 
   // Adds are written per line, so several can need the first cart at once (one
@@ -244,7 +249,21 @@ export function createStorefrontApiCartAdapter(
     dropCartToken(token);
   }
 
-  async function getCart(signal?: AbortSignal) {
+  function getCart(signal?: AbortSignal) {
+    return signal ? readCart(signal) : withDeadline(readCart);
+  }
+
+  // The write is stored, so a failed read after it is not a failed write.
+  async function readWrittenCart(lineId?: string): Promise<CartAddResult> {
+    try {
+      const cart = await getCart();
+      return lineId ? { ...cart, addedLineId: lineId } : cart;
+    } catch {
+      throw new CartUnreadError(lineId);
+    }
+  }
+
+  async function readCart(signal: AbortSignal) {
     const cartToken = tokenStorage.getCartToken();
     if (!cartToken) return createEmptyCartSnapshot(now);
 
@@ -272,7 +291,11 @@ export function createStorefrontApiCartAdapter(
   // Order promotions come from the checkout quote, a separate and heavier read
   // than the cart. The store calls this only when promotions are visible (the
   // cart sheet is open and has lines), never as part of getCart().
-  async function getQuote(signal?: AbortSignal): Promise<CartQuote> {
+  function getQuote(signal?: AbortSignal) {
+    return signal ? readQuote(signal) : withDeadline(readQuote);
+  }
+
+  async function readQuote(signal: AbortSignal): Promise<CartQuote> {
     const cartToken = tokenStorage.getCartToken();
     if (!cartToken) return { promotions: [] };
     const response = await request('/checkout/quote', {
@@ -323,13 +346,7 @@ export function createStorefrontApiCartAdapter(
       await parseOkResponse(retry, 'item_unavailable');
       added = retry;
     }
-    const cart = await getCart();
-    // A product add reconciles by its variation, as it always has. A gift card
-    // (one line per card) and a configured bundle (one line per choice) are
-    // told apart by the line id the add answered.
-    if (input.kind !== 'gift-card' && input.kind !== 'configured-bundle') return cart;
-    const addedLineId = await readAddedLineId(added);
-    return addedLineId ? { ...cart, addedLineId } : cart;
+    return readWrittenCart(await readAddedLineId(added));
   }
 
   async function updateItem(lineId: string, quantity: number) {
@@ -354,7 +371,7 @@ export function createStorefrontApiCartAdapter(
       if (!isCartTokenRejection(error)) throw error;
       resetRejectedCartToken('item update', cartToken);
     }
-    return getCart();
+    return readWrittenCart();
   }
 
   async function removeItem(lineId: string) {
@@ -369,7 +386,7 @@ export function createStorefrontApiCartAdapter(
       if (!isCartTokenRejection(error)) throw error;
       resetRejectedCartToken('item removal', cartToken);
     }
-    return getCart();
+    return readWrittenCart();
   }
 
   async function createCheckout(input?: CreateCheckoutInput) {

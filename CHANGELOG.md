@@ -9,6 +9,32 @@ changed and what a site must do to take it: **must** (it will not compile, or it
 breaks), **notice** (it behaves differently with no code change) and **may**
 (opt-in).
 
+## Unreleased
+
+A customer with a price of their own sees that price in the cart drawer (WINE-8684,
+first part).
+
+- **notice:** a purchase panel on the store's sign-in hands the cart the price it read for
+  this customer, before promotions. Before, it handed over retail, and the drawer said $48
+  where the page said $40. When that read fails it hands over no price. The
+  `product_added_to_cart` event carries the same price.
+- **notice:** every line takes its price from the store's answer to a change. Before, a
+  line added on the page kept the page's price until a reload.
+- **notice:** opening the drawer reads the cart and its quote again and shows the store's
+  lines, quantities and prices: also a change made in another tab. `cartStore.refresh()`
+  and `pg:cart-refresh` read it every time too. Before, only the first read counted.
+- **notice:** a price that isn't known is never $0. The line waits, or says "The price
+  didn't load." with Try again, and the subtotal shows only when it is known. Checkout
+  stays open. A cart that can't be read says "Your cart didn't load." with Try again.
+- **notice:** a change that was stored stays when the cart can't be read after it. Before,
+  the line said "Could not save this change", and changing it could add the wine twice.
+- **notice:** a cart or a quote that doesn't answer within 10 seconds didn't load.
+- **must**, for a drawer of your own: check `line.priceStatus` before showing
+  `line.unitPrice`, and offer `cartStore.retryRead()`. `CartSidebar` does this for any
+  `mapLine`.
+- **may:** reword the new sentences with `priceFailedMessage`, `cartFailedMessage` and
+  `retryLabel`.
+
 ## [0.21.0] - 2026-12-29
 
 To upgrade a site (details below):

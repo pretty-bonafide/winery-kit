@@ -209,7 +209,8 @@ function normalizeCartLine(item: StorefrontCartResponse['items'][number]): CartL
   const kindFacts = facts.success ? facts.data : {};
   // Before promotions. `price` has this shopper's promotions taken off, a
   // member's price included, and the quote lists the same savings again.
-  const unitPrice = item.listPrice ?? item.basePrice ?? item.price ?? 0;
+  const knownPrice = item.listPrice ?? item.basePrice ?? item.price;
+  const unitPrice = knownPrice ?? 0;
   const giftCard = giftCardOf(kindFacts, unitPrice);
   const configuration = giftCard ? undefined : configurationOf(item, kindFacts);
   const event = storefrontLineEventSchema.safeParse(item.event).data;
@@ -225,6 +226,7 @@ function normalizeCartLine(item: StorefrontCartResponse['items'][number]): CartL
     title: event ? item.name : cartLineTitle(item),
     quantity: item.quantity,
     unitPrice,
+    ...(knownPrice === undefined ? { priceStatus: 'failed' as const } : {}),
     imageUrl: item.imageUrl ?? undefined,
     components: bundleComponentsOf(item),
     ...(giftCard ? { giftCard } : {}),
