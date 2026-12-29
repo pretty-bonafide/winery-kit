@@ -354,6 +354,15 @@ test suites) and `winery-kit/packages/store-ui` (PurchasePanel compound API);
 - A gift-card or configured-bundle add shows its line at once and settles when the
   platform answers. A refused one is taken back off the cart (the line goes, or returns to
   its quantity before the add) and the platform's message shows as the cart error.
+- **Items in the customer's own cart on the store.** Below the lines, or below "Your cart is
+  empty.", a signed-in customer reads "You have 2 items saved in a separate cart." ("1 item"
+  for one) and "View saved cart", a link in the same tab to `/cart` on the host of the API
+  base URL. The kit reads `GET /carts/saved` each time the drawer opens while the page's
+  shared session (§7) is `authenticated`, never on page load. Closing the drawer, another
+  customer, another cart token or a sign-out drops the number and an answer still under
+  way; while the drawer is open a new customer or token asks again. A hidden polite status
+  region announces the sentence, and the focus stays. A visitor, 0, a failed read and a
+  `404` (an older store) show nothing. `savedCartMessage` and `savedCartLabel` reword it.
 - Errors render inline in the sidebar (typed error payload, see §9); recoverable errors keep
   buttons enabled for retry.
 
@@ -629,6 +638,8 @@ POST   /carts/current/items          add { productVariationId, quantity }; a con
 PATCH  /carts/current/items/:id      update { quantity }
 DELETE /carts/current/items/:id      remove line (a component item answers 400
                                      `component_line_fixed`; the kit never targets one)
+GET    /carts/saved                  items in the signed-in customer's own cart on the store
+                                     (credentialed; `X-Cart-Token` when there is one) → { itemCount }
 POST   /checkout/session             start checkout { attribution? } → { checkoutUrl, sessionId }
 GET    /products/:slug               product + variations + prices
 POST   /purchase-context             pricing + customer availability + memberships (credentialed PDP read)

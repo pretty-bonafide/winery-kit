@@ -17,6 +17,7 @@ import type {
   CartLineEvent,
   CartQuote,
   CartSnapshot,
+  SavedCart,
 } from './cart-types.js';
 import { CartRequestError, toCartErrorPayload } from './cart-types.js';
 import { checkoutInputOf } from './checkout-input.js';
@@ -887,6 +888,12 @@ export const cartStore = {
 
   closeSidebar() {
     setState({ isSidebarOpen: false });
+  },
+
+  /** What waits in the signed-in customer's own cart on the store. The store
+   * keeps none of it: the open drawer asks and holds the answer. */
+  async readSavedCart(): Promise<SavedCart | null> {
+    return (await adapter.getSavedCart?.()) ?? null;
   },
 };
 
