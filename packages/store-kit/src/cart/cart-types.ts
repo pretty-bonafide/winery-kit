@@ -402,6 +402,13 @@ export interface CreateCheckoutInput {
   acquisition?: Acquisition;
 }
 
+/** Items in the signed-in customer's own cart on the store, apart from this one. */
+export interface SavedCart {
+  itemCount: number;
+  /** The cart page on the store's host. */
+  url: string;
+}
+
 export interface CartAdapter {
   /** Cart lines only. Adapters that implement `getPromotions` leave
    * `promotions` off the snapshot; the store quotes them lazily. */
@@ -419,6 +426,8 @@ export interface CartAdapter {
   updateItem(lineId: string, quantity: number): Promise<CartSnapshot>;
   removeItem(lineId: string): Promise<CartSnapshot>;
   createCheckout(input?: CreateCheckoutInput): Promise<{ url: string }>;
+  /** The customer's saved cart; `null` when there is nothing to show. */
+  getSavedCart?(): Promise<SavedCart | null>;
 }
 
 export class CartRequestError extends Error {

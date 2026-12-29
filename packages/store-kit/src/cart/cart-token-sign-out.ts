@@ -59,6 +59,16 @@ export function noteCartAdapterInUse(adapter: CartAdapter): void {
   storageInUse = storageOfAdapter.get(adapter);
 }
 
+/** The token of the page's cart now, to notice that it changed. `null` when
+ * there is none or the storage throws. */
+export function cartTokenInUse(): string | null {
+  try {
+    return storageInUse?.getCartToken() ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /** Where the token of this page's cart is, for the sign-out to send and remove:
  * the storage of the adapter the cart store uses now. `siteStorage`, the one
  * under the site's configured key, serves a page with no cart runtime (or with

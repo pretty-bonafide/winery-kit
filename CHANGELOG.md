@@ -45,6 +45,15 @@ already calls `customerSessionStore.signOut()` needs no code change.
 - **may:** `logout()` of `createStorefrontAuthClient()` takes the cart token and
   returns what became of the cart in `cart`.
 
+The cart drawer tells a signed-in customer about items in their own cart on the store
+(WINE-8698).
+
+- **notice:** `CartSidebar` shows "You have 2 items saved in a separate cart." with the
+  link "View saved cart", on pages that read the session. It asks the store each time
+  the drawer opens. A store that doesn't have `GET /carts/saved` yet shows no line.
+- **may:** reword it with `savedCartMessage` and `savedCartLabel`. A drawer of your own
+  can call `cartStore.readSavedCart()`.
+
 ## [0.20.0] - 2026-12-23
 
 To upgrade a site (details below):

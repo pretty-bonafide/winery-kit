@@ -17,6 +17,8 @@ export const storefrontCartCreateResponseSchema = z.object({
   draftId: z.string().min(1),
 });
 
+export const storefrontSavedCartSchema = z.object({ itemCount: z.number().int().positive() });
+
 const storefrontCartLineSchema = z
   .object({
     id: z.string().min(1),

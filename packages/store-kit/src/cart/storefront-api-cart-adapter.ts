@@ -15,6 +15,7 @@ import type {
   CartQuote,
   CartSnapshot,
   CreateCheckoutInput,
+  SavedCart,
 } from './cart-types.js';
 import { CartRequestError } from './cart-types.js';
 import { checkoutSessionBodyOf } from './checkout-input.js';
@@ -25,6 +26,7 @@ import {
   storefrontCartResponseSchema,
   storefrontCheckoutSessionResponseSchema,
   storefrontQuoteTotals,
+  storefrontSavedCartSchema,
 } from './storefront-api-schemas.js';
 
 export const DEFAULT_CART_TOKEN_STORAGE_KEY = 'wine_turbo_public_cart_token';
@@ -398,6 +400,18 @@ export function createStorefrontApiCartAdapter(
     return { url: applyCheckoutOrigin(session.checkoutUrl, options.checkoutOrigin) };
   }
 
+  // An older store answers 404. Anything but a count above 0 is nothing to show.
+  async function getSavedCart(): Promise<SavedCart | null> {
+    const cartToken = tokenStorage.getCartToken() ?? undefined;
+    const response = await request('/carts/saved', { cartToken });
+    if (!response.ok) return null;
+    const saved = storefrontSavedCartSchema.safeParse(await readJsonBody(response));
+    if (!saved.success) return null;
+    // The API address may be relative, as in the page's own requests.
+    const storeUrl = new URL(baseUrl, globalThis.document?.baseURI);
+    return { itemCount: saved.data.itemCount, url: new URL('/cart', storeUrl).href };
+  }
+
   async function requireCartToken() {
     const cartToken = tokenStorage.getCartToken();
     if (!cartToken) throw cartNotAvailableError();
@@ -429,6 +443,7 @@ export function createStorefrontApiCartAdapter(
     updateItem: honoursSignOut(updateItem),
     removeItem: honoursSignOut(removeItem),
     createCheckout: honoursSignOut(createCheckout),
+    getSavedCart: honoursSignOut(getSavedCart),
   };
   // A sign-out sends and removes the token of the adapter the cart store uses.
   noteAdapterTokenStorage(adapter, ownStorage);
