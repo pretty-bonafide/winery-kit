@@ -118,13 +118,16 @@ describe('cardPrice: the lowest price, as in the drawings (rows 8 and 10)', () =
     expect(cardPrice(ids, read)).toMatchObject(shown);
   });
 
-  it('gives the texts, both amounts with "from" or neither', () => {
+  it('gives the texts, each amount with "from" where the sizes differ in it', () => {
     const [bottle, magnum] = [size('a', 4800, 4000), size('b', 9600)];
     const texts = { price: '$40', retailNote: 'Retail price $48' };
     expect(cardPrice(['a'], [bottle])).toMatchObject(texts);
     const from = { price: 'from $40', retailNote: 'Retail price from $48' };
     expect(cardPrice(['a', 'b'], [bottle, magnum])).toMatchObject(from);
     expect(cardPrice(['b'], [magnum])).toMatchObject({ price: '$96' });
+    const samePrice = [size('a', 4800, 4000), size('b', 9600, 4000)];
+    const retailFrom = { price: '$40', retailNote: 'Retail price from $48' };
+    expect(cardPrice(['a', 'b'], samePrice)).toMatchObject(retailFrom);
   });
 
   it('a size that is missing from the answer leaves the lowest unknown', () => {

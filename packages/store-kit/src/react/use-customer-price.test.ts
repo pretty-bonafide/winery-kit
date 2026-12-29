@@ -14,7 +14,12 @@ import { resetPageSignOutForTests } from '../storefront-api/page-sign-out.js';
 import CartRuntime from './CartRuntime.js';
 import { CartSidebar } from './CartSidebar.js';
 import { exampleCartSidebarThemes } from './cart-sidebar-example-themes.js';
-import { type CustomerPriceResult, useCustomerPrice } from './use-customer-price.js';
+import {
+  type CustomerPriceResult,
+  type FailedPricesResult,
+  useCustomerPrice,
+  useFailedPrices,
+} from './use-customer-price.js';
 import { usePurchaseAction } from './use-purchase-action.js';
 
 vi.mock('../analytics/tracker.js', () => ({ track: vi.fn() }));
@@ -90,7 +95,7 @@ function bodyOf(key: string, ids: string[]) {
 }
 
 let root: Root | null = null;
-let list: CustomerPriceResult;
+let list: FailedPricesResult;
 let buttons: Record<string, () => void>;
 let reload: ReturnType<typeof vi.spyOn>;
 /** Every amount a card named since the page loaded. */
@@ -126,7 +131,7 @@ function Card({ name, sizes = [name] }: CardProps) {
 }
 
 function List({ cards }: { cards: CardProps[] }) {
-  list = useCustomerPrice({ storefrontApi: STORE, variationIds: [] });
+  list = useFailedPrices(STORE);
   return createElement(
     Fragment,
     null,
@@ -234,19 +239,21 @@ describe('what a card shows', () => {
   it('more sizes: the lowest price, with "from"', async () => {
     store.own = { cab: 4000, half: 2500 };
     await loadPage([{ name: 'cab', sizes: ['cab', 'half', 'magnum'] }]);
-    expect(shown()).toEqual(['Your price from $25, Retail price from $48']);
+    expect(shown()).toEqual(['Your price from $25, Retail price $48']);
   });
 
   it('without a storefront API it shows the site’s own price', async () => {
     let result: CustomerPriceResult | undefined;
+    let failed: FailedPricesResult | undefined;
     function Mock() {
       result = useCustomerPrice({ variationIds: ['cab'] });
+      failed = useFailedPrices();
       return null;
     }
     root = createRoot(document.createElement('div'));
     await act(async () => root?.render(createElement(Mock)));
     await pass(7000);
-    expect([result?.shown, result?.somePricesFailed]).toEqual([undefined, false]);
+    expect([result?.shown, failed?.somePricesFailed]).toEqual([undefined, false]);
   });
 });
 
@@ -324,7 +331,7 @@ describe('36: a price that didn’t load', () => {
     expect([shown(), list.somePricesFailed]).toEqual([['failed', '$48'], true]);
     store.missing = [];
     await retry();
-    expect(shown()).toEqual(['Your price $40, Retail price $48'.replaceAll('$', 'from $'), '$48']);
+    expect(shown()).toEqual(['Your price from $40, Retail price $48', '$48']);
     expect(store.asked[1]).toEqual(['magnum']);
   });
 
@@ -385,7 +392,7 @@ describe('36: a price that didn’t load', () => {
 });
 
 describe('a page that is hidden, left or signed out', () => {
-  it('no amount while it is away, and the same customer’s prices come back without a request', async () => {
+  it('no amount while it is away, and the same customer’s prices are asked for again, in one batch', async () => {
     await loadPage();
     turn('hidden');
     expect(shown()).toEqual(['loading', 'loading']);
@@ -394,7 +401,39 @@ describe('a page that is hidden, left or signed out', () => {
     turn('visible');
     await pass(100);
     expect(shown()).toEqual([HERS, '$48']);
-    expect([count(SESSION), count(PRICES)]).toEqual([2, 1]);
+    expect([count(SESSION), store.asked]).toEqual([
+      2,
+      [
+        ['cab', 'syrah'],
+        ['cab', 'syrah'],
+      ],
+    ]);
+  });
+
+  it.each([
+    ['while the page is away', 2],
+    ['before the page leaves', 0],
+  ])('more wines answered for another customer %s are not hers after Back', async (_when, delay) => {
+    await loadPage([{ name: 'cab' }]);
+    // In a second window Ben signs in, and this page, still seen, loads more.
+    Object.assign(store, { customer: 'cus_2', own: { rose: 3800 } });
+    store.answers[PRICES] = delay;
+    await render([{ name: 'cab' }, { name: 'rose' }]);
+    await pass(100);
+    act(() => void window.dispatchEvent(new Event('pagehide')));
+    turn('hidden');
+    Object.assign(store, { customer: 'cus_1', own: { cab: 4000 } });
+    store.answers[PRICES] = 0;
+    await pass(3000);
+    named.clear();
+    turn('visible');
+    act(() => {
+      window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
+    });
+    await pass(100);
+    expect(shown()).toEqual([HERS, '$48']);
+    expect([...named]).not.toContain('$38');
+    expect(reload).not.toHaveBeenCalled();
   });
 
   it('hidden while the sizes are gathered: they are asked for once it is back', async () => {
@@ -453,6 +492,16 @@ describe('an add from a card', () => {
     await loadPage();
     await act(async () => buttons.cab());
     expect(document.querySelector('.pgc-lines')?.textContent).not.toMatch(/\$\d/);
+  });
+
+  it('hands over no price a card didn’t show, though one of its sizes has one', async () => {
+    store.missing = ['magnum'];
+    await loadPage([{ name: 'cab', sizes: ['cab', 'magnum'] }]);
+    expect(shown()).toEqual(['failed']);
+    await act(async () => buttons.cab());
+    const lines = document.querySelector('.pgc-lines')?.textContent;
+    expect(lines).toContain('cab');
+    expect(lines).not.toMatch(/\$\d/);
   });
 
   it('is as before for a visitor, and a view keeps the price it always had', async () => {

@@ -21,9 +21,9 @@ export interface CustomerPriceProps {
   /** What `useCustomerPrice` returned for this card. */
   price: Pick<CustomerPriceResult, 'shown' | 'retry'>;
   classes?: CustomerPriceClasses;
-  /** Leave Try again out of the card: the list has one message above it, with
-   * `somePricesFailed` and `retry`. */
-  hideRetry?: boolean;
+  /** Say nothing on the card when its price didn't load: the list has one
+   * message above it (`useFailedPrices`). */
+  hideFailed?: boolean;
   /** The site's own price, for every visitor and wherever customers have no
    * prices of their own. */
   children?: ReactNode;
@@ -32,7 +32,7 @@ export interface CustomerPriceProps {
 /** "Your price $40 Retail price $48", "$48", an empty line while it loads, or
  * "The price didn't load." with Try again. Keep it outside a link: it can hold
  * a button. */
-export function CustomerPrice({ price, classes = {}, hideRetry, children }: CustomerPriceProps) {
+export function CustomerPrice({ price, classes = {}, hideFailed, children }: CustomerPriceProps) {
   const { shown, retry } = price;
   return <span className={classes.root}>{contents()}</span>;
 
@@ -47,9 +47,11 @@ export function CustomerPrice({ price, classes = {}, hideRetry, children }: Cust
           </span>
         );
       case 'failed':
+        // An empty line, so the card keeps its height.
+        if (hideFailed) return <span className={classes.amount}>&nbsp;</span>;
         return (
           <span className={classes.failed}>
-            <FailedPrice retryClassName={classes.retry} onRetry={hideRetry ? undefined : retry} />
+            <FailedPrice retryClassName={classes.retry} onRetry={retry} />
           </span>
         );
       case 'retail':

@@ -50,13 +50,16 @@ The rest of this entry says what is different.
 The list cards:
 
 - **may:** `useCustomerPrice({ storefrontApi, variationIds })` gives a card what to show, by
-  the wine page's rules. All cards on a page share one request (`POST /pricing/base`, up to
-  500 sizes each), sent only for a signed-in customer of a winery with custom prices.
+  the wine page's rules. Cards that appear together share a request (`POST /pricing/base`,
+  up to 500 sizes in each); cards that come later, as with Load more, make another, and a
+  page that was left or hidden asks again. Only for a signed-in customer of a winery with
+  custom prices.
 - **may:** `CustomerPrice` shows it: "Your price $40" with "Retail price $48" beside it, or
   the lowest price with "from". A promotion is not named on a card.
-- **may:** a price that didn't load says so on its card, and Try again asks for all of them
-  at once. For one message above the list instead, use `somePricesFailed` and `retry` there,
-  and `hideRetry` on the cards.
+- **may:** a price that didn't load says so on its card, and one Try again asks for all of
+  them, in requests of up to 500 sizes. For one message above the list instead, use
+  `useFailedPrices` there and `hideFailed` on the cards. Products that didn't load are the
+  site's to read again on that Try again; the README shows it.
 - **notice:** a list page that used no sign-in before now makes the page's one session read,
   and its cards name no amount until it has answered.
 

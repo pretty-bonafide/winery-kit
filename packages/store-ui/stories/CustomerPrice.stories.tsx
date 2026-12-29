@@ -1,11 +1,16 @@
 // A list of wines for a signed-in customer: `useCustomerPrice` for what each
 // card shows, `CustomerPrice` to draw it. All cards share one mocked request.
-import { type CustomerPriceResult, useCustomerPrice, usePurchaseAction } from '@bonafide/store-kit/react';
+import {
+  type CustomerPriceResult,
+  useCustomerPrice,
+  useFailedPrices,
+  usePurchaseAction,
+} from '@bonafide/store-kit/react';
 import type { StorefrontApiConfig } from '@bonafide/store-kit/storefront-api';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { CustomerPrice } from '../src/index.js';
 import { EXAMPLE_STYLES, type ExampleLook } from './example-looks.js';
-import { LIST_WINES, type StoryScenario } from './purchase-panel-fixtures.js';
+import { LIST_WINES, type ListWine, SAME_PRICE_WINE, type StoryScenario } from './purchase-panel-fixtures.js';
 import { useStoryStore } from './purchase-panel-story-harness.js';
 import { argTypes, defaultArgs } from './story-args.js';
 
@@ -15,6 +20,7 @@ interface ListProps {
   latencyMs: number;
   /** Where a list says that prices didn't load: on each card, or once above it. */
   message: 'cards' | 'list';
+  wines: ListWine[];
 }
 
 const PRICE_CLASSES = {
@@ -26,7 +32,7 @@ const PRICE_CLASSES = {
   retry: 'sx-retry',
 };
 
-function WineList({ scenario, look, latencyMs, message }: ListProps) {
+function WineList({ scenario, look, latencyMs, message, wines }: ListProps) {
   const storefrontApi = useStoryStore(scenario, latencyMs);
   return (
     <div className={`sx-stage sx-look-${look}`}>
@@ -35,12 +41,12 @@ function WineList({ scenario, look, latencyMs, message }: ListProps) {
         <>
           {message === 'list' && <ListMessage storefrontApi={storefrontApi} />}
           <ul className="sx-list">
-            {LIST_WINES.map((wine) => (
+            {wines.map((wine) => (
               <Card
                 key={`${storefrontApi.baseUrl}#${wine.slug}`}
                 wine={wine}
                 storefrontApi={storefrontApi}
-                hideRetry={message === 'list'}
+                hideFailed={message === 'list'}
               />
             ))}
           </ul>
@@ -50,17 +56,18 @@ function WineList({ scenario, look, latencyMs, message }: ListProps) {
   );
 }
 
-/** One message for the whole list. It names no sizes of its own. */
+/** One message for the whole list, in place of one on each card. */
 function ListMessage({ storefrontApi }: { storefrontApi: StorefrontApiConfig }) {
-  const { somePricesFailed, retry } = useCustomerPrice({ storefrontApi, variationIds: [] });
+  const { somePricesFailed, retry } = useFailedPrices(storefrontApi);
   return (
     <div role="status">
       {somePricesFailed && (
         <p className="sx-list-message">
-          Some prices didn't load.
+          Prices didn't load.{' '}
           <button type="button" className="sx-retry" onClick={retry}>
             Try again
-          </button>
+          </button>{' '}
+          to see what each item costs.
         </p>
       )}
     </div>
@@ -68,12 +75,12 @@ function ListMessage({ storefrontApi }: { storefrontApi: StorefrontApiConfig }) 
 }
 
 interface CardProps {
-  wine: (typeof LIST_WINES)[number];
+  wine: ListWine;
   storefrontApi: StorefrontApiConfig;
-  hideRetry: boolean;
+  hideFailed: boolean;
 }
 
-function Card({ wine, storefrontApi, hideRetry }: CardProps) {
+function Card({ wine, storefrontApi, hideFailed }: CardProps) {
   const ids = wine.sizes.map((size) => `${storefrontApi.baseUrl.split('/').pop()}:${size.id}`);
   const price: CustomerPriceResult = useCustomerPrice({ storefrontApi, variationIds: ids });
   const [first] = wine.sizes;
@@ -91,7 +98,7 @@ function Card({ wine, storefrontApi, hideRetry }: CardProps) {
     <li className="sx-card" ref={action.viewRef}>
       <div className="sx-card-art" />
       <h3 className="sx-card-name">{wine.title}</h3>
-      <CustomerPrice price={price} classes={PRICE_CLASSES} hideRetry={hideRetry}>
+      <CustomerPrice price={price} classes={PRICE_CLASSES} hideFailed={hideFailed}>
         <span className="sx-card-amount">
           {wine.sizes.length > 1 && 'from '}${first.retail / 100}
         </span>
@@ -115,12 +122,14 @@ const meta: Meta<ListProps> = {
     look: defaultArgs.look,
     latencyMs: defaultArgs.latencyMs,
     message: 'cards',
+    wines: LIST_WINES,
     scenario: CUSTOMER,
   },
   argTypes: {
     look: argTypes.look,
     latencyMs: argTypes.latencyMs,
     message: { control: 'inline-radio', options: ['cards', 'list'] },
+    wines: { control: false },
   },
 };
 export default meta;
@@ -130,6 +139,10 @@ type Story = StoryObj<ListProps>;
 /** Two wines with a price of the customer's own, retail beside it, and two
  * without. The Reserve comes in two sizes: both amounts are "from" amounts. */
 export const OwnPrices: Story = {};
+
+/** One own price for a bottle and a magnum, whose retail prices differ: only
+ * retail is a "from" amount. */
+export const SamePriceForSizes: Story = { args: { wines: [SAME_PRICE_WINE] } };
 
 /** A visitor: the site's own prices, and nothing is asked. */
 export const Visitor: Story = {
@@ -142,7 +155,7 @@ export const Waiting: Story = { args: { scenario: { ...CUSTOMER, priceRead: 'wai
 /** The prices didn't load: each card says so. One press asks again for all. */
 export const FailedOnCards: Story = { args: { scenario: { ...CUSTOMER, priceRead: 'fails' } } };
 
-/** The same with one message above the list, as the store's own lists have it. */
+/** The same with one message above the list. The cards then show nothing. */
 export const FailedAboveList: Story = {
   args: { message: 'list', scenario: { ...CUSTOMER, priceRead: 'fails' } },
 };

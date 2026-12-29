@@ -12,15 +12,14 @@ export function LoadingPrice() {
   );
 }
 
-/** The sentence, and Try again where `onRetry` is given. */
+/** The sentence, and Try again. */
 export function FailedPrice({
   retryClassName,
   onRetry,
 }: {
   retryClassName?: string;
-  onRetry?: () => void;
+  onRetry: () => void;
 }) {
-  if (!onRetry) return PRICE_FAILED_NOTE;
   return (
     <>
       {PRICE_FAILED_NOTE}{' '}

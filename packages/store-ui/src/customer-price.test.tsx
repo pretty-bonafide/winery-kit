@@ -71,15 +71,13 @@ describe('CustomerPrice', () => {
     expect(render({ kind: 'loading' })).toEqual(['amount: Loading price\u00a0']);
   });
 
-  it('36: the sentence, with Try again or, under a message above the list, without', () => {
+  it('36: the sentence, with Try again; under a message above the list the card says nothing', () => {
     expect(render({ kind: 'failed' })).toEqual([
       "failed: The price didn't load. Try again",
       'retry: Try again',
     ]);
     act(() => document.querySelector('button')?.click());
     expect(retry).toHaveBeenCalledOnce();
-    expect(render({ kind: 'failed' }, { hideRetry: true })).toEqual([
-      "failed: The price didn't load.",
-    ]);
+    expect(render({ kind: 'failed' }, { hideFailed: true })).toEqual(['amount: \u00a0']);
   });
 });

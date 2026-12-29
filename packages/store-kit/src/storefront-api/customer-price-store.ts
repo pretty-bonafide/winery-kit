@@ -1,9 +1,10 @@
 // The page's one read of a signed-in customer's prices for its list cards
 // (`POST /pricing/base`: before promotions, up to 500 sizes). Cards name their
 // sizes as they arrive; those named within a short moment go out together, and
-// each size is asked about once per page. Try again asks for every size that
-// failed, in one request. Held in memory only: another customer, or none, is
-// another page load (customer-session-store.ts).
+// no size is asked about twice while the page stays. Try again asks for every
+// size that failed, together. Held in memory only, and dropped when the page
+// goes away: somebody else may have been signed in when it was answered. Once
+// the customer is known again, the cards on the page ask again.
 //
 // Internal: cards use it through `useCustomerPrice`.
 import { answerForCustomer } from './answer-for-customer.js';
@@ -46,7 +47,7 @@ function publish(prices: CustomerPriceState['prices']) {
 
 function send() {
   gathering = undefined;
-  // Left or hidden meanwhile: the sizes wait until the customer is known again.
+  // Being asked who it is: the sizes wait until the customer is known again.
   if (!config || customerSessionStore.getSnapshot().customPrices !== 'on') return;
   const sizes = [...queue];
   queue.clear();
@@ -59,7 +60,7 @@ async function ask(storefrontApi: StorefrontApiConfig, sizes: string[]) {
   const request = {};
   for (const size of sizes) asked.set(size, request);
   const read = await createCustomerContextClient(storefrontApi).fetchBasePrices(sizes);
-  // Given up on, asked again, or signed out meanwhile: this answer is not used.
+  // Given up on, asked again, away or signed out meanwhile: this answer is not used.
   const open = sizes.filter((size) => asked.get(size) === request);
   if (open.length === 0) return;
   const answer = answerForCustomer(read);
@@ -82,6 +83,11 @@ function forget() {
 }
 
 onPageSignedOut(forget);
+customerSessionStore.subscribe(() => {
+  if (customerSessionStore.getSnapshot().customPrices !== 'away') return;
+  forget();
+  for (const key of [...cards].flat()) if (typeof key === 'string') queue.add(key);
+});
 
 export const customerPriceStore = {
   /** A card is on the page, with these sizes. Returns what takes it away. */

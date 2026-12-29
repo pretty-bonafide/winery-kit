@@ -45,8 +45,9 @@ export function shownPrice(variationId: string | undefined, read: PriceRead): Sh
 }
 
 /** What a list card shows for a wine: its lowest price before promotions.
- * `isFrom`: its sizes differ in price, so both amounts are "from" amounts.
- * `price` ("from $40") and `retailNote` ("Retail price from $48") are the texts. */
+ * `isFrom`: its sizes differ in price. `price` ("from $40") and `retailNote`
+ * ("Retail price from $48") are the texts, each with "from" where the sizes
+ * differ in that amount. */
 export type CardPrice =
   | { kind: 'loading' }
   | { kind: 'failed' }
@@ -71,12 +72,18 @@ export function cardPrice(variationIds: readonly string[], read: PriceRead): Car
   const [first] = prices;
   if (!first || prices.length < variationIds.length) return { kind: 'failed' };
   const lowest = prices.reduce((low, price) => (price.cents < low.cents ? price : low), first);
-  const isFrom = prices.some((price) => price.cents !== lowest.cents);
-  const textOf = (cents: number) => `${isFrom ? 'from ' : ''}${formatUsdCents(cents)}`;
-  const shown = { cents: lowest.cents, isFrom, price: textOf(lowest.cents) };
+  const own = lowestOf(prices.map((price) => price.cents));
+  const shown = { cents: own.cents, isFrom: own.isFrom, price: own.text };
   if (lowest.kind === 'retail') return { kind: 'retail', ...shown };
-  const retailCents = Math.min(
-    ...prices.map((price) => (price.kind === 'own' ? price.retailCents : price.cents)),
+  const retail = lowestOf(
+    prices.map((price) => (price.kind === 'own' ? price.retailCents : price.cents)),
   );
-  return { kind: 'own', ...shown, retailCents, retailNote: `Retail price ${textOf(retailCents)}` };
+  const retailNote = `Retail price ${retail.text}`;
+  return { kind: 'own', ...shown, retailCents: retail.cents, retailNote };
+}
+
+function lowestOf(amounts: readonly number[]) {
+  const cents = Math.min(...amounts);
+  const isFrom = amounts.some((amount) => amount !== cents);
+  return { cents, isFrom, text: `${isFrom ? 'from ' : ''}${formatUsdCents(cents)}` };
 }

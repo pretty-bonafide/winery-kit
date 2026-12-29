@@ -218,8 +218,14 @@ export function purchaseContextBody(scenario: StoryScenario, variationIds: reado
   };
 }
 
+export interface ListWine {
+  slug: string;
+  title: string;
+  sizes: { id: string; retail: number; own?: number }[];
+}
+
 /** The wines of the list stories: two with a price of the customer's own. */
-export const LIST_WINES = [
+export const LIST_WINES: ListWine[] = [
   {
     slug: 'estate-cabernet',
     title: '2022 Estate Cabernet',
@@ -235,18 +241,22 @@ export const LIST_WINES = [
     ],
   },
   { slug: 'estate-rose', title: '2024 Estate Rosé', sizes: [{ id: 'rose', retail: 2800 }] },
-] satisfies {
-  slug: string;
-  title: string;
-  sizes: { id: string; retail: number; own?: number }[];
-}[];
+];
+
+/** One price of the customer's own for both sizes, at $48 and $96 retail. */
+export const SAME_PRICE_WINE: ListWine = {
+  slug: 'library-zinfandel',
+  title: '2018 Library Zinfandel',
+  sizes: [
+    { id: 'zin', retail: 4800, own: 4000 },
+    { id: 'zin-magnum', retail: 9600, own: 4000 },
+  ],
+};
 
 /** POST /pricing/base. A size is named `<story>:<size>`: the page asks about
  * each one once, and every story is a page of its own. */
 function basePricesBody(variationIds: readonly string[]) {
-  const sizes: { id: string; retail: number; own?: number }[] = LIST_WINES.flatMap(
-    (wine) => wine.sizes,
-  );
+  const sizes = [...LIST_WINES, SAME_PRICE_WINE].flatMap((wine) => wine.sizes);
   return {
     signedIn: true,
     prices: variationIds.flatMap((variationId) => {

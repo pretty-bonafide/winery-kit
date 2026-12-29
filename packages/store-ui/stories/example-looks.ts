@@ -112,7 +112,7 @@ export const EXAMPLE_STYLES = `
 .sx-card-price { display: flex; flex-wrap: wrap; gap: 2px 8px; align-content: start; align-items: baseline; min-height: 64px; font-size: 14px; }
 .sx-card-price .sx-eyebrow { flex-basis: 100%; }
 .sx-card-amount { font-family: var(--sx-display); font-size: 18px; }
-.sx-list-message { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 14px; margin: 0 0 20px; }
+.sx-list-message { font-size: 14px; margin: 0 0 20px; }
 .sx-cart-status { margin-top: 20px; font-size: 12px; color: var(--sx-muted); display: flex; gap: 12px; align-items: center; }
 .sx-cart-status button { font: inherit; font-size: 12px; cursor: pointer; }
 `;

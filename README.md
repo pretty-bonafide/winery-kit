@@ -594,26 +594,42 @@ const action = usePurchaseAction({
 ```
 
 `price.shown` is `undefined` where the site's own price stands. Otherwise its `kind` is
-`loading`, `failed`, `retail` or `own`, and `price` ("$40", or "from $40" for sizes at
-different prices) and `retailNote` ("Retail price $48") are the texts. No card shows an
+`loading`, `failed`, `retail` or `own`, and `price` ("$40") and `retailNote` ("Retail
+price $48") are the texts, each with "from" where the sizes differ in it. No card shows an
 amount before the page's one session read has answered. For a visitor, or a winery
 without custom prices, nothing more is asked. For a customer the sizes named within 50 ms
-go out in one request, each size once per page, and the whole wait is six seconds at most.
+go out together, in requests of up to 500 sizes; cards that arrive later (Load more) make
+a request of their own. A page that was left or hidden asks again when it comes back. The
+whole wait is six seconds at most.
+
 Name every size the card stands for: with one of them unknown, the lowest price is too, and
 the card says "The price didn't load." Leave `variationIds` undefined while the product
-isn't read, never `[]`. When the product read itself failed, Try again
-has to read the product too: wrap `price.retry` for that. A price in the page's built HTML shows before any script runs: leave
-it out.
+isn't read. When the product read itself failed, Try again has to read the product too:
+wrap `price.retry` for that. A price in the page's built HTML shows before any script
+runs: leave it out.
 
 `price.retry()` asks again for every price on the page that didn't load. For one message
-above the list instead of one on each card:
+above the list instead of one on each card, give each `CustomerPrice` `hideFailed`, so
+that a card without a price says nothing, and put this above the list:
 
 ```tsx
-const { somePricesFailed, retry } = useCustomerPrice({ storefrontApi, variationIds: [] });
+const { somePricesFailed, retry } = useFailedPrices(storefrontApi);
+const tryAgain = () => {
+  readFailedProductsAgain(); // your own product reads: the kit doesn't repeat them
+  retry();
+};
+
+<div role="status">
+  {somePricesFailed && (
+    <p>
+      Prices didn't load. <button onClick={tryAgain}>Try again</button> to see what each
+      item costs.
+    </p>
+  )}
+</div>
 ```
 
-and `hideRetry` on each `CustomerPrice`. Keep `CustomerPrice` outside the card's link: it
-can hold a button.
+Keep `CustomerPrice` outside the card's link: it can hold a button.
 
 **`buildStorefrontCartProduct` and `resolveCartProduct`** return the same add as
 before for a product, the captioned add for a fixed bundle, and no `cartProduct`

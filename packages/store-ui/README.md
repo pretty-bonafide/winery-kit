@@ -606,7 +606,7 @@ Everything `<PurchasePanel>` takes except `classes`, `viewCartLabel` and
 | Export | What |
 |--------|------|
 | `usePurchasePanelContext()` | The panel inside the nearest `Root`: everything `usePurchasePanel` returns, plus `unitNoun`. For a custom part. |
-| `CustomerPrice` | The price on a list card, from store-kit's `useCustomerPrice`: `price`, `classes` (`root`, `label`, `amount`, `retail`, `failed`, `retry`), `hideRetry`, and the site's own price as `children`. The store-kit README has the whole card. |
+| `CustomerPrice` | The price on a list card, from store-kit's `useCustomerPrice`: `price`, `classes` (`root`, `label`, `amount`, `retail`, `failed`, `retry`), `hideFailed`, and the site's own price as `children`. The store-kit README has the whole card. |
 | `CheckIcon` | The 16 px check `CartNote` uses (`className` prop). |
 | Types | `CustomerPriceProps`, `CustomerPriceClasses`, `PurchasePanelProps`, `PurchasePanelClasses`, `PurchasePanelRootProps`, `PurchasePanelContextValue`, `PurchasePanelStatesProps`, `PurchaseStateRenderer`, `RetailStateRenderers`, `AllocationStateRenderers`, `SummaryClasses`, `StepperClasses`, `FormatSelectorClasses`, `FormatCardContext`, `OptionSelectorClasses`, `OptionValueContext`. |
 
