@@ -41,6 +41,9 @@ const UNREAD = "The price didn't load.";
 /** The store. Whoever is signed in when it answers gets their own price. */
 class Store {
   signedIn = true;
+  customerId = 'cus_1';
+  /** The winery's switch, as the session answer has it. */
+  customPrices: { customPricesEnabled?: boolean } = { customPricesEnabled: true };
   own: number | null = 4000;
   off = 0;
   items: { id: string; quantity: number }[] = [];
@@ -84,7 +87,11 @@ class Store {
       case 'GET /auth/session':
         return Response.json(
           this.signedIn
-            ? { status: 'authenticated', customer: { id: 'cus_1', firstName: 'Anna' } }
+            ? {
+                status: 'authenticated',
+                customer: { id: this.customerId, firstName: 'Anna' },
+                ...this.customPrices,
+              }
             : { status: 'anonymous' },
         );
       case 'POST /auth/logout':

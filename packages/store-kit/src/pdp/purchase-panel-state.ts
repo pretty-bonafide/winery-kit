@@ -58,7 +58,12 @@ import type {
   StorefrontPurchase,
 } from '../storefront-api/products.js';
 import { bundleComponentTitle, cartLineTitle, variationLabel } from './line-names.js';
-import type { ShownPrice } from './shown-price.js';
+import {
+  type OwnPricePromotion,
+  type PriceRead,
+  type ShownPrice,
+  shownPrice,
+} from './shown-price.js';
 import { type ViewedProduct, viewedProductOf } from './viewed-product.js';
 
 export type PurchaseLens = 'retail' | 'allocation';
@@ -136,8 +141,18 @@ export interface ClubUpsell {
 
 export interface PurchaseSummaryView {
   layout: 'simple' | 'unit' | 'member-inline' | 'member-stacked';
+  /** Empty while the price loads, and when it didn't. */
   price: string;
+  /** The struck price of a promotion. Never set for a customer's own price,
+   * which crosses nothing out: `shown.retailCents` goes beside it. */
   retailPrice?: string;
+  /** What the price is, for a panel that waits for the customer's own
+   * (`PurchasePanelInput.priceRead`). Absent: the price is as it always was. */
+  shown?: ShownPrice;
+  /** With a price of the customer's own: "Retail price $48", to stand beside it. */
+  retailNote?: string;
+  /** With a promotion on it: "Harvest sale: $8 off. You pay $32." */
+  promotionNote?: string;
   caption?: string;
   unit?: string;
   savingsNote?: string;
@@ -213,6 +228,10 @@ export interface PurchasePanelInput {
    * `visitor: 'anonymous'`. */
   signInHref?: string;
   pricing?: VariationPricing[] | null;
+  /** The price read of a visitor who may have prices of their own, or whose
+   * sign-in isn't known: no amount shows before it has answered. Omit it for
+   * everyone else, and `pricing` and the product's public price show at once. */
+  priceRead?: PriceRead;
   availability?: VariationAvailability[] | null;
   memberships?: CustomerMembership[] | null;
   cartLines?: CartLine[];
@@ -258,6 +277,8 @@ export const RESTRICTED_NOTE = 'Reserved for select members. Sign in to check yo
 export const BY_REQUEST_STATUS = 'BY REQUEST';
 export const BY_REQUEST_NOTE =
   'Available by request. Submit a request to purchase — many requests are approved immediately.';
+export const PRICE_FAILED_NOTE = "The price didn't load.";
+export const PRICE_RETRY_LABEL = 'Try again';
 export const REQUEST_CTA_LABEL = 'REQUEST TO PURCHASE';
 
 export function resolveSelectedVariation(
@@ -299,6 +320,11 @@ export function formatSavingsNote(savings: { amount: number; basisPoints: number
   return `You save ${formatUsdCents(savings.amount)} (${trimNumber(savings.basisPoints / 100)}%)`;
 }
 
+function formatPromotionNote({ name, offCents, payCents }: OwnPricePromotion): string {
+  const off = `${formatUsdCents(offCents)} off. You pay ${formatUsdCents(payCents)}.`;
+  return name ? `${name}: ${off}` : off;
+}
+
 export function buildPurchasePanelView(input: PurchasePanelInput): PurchasePanelView {
   const lens = input.lens ?? 'retail';
   const unitNoun = input.unitNoun ?? 'bottle';
@@ -323,7 +349,9 @@ export function buildPurchasePanelView(input: PurchasePanelInput): PurchasePanel
   const options = buildOptionViews(input.options, input.variations, selected);
   const formats =
     !options && input.variations.length > 1
-      ? input.variations.map((variation) => buildFormatView(variation, pricingById))
+      ? input.variations.map((variation) =>
+          buildFormatView(variation, pricingById, input.priceRead),
+        )
       : undefined;
 
   const state =
@@ -364,22 +392,26 @@ export function buildPurchasePanelView(input: PurchasePanelInput): PurchasePanel
         ? formatEntitlementStatus(quantityLimit, unitNoun)
         : undefined;
 
+  const shown = input.priceRead && shownPrice(selected?.id, input.priceRead);
+  const summary = buildSummaryView({
+    fallbackPriceLabel: input.fallbackPriceLabel,
+    // Option groups are a variation selector too: the summary captions the
+    // selected variation the same way it does for multi-format wines.
+    hasFormats: Boolean(formats || options),
+    pricing: selectedPricing,
+    shown,
+    state,
+    unitNoun,
+    variation: selected,
+  });
+
   return {
     state,
     memberBadge,
     formats,
     options,
     selectedVariationId: selected?.id,
-    summary: buildSummaryView({
-      fallbackPriceLabel: input.fallbackPriceLabel,
-      // Option groups are a variation selector too: the summary captions the
-      // selected variation the same way it does for multi-format wines.
-      hasFormats: Boolean(formats || options),
-      pricing: selectedPricing,
-      state,
-      unitNoun,
-      variation: selected,
-    }),
+    summary: shown ? { ...summary, shown } : summary,
     cartLine: cartLine ? { id: cartLine.id, quantity: cartLine.quantity } : undefined,
     cartNote: cartLine ? formatCartNote(cartLine.quantity, unitNoun) : undefined,
     entitlementStatus,
@@ -616,15 +648,23 @@ export function buildSelectedCartInput(
 function buildFormatView(
   variation: StorefrontProductVariation,
   pricingById: Map<string, VariationPricing>,
+  priceRead: PriceRead | undefined,
 ): PurchaseFormatView {
   const pricing = pricingById.get(variation.id);
   const discounted = Boolean(pricing?.savings);
   const priceCents = pricing?.customerPrice ?? variation.price;
-
-  return {
+  const format = {
     id: variation.id,
     name: formatVariationName(variation),
     volume: formatVolume(variation.volumeMl),
+  };
+  const shown = priceRead && shownPrice(variation.id, priceRead);
+  if (shown && shown.kind !== 'retail') {
+    return { ...format, price: shown.kind === 'own' ? formatUsdCents(shown.cents) : '' };
+  }
+
+  return {
+    ...format,
     price: priceCents == null ? '' : formatUsdCents(priceCents),
     retailPrice: discounted && pricing ? formatUsdCents(pricing.retailPrice) : undefined,
   };
@@ -812,11 +852,12 @@ function buildSummaryView(context: {
   fallbackPriceLabel?: string;
   hasFormats: boolean;
   pricing?: VariationPricing;
+  shown?: ShownPrice;
   state: PurchasePanelState;
   unitNoun: string;
   variation?: StorefrontProductVariation;
 }): PurchaseSummaryView {
-  const { fallbackPriceLabel, hasFormats, pricing, state, unitNoun, variation } = context;
+  const { fallbackPriceLabel, hasFormats, pricing, shown, state, unitNoun, variation } = context;
   const retailCents = pricing?.retailPrice ?? variation?.price;
   const discounted = Boolean(pricing?.savings);
   const priceCents = pricing?.customerPrice ?? variation?.price;
@@ -827,6 +868,19 @@ function buildSummaryView(context: {
           .filter(Boolean)
           .join(' · ')
       : undefined;
+
+  if (shown?.kind === 'loading' || shown?.kind === 'failed') {
+    return { layout: 'simple', price: '', caption };
+  }
+  if (shown?.kind === 'own') {
+    return {
+      layout: hasFormats ? 'member-stacked' : 'member-inline',
+      price: formatUsdCents(shown.cents),
+      caption,
+      retailNote: `Retail price ${formatUsdCents(shown.retailCents)}`,
+      promotionNote: shown.promotion && formatPromotionNote(shown.promotion),
+    };
+  }
 
   if (discounted && pricing) {
     return {

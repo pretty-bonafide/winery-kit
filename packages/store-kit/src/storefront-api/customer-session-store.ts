@@ -7,9 +7,12 @@
 // stores a customer token. This module reads who is signed in (once per page
 // load), starts a sign-in (a full page visit to the store), and ends one.
 //
-// The read happens once, with two exceptions: another tab's sign-out while it
-// runs starts it again, and a page the Back button brings back checks that the
-// customer it shows is still signed in. A sign-out reloads the page, which ends
+// The read happens once, with three exceptions: another tab's sign-out while it
+// runs starts it again, Try again after a failed one does (`retryRead`), and a
+// page that comes back checks that the customer it shows is still signed in: one
+// the Back button brings back, and, where the winery has custom prices, one that
+// was hidden. There the customer's own prices are hidden from the moment the page
+// is left until the check has answered. A sign-out reloads the page, which ends
 // every request in flight, so nothing has to be reconciled. A document that
 // outlives its own sign-out is ended in place: the sign-out marks the page signed
 // out (page-sign-out.ts), and from then on every kit store has forgotten the
@@ -30,7 +33,11 @@ import {
 } from '../cart/cart-token-sign-out.js';
 import { createLocalStorageCartTokenStorage } from '../cart/storefront-api-cart-adapter.js';
 import { TOUCH_QUERY_PARAMS } from '../utm/core.js';
-import { type AuthenticatedCustomerSession, createStorefrontAuthClient } from './auth.js';
+import {
+  type AuthenticatedCustomerSession,
+  type CustomerSessionView,
+  createStorefrontAuthClient,
+} from './auth.js';
 import type { StorefrontApiConfig } from './config.js';
 import { hearOtherTabs, type PageSession, stopHearingOtherTabs } from './other-tab-sign-out.js';
 import { hasPageSignedOut, markPageSignedOut, onPageSignedOut } from './page-sign-out.js';
@@ -58,6 +65,11 @@ export interface CustomerSessionState {
   /** The signed-in customer, for display only (an account greeting). Never an
    * authorization fact: the platform decides every request itself. */
   customer: AuthenticatedCustomerSession['customer'] | null;
+  /** Whether the customer's own prices may show. Absent where nobody can have
+   * any: a visitor, or a winery without custom prices. `on` once the read said
+   * who is signed in; `away` while the page is hidden or left; `checking` while
+   * it is asked again; `failed` when that got no answer. Only `on` shows them. */
+  customPrices?: 'on' | 'away' | 'checking' | 'failed';
 }
 
 export interface ConfigureCustomerSessionOptions {
@@ -108,6 +120,9 @@ export interface CustomerSessionStore {
   /** Starts the page's one session read. Every consumer may call it: a call
    * after the first does nothing (one read per page load). */
   configure(options: ConfigureCustomerSessionOptions): void;
+  /** Try again, after the read (`unknown`) or the check of a page that came
+   * back (`customPrices` `failed`) got no answer. Otherwise does nothing. */
+  retryRead(): void;
   getSnapshot(): CustomerSessionState;
   /** The pristine `pending` state, for SSR and the hydration render. */
   getServerSnapshot(): CustomerSessionState;
@@ -188,6 +203,12 @@ function resolveOnPageOrigin(url: string, pageUrl: string, what: string): URL {
   target.username = '';
   target.password = '';
   return target;
+}
+
+function stateOf(view: CustomerSessionView): CustomerSessionState {
+  if (view.status !== 'authenticated') return { status: 'anonymous', customer: null };
+  const { status, customer, customPricesEnabled } = view;
+  return { status, customer, ...(customPricesEnabled ? { customPrices: 'on' } : {}) };
 }
 
 /** The document a URL names: origin, path and query; the fragment, a bare
@@ -322,6 +343,27 @@ export function createCustomerSessionStore(
     return config;
   }
 
+  /** `GET /auth/session`, answered within the deadline or rejected. */
+  function askStore({ storefrontApi, fetcher }: ConfigureCustomerSessionOptions) {
+    const baseFetcher: typeof fetch = fetcher ?? ((input, init) => globalThis.fetch(input, init));
+    const controller = new AbortController();
+    // The read's own client: its requests (the read, and today's platform's
+    // renew-and-retry) stop at the deadline. Nothing else shares this signal.
+    const client = createStorefrontAuthClient(storefrontApi, {
+      fetcher: (input, init) => baseFetcher(input, { ...init, signal: controller.signal }),
+    });
+    return new Promise<CustomerSessionView>((resolve, reject) => {
+      const deadline = setTimeout(() => {
+        reject(new Error(`Customer session read exceeded ${CUSTOMER_SESSION_DEADLINE_MS} ms.`));
+        controller.abort();
+      }, CUSTOMER_SESSION_DEADLINE_MS);
+      client
+        .getSession()
+        .then(resolve, reject)
+        .finally(() => clearTimeout(deadline));
+    });
+  }
+
   function read(active: ConfigureCustomerSessionOptions) {
     // A page that has signed out reads nothing: its session is `anonymous`.
     if (hasPageSignedOut()) {
@@ -329,49 +371,24 @@ export function createCustomerSessionStore(
       return;
     }
     const readGeneration = generation;
-    const baseFetcher: typeof fetch =
-      active.fetcher ?? ((input, init) => globalThis.fetch(input, init));
-    const controller = new AbortController();
-    // The read's own client: its requests (the read, and today's platform's
-    // renew-and-retry) stop at the deadline. Nothing else shares this signal.
-    const client = createStorefrontAuthClient(active.storefrontApi, {
-      fetcher: (input, init) => baseFetcher(input, { ...init, signal: controller.signal }),
-    });
-    let settled = false;
-    const settle = (next: CustomerSessionState, error?: unknown) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(deadline);
-      // Answered after a reset, or after this page signed out: not applied.
-      if (readGeneration !== generation || hasPageSignedOut()) return;
-      if (next.status === 'unknown') {
+    // Answered after a reset, or after this page signed out: not applied.
+    const isStale = () => readGeneration !== generation || hasPageSignedOut();
+    askStore(active).then(
+      (view) => {
+        if (!isStale()) publish(stateOf(view));
+      },
+      // A failed request, an error answer, or a 401 the renewal did not cure:
+      // none of them is the store saying "anonymous".
+      (error: unknown) => {
+        if (isStale()) return;
         // Never silent: a signed-in customer shown as signed out needs the
         // breadcrumb.
         console.error(
           '[storefront] customer session read failed: the sign-in is unknown and the visitor is shown signed out.',
           error,
         );
-      }
-      publish(next);
-    };
-    const deadline = setTimeout(() => {
-      controller.abort();
-      settle(
-        { status: 'unknown', customer: null },
-        new Error(`Customer session read exceeded ${CUSTOMER_SESSION_DEADLINE_MS} ms.`),
-      );
-    }, CUSTOMER_SESSION_DEADLINE_MS);
-
-    client.getSession().then(
-      (view) =>
-        settle(
-          view.status === 'authenticated'
-            ? { status: 'authenticated', customer: view.customer }
-            : { status: 'anonymous', customer: null },
-        ),
-      // A failed request, an error answer, or a 401 the renewal did not cure:
-      // none of them is the store saying "anonymous".
-      (error: unknown) => settle({ status: 'unknown', customer: null }, error),
+        publish({ status: 'unknown', customer: null });
+      },
     );
   }
 
@@ -385,32 +402,53 @@ export function createCustomerSessionStore(
     reload: () => getLocation().reload(),
   };
 
-  // A page that comes back from the back-forward cache holds what it held when it
-  // was left: it reloads when it has signed out, or when the customer it shows is
-  // no longer the one signed in (a sign-out on the store, for one).
-  function watchForRestore() {
+  // A page that comes back holds what it held when it was left. From the
+  // back-forward cache it reloads when it has signed out, or when the customer it
+  // shows is no longer the one signed in (a sign-out on the store, for one).
+  // Where the customer may have prices of their own, a page that was only hidden
+  // checks too, and shows none of them from the moment it is left or hidden.
+  function watchForReturn() {
     if (isWatching || typeof window === 'undefined') return;
     isWatching = true;
+    window.addEventListener('pagehide', hideCustomPrices);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') hideCustomPrices();
+      else if (state.customPrices) checkCustomer();
+    });
     window.addEventListener('pageshow', (event) => {
       if (!event.persisted) return;
       if (hasPageSignedOut()) getLocation().reload();
-      else if (config && state.status === 'authenticated') reloadUnlessStillSignedIn(config);
+      else if (state.status === 'authenticated') checkCustomer();
     });
   }
 
-  function reloadUnlessStillSignedIn({ storefrontApi, fetcher }: ConfigureCustomerSessionOptions) {
-    const shownId = state.customer?.id;
-    createStorefrontAuthClient(storefrontApi, { fetcher })
-      .getSession()
-      .then(
-        (view) => {
-          if (view.status !== 'authenticated' || view.customer.id !== shownId) {
-            getLocation().reload();
-          }
-        },
-        // No answer is not a sign-out: the page stays as it is.
-        () => undefined,
-      );
+  function hideCustomPrices() {
+    if (!state.customPrices || state.status !== 'authenticated') return;
+    // A check under way no longer counts: the page may be away for long.
+    generation += 1;
+    publish({ ...state, customPrices: 'away' });
+  }
+
+  /** Reloads the page unless the customer it shows is still signed in. */
+  function checkCustomer() {
+    if (!config || state.customPrices === 'checking') return;
+    const checkGeneration = generation;
+    const { customer, customPrices } = state;
+    const isStale = () => checkGeneration !== generation || hasPageSignedOut();
+    if (customPrices) publish({ ...state, customPrices: 'checking' });
+    askStore(config).then(
+      (view) => {
+        if (isStale()) return;
+        const next = stateOf(view);
+        const isSame = next.customer?.id === customer?.id;
+        if (!isSame || (customPrices && !next.customPrices)) getLocation().reload();
+        else if (customPrices) publish(next);
+      },
+      // No answer is not a sign-out: the page stays, without the prices.
+      () => {
+        if (customPrices && !isStale()) publish({ ...state, customPrices: 'failed' });
+      },
+    );
   }
 
   function createSignInUrl(returnTo?: string) {
@@ -424,8 +462,15 @@ export function createCustomerSessionStore(
       if (config) return;
       config = next;
       hearOtherTabs(pageSession);
-      watchForRestore();
+      watchForReturn();
       read(next);
+    },
+
+    retryRead() {
+      if (state.customPrices === 'failed') checkCustomer();
+      if (state.status !== 'unknown' || state.customPrices) return;
+      publish({ ...state, customPrices: 'checking' });
+      pageSession.readAgain();
     },
 
     getSnapshot() {

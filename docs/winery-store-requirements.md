@@ -423,8 +423,8 @@ nowhere else: a page on a preview host on another domain, a `*.workers.dev` fall
   `{ status: 'anonymous' }` or `{ status: 'authenticated', customer: { id, firstName?, email? } }`.
   The kit reads it once per page load and every consumer shares the answer: every purchase
   panel given no `session` (both lenses) and any account link the site renders with
-  `useCustomerSession()`. Two cases read again: another tab signs out while the read runs,
-  and the Back button brings back a page that shows a customer. The status is `pending`
+  `useCustomerSession()`. Three cases read again: another tab signs out while the read runs,
+  Try again after a read that failed (`retryRead()`), and a page that comes back (below). The status is `pending`
   until the read ends, then `authenticated` or `anonymous` as the store answered, or
   `unknown` when the read failed, was answered with an error, or had not answered within
   6 s (`CUSTOMER_SESSION_DEADLINE_MS`). `unknown` is logged, renders as signed out, and causes
@@ -483,6 +483,16 @@ nowhere else: a page on a preview host on another domain, a `*.workers.dev` fall
   restored from the back-forward cache that shows a customer reads the session again, and
   reloads when that customer is no longer the one signed in. A tab left open while the
   customer signs out on the store's own pages is not told.
+- **The customer's own prices** (`customPricesEnabled: true` in the session answer, which is
+  the winery's switch; without it none of this applies). The page hides them, in the
+  purchase panel and the kit's drawer, the moment it is left or its tab is hidden, so the
+  browser keeps a page without them. When it comes back, one session read decides within
+  6 s: the same customer, and they return; another or none, and the page reloads; no answer,
+  and they say "The price didn't load." with Try again. `customPrices` on the shared session
+  is `on`, `away`, `checking` or `failed` meanwhile. A page that stays visible while the
+  customer signs out in another tab, on the store's own pages, learns nothing until it is
+  hidden and shown again. A drawer of the site's own over `useCartStore` hides nothing;
+  `useCartSidebar` does.
 - **A page that has signed out sends nothing further and holds nothing of the customer until
   it reloads.** The displayed cart is empty, the purchase panels and the product cards' read
   drop the customer's prices, availability and memberships, and a panel shows a signed-out

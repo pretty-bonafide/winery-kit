@@ -30,17 +30,27 @@ describe('shownPrice', () => {
     [
       'a price of her own',
       answer({ basePrice: 4000, basePriceKind: 'custom', customerPrice: 4000 }),
-      { kind: 'own', cents: 4000 },
+      { kind: 'own', cents: 4000, retailCents: 4800 },
     ],
     [
       'a price of her own above retail',
       answer({ basePrice: 5500, basePriceKind: 'custom', customerPrice: 5500 }),
-      { kind: 'own', cents: 5500 },
+      { kind: 'own', cents: 5500, retailCents: 4800 },
     ],
     [
-      'a price of her own with a promotion: the price before it',
-      answer({ basePrice: 4000, basePriceKind: 'custom', customerPrice: 3200 }),
-      { kind: 'own', cents: 4000 },
+      'a price of her own with a promotion: the price before it, and what it takes off',
+      answer({
+        basePrice: 4000,
+        basePriceKind: 'custom',
+        customerPrice: 3200,
+        appliedPromotions: [{ id: 'p', name: 'Harvest sale' }],
+      }),
+      {
+        kind: 'own',
+        cents: 4000,
+        retailCents: 4800,
+        promotion: { name: 'Harvest sale', offCents: 800, payCents: 3200 },
+      },
     ],
     [
       'retail with a promotion: the price before it',
