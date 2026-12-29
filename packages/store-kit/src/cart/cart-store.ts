@@ -1,7 +1,9 @@
+import { onCartMayBeGone } from '../storefront-api/other-tab-sign-out.js';
 import { hasPageSignedOut, onPageSignedOut } from '../storefront-api/page-sign-out.js';
 import { appendUtmToUrl } from '../utm/core.js';
 import { readStoredAcquisition } from '../utm/storage.js';
 import {
+  noteCartAdapterInUse,
   refuseCartAfterSignOut,
   signedOutCartAction,
   signedOutCartError,
@@ -661,13 +663,68 @@ async function drainLineQueue(localId: string, version: number) {
   }
 }
 
-async function waitForWritableCart() {
+/** Sends every queued write now and waits until each is saved or has failed. */
+async function settleWrites() {
   flushScheduledDrains();
 
   while (drainingLines.size > 0 || drainTimers.size > 0) {
     flushScheduledDrains();
     await Promise.allSettled([...drainingLines.values()]);
   }
+}
+
+/** Reads the cart again on a page that stays open: another tab's sign-out may
+ * have moved the cart shown here. Queued writes are sent first, and an edit made
+ * during the read makes it read once more, so no change is lost. */
+async function readCartAgain() {
+  if (!state.isConfigured) return;
+  const version = adapterVersion;
+  const isStale = () => hasPageSignedOut() || version !== adapterVersion;
+  await refreshPromise?.catch(() => undefined);
+  try {
+    while (!isStale()) {
+      await settleWrites();
+      if (isStale()) return;
+      const generation = cartGeneration;
+      const cart = await adapter.getCart();
+      if (isStale()) return;
+      if (generation === cartGeneration && isOutboxIdle()) {
+        showCartReadAgain(cart);
+        return;
+      }
+    }
+  } catch (error) {
+    // The page keeps the cart it shows.
+    console.error('[storefront] the cart could not be read again', error);
+  }
+}
+
+/** Shows `cart`, keeping this page's own version of each line that is still in
+ * it (its title, price and any failed change) and each line not saved yet. */
+function showCartReadAgain(cart: CartSnapshot) {
+  const savedIds = new Set(cart.lines.map((line) => line.id));
+  const kept: CartLine[] = [];
+  for (const line of currentCart().lines) {
+    const serverId = serverIdFor(line.id);
+    if (serverId === null || savedIds.has(serverId)) {
+      kept.push(line);
+      if (serverId !== null) savedIds.delete(serverId);
+      continue;
+    }
+    failedLineErrors.delete(line.id);
+    serverLineIds.delete(line.id);
+  }
+  seeded = true;
+  bumpCartGeneration();
+  setState({
+    cart: withLines(cart, [...kept, ...cart.lines.filter((line) => savedIds.has(line.id))]),
+    error: failedLineErrors.size > 0 ? state.error : null,
+  });
+  syncPromotions();
+}
+
+async function waitForWritableCart() {
+  await settleWrites();
 
   if (failedLineErrors.size > 0) {
     throw blockedCheckoutError();
@@ -702,6 +759,7 @@ export const cartStore = {
     if (hasPageSignedOut()) return;
     if (options.adapter) {
       adapter = options.adapter;
+      noteCartAdapterInUse(adapter);
       adapterVersion += 1;
       seeded = false;
       forgetPendingWork(cartNotReadyError());
@@ -894,6 +952,8 @@ onPageSignedOut(() => {
   forgetPendingWork(signedOutCartError());
   setState({ cart: emptySnapshot(), error: null, isLoading: false, isMutating: false });
 });
+
+onCartMayBeGone(() => void readCartAgain());
 
 // Standard cross-site event names (all kit-based sites share them); inline
 // scripts and Astro components can poke the store without importing it.

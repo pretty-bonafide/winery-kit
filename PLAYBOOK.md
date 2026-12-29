@@ -172,12 +172,13 @@ RULES.md Rule 5 is the invariant; this is what the reference site does about it:
   - **Sign-out reloads or navigates**: it reloads the page, or goes to the
     on-site URL the site passes (and reloads if that is the same document),
     after the store has moved the cart into the customer's account. The kit
-    sends the cart token under the `tokenStorageKey` of the `storefrontApi` it
-    was configured with (else from a cart adapter's own `tokenStorage`, which
-    must not throw) and then removes it, so pass every island the same
-    `storefrontApi`. It keeps the token only when nobody was signed in on the
+    sends the token of the cart the page uses (a page without `CartRuntime`:
+    the one under the `tokenStorageKey` of the session's `storefrontApi`) and
+    then removes it. Pass every island the same `storefrontApi`; a
+    site-supplied `tokenStorage` must not throw. It keeps the token only when nobody was signed in on the
     store. Only the logout endpoint's own 2xx counts (no redirect followed, no
-    renewal, 6 s to answer in full). The site's other open tabs reload.
+    renewal, 6 s to answer in full). Of the site's other open tabs, one that
+    shows a customer reloads and one that shows a visitor reads its cart again.
   - **A page that has signed out sends nothing further and holds nothing of
     the customer until it reloads**: an empty cart, no customer prices,
     availability or memberships, no session, purchase-context, product-card or cart

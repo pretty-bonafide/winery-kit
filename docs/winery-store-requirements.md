@@ -428,13 +428,13 @@ nowhere else: a page on a preview host on another domain, a `*.workers.dev` fall
   overrides it.
 - **Sign out, then reload or navigate:** `customerSessionStore.signOut()` sends one
   `POST {API}/auth/logout`, with redirects not followed and no renewal; a second call while
-  one runs joins it. The body is `{ "cartToken": "…" }`: the token of the cart on this page
-  (under the `tokenStorageKey` of the `storefrontApi` the session store was configured
-  with, or the default key, so every island gets the same `storefrontApi`; else from a cart
-  adapter's own `tokenStorage`). The store moves that cart into the customer's account and
+  one runs joins it. The body is `{ "cartToken": "…" }`: the token of the cart the page
+  uses, from the storage of the adapter the cart store uses now. A page without a cart
+  runtime takes it from the `tokenStorageKey` of the `storefrontApi` the session store was
+  configured with, or the default key, so every island gets the same `storefrontApi`. The store moves that cart into the customer's account and
   answers `200` with `cart`: `moved`, `nothing_to_move`, `kept_for_checkout`,
   `token_not_valid` or `not_signed_in`. Only the endpoint's own 2xx, read to its end,
-  counts. On it the kit removes the token it sent wherever that token is still stored (a
+  counts. On it the kit removes the token it sent if it is still stored there (a
   new cart from another tab stays); the shared session becomes `anonymous`,
   and the page reloads, or `signOut({ redirectTo })` goes to that URL. `redirectTo` must be
   http(s) on the page's own origin (anything else is refused before the request is sent,
@@ -450,7 +450,10 @@ nowhere else: a page on a preview host on another domain, a `*.workers.dev` fall
   once the store confirmed or refused (a status below 500) that try. A store that answers
   no `cart`, or an empty body, is an older one that moves no cart: the token goes.
 - **Other tabs and restored pages.** A confirmed sign-out writes `pg_signed_out_at_v1` to
-  local storage. The site's other open tabs hear it, forget the customer and reload. A page
+  local storage, which the site's other open tabs hear. One that shows a signed-in customer
+  forgets them and reloads. One that shows a visitor doesn't reload: it saves its queued
+  changes and reads its cart again, so a cart that is gone disappears and a newer one
+  stays. A page
   restored from the back-forward cache that shows a customer reads the session again, and
   reloads when that customer is no longer the one signed in. A tab left open while the
   customer signs out on the store's own pages is not told.

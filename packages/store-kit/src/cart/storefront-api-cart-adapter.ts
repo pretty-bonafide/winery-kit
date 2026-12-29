@@ -1,7 +1,11 @@
 import type { z } from 'zod';
 import { hasPageSignedOut } from '../storefront-api/page-sign-out.js';
 import { cartRefusalOf } from './cart-refusal.js';
-import { guardCartTokenStorage, refuseCartAfterSignOut } from './cart-token-sign-out.js';
+import {
+  guardCartTokenStorage,
+  noteAdapterTokenStorage,
+  refuseCartAfterSignOut,
+} from './cart-token-sign-out.js';
 import type {
   AddToCartInput,
   CartAdapter,
@@ -114,9 +118,9 @@ export function createStorefrontApiCartAdapter(
   // alone. A late write (a held `POST /carts`) is dropped, and so is a late
   // clear (the 404 and rejected-token recoveries below), which could otherwise
   // remove a token another tab has since saved under the same key.
-  const tokenStorage = guardCartTokenStorage(
-    options.tokenStorage ?? createLocalStorageCartTokenStorage(options.tokenStorageKey),
-  );
+  const ownStorage =
+    options.tokenStorage ?? createLocalStorageCartTokenStorage(options.tokenStorageKey);
+  const tokenStorage = guardCartTokenStorage(ownStorage);
   const now = options.now ?? (() => new Date());
   // The store's sign-in cookies ride every cart request, so the platform
   // decides each one for the customer signed in on the store, or for an
@@ -417,7 +421,7 @@ export function createStorefrontApiCartAdapter(
     };
   }
 
-  return {
+  const adapter: CartAdapter = {
     getCart: honoursSignOut(getCart),
     getPromotions: honoursSignOut(getPromotions),
     getQuote: honoursSignOut(getQuote),
@@ -426,6 +430,9 @@ export function createStorefrontApiCartAdapter(
     removeItem: honoursSignOut(removeItem),
     createCheckout: honoursSignOut(createCheckout),
   };
+  // A sign-out sends and removes the token of the adapter the cart store uses.
+  noteAdapterTokenStorage(adapter, ownStorage);
+  return adapter;
 }
 
 function normalizeBaseUrl(baseUrl: string) {

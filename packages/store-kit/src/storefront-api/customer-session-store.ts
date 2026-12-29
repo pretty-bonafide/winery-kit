@@ -21,16 +21,20 @@
 // the store share a registrable domain (`www.example.com` and
 // `store.example.com`). On any other host (a preview on another domain,
 // `localhost`) the read answers anonymous and the visitor is shown signed out.
-import { cartTokenForSignOut, endCartTokenForSignOut } from '../cart/cart-token-sign-out.js';
+import {
+  cartTokenStorageForSignOut,
+  endCartTokenForSignOut,
+  readCartTokenForSignOut,
+} from '../cart/cart-token-sign-out.js';
 import { createLocalStorageCartTokenStorage } from '../cart/storefront-api-cart-adapter.js';
 import { TOUCH_QUERY_PARAMS } from '../utm/core.js';
 import { type AuthenticatedCustomerSession, createStorefrontAuthClient } from './auth.js';
 import type { StorefrontApiConfig } from './config.js';
+import { hearOtherTabs, type PageSession, stopHearingOtherTabs } from './other-tab-sign-out.js';
 import { hasPageSignedOut, markPageSignedOut, onPageSignedOut } from './page-sign-out.js';
 import {
   endsSentCart,
   forgetSignOutTry,
-  isOtherTabSignOut,
   isRefusal,
   noteSignOutTry,
   tellOtherTabsSignedOut,
@@ -55,8 +59,9 @@ export interface CustomerSessionState {
 }
 
 export interface ConfigureCustomerSessionOptions {
-  /** The same value the cart uses: a sign-out sends and removes the cart token
-   * under its `tokenStorageKey` (the default key when none is set). */
+  /** The same value the cart uses. On a page with no `CartRuntime` a sign-out
+   * sends and removes the cart token under its `tokenStorageKey` (the default
+   * key when none is set). */
   storefrontApi: StorefrontApiConfig & { tokenStorageKey?: string };
   fetcher?: typeof fetch;
 }
@@ -115,16 +120,17 @@ export interface CustomerSessionStore {
    * not a background request, and it is how the page's account link recovers. */
   signIn(returnTo?: string): void;
   /** Ends the sign-in on the store and moves the cart into the customer's
-   * account (`POST /auth/logout` with the cart token under `tokenStorageKey`,
-   * else from the `tokenStorage` of a cart adapter on this page; one request,
-   * redirects not followed, `CUSTOMER_SESSION_DEADLINE_MS` to answer in full).
+   * account (`POST /auth/logout` with the token of the cart the page uses: the
+   * cart store's adapter keeps it, or on a page with no `CartRuntime` it is under
+   * `tokenStorageKey`; one request, redirects not followed, `CUSTOMER_SESSION_DEADLINE_MS` to answer in full).
    * A call while one is under way joins it. On the endpoint's own 2xx the page
    * has signed out: until it unloads it sends nothing further, applies nothing
    * still in flight and holds nothing of the customer (page-sign-out.ts), and
    * every session store on the page publishes `anonymous`. The token that was
-   * sent is removed where it is still stored, unless the store answered
+   * sent is removed if it is still stored, unless the store answered
    * `not_signed_in` to a first try: that cart is the visitor's and stays. This
-   * site's other open tabs are told, and reload. Then the page reloads (or goes
+   * site's other open tabs are told: one that shows a customer reloads, one that
+   * shows a visitor reads its cart again. Then the page reloads (or goes
    * to `redirectTo`), and the call resolves once that navigation has started. A
    * document the navigation does not replace (the target answers 204, or the
    * visitor stops it) works again after a reload, and is reloaded if it is
@@ -245,8 +251,10 @@ async function endSignInOnStore(
 /** One sign-out of the page: the try is noted before it goes out, and its
  * answer touches only the token and the note of this try. */
 async function signOutOfStore({ storefrontApi, fetcher }: ConfigureCustomerSessionOptions) {
-  const storage = createLocalStorageCartTokenStorage(storefrontApi.tokenStorageKey);
-  const sentToken = cartTokenForSignOut(storage);
+  const storage = cartTokenStorageForSignOut(
+    createLocalStorageCartTokenStorage(storefrontApi.tokenStorageKey),
+  );
+  const sentToken = readCartTokenForSignOut(storage);
   const isRetry = noteSignOutTry(sentToken);
   let cart: string | undefined;
   try {
@@ -275,7 +283,8 @@ export function createCustomerSessionStore(
   const getLocation = options.location ?? (() => window.location);
   let state = initialState;
   let config: ConfigureCustomerSessionOptions | null = null;
-  // Advances at reset(), so a read begun before it publishes nothing. (A read
+  // Advances at reset() and when a pending read is asked again, so a read begun
+  // before it publishes nothing. (A read
   // still in flight at a sign-out is stopped by the page-wide fact instead.)
   let generation = 0;
   // The sign-out under way: a second press joins it.
@@ -364,20 +373,22 @@ export function createCustomerSessionStore(
     );
   }
 
-  // A sign-out this page did not make. Another tab of this site tells its own;
-  // then nothing of the customer may stay here either, and the reload shows the
-  // page as a signed-out visitor sees it. And a page that comes back from the
-  // back-forward cache holds what it held when it was left: it reloads when it
-  // has signed out, or when the customer it shows is no longer the one signed in
-  // (a sign-out on the store, for one).
-  function watchForSignOutElsewhere() {
+  const pageSession: PageSession = {
+    getStatus: () => state.status,
+    readAgain() {
+      if (!config) return;
+      generation += 1;
+      read(config);
+    },
+    reload: () => getLocation().reload(),
+  };
+
+  // A page that comes back from the back-forward cache holds what it held when it
+  // was left: it reloads when it has signed out, or when the customer it shows is
+  // no longer the one signed in (a sign-out on the store, for one).
+  function watchForRestore() {
     if (isWatching || typeof window === 'undefined') return;
     isWatching = true;
-    window.addEventListener('storage', (event) => {
-      if (!isOtherTabSignOut(event)) return;
-      markPageSignedOut();
-      getLocation().reload();
-    });
     window.addEventListener('pageshow', (event) => {
       if (!event.persisted) return;
       if (hasPageSignedOut()) getLocation().reload();
@@ -410,7 +421,8 @@ export function createCustomerSessionStore(
     configure(next) {
       if (config) return;
       config = next;
-      watchForSignOutElsewhere();
+      hearOtherTabs(pageSession);
+      watchForRestore();
       read(next);
     },
 
@@ -468,6 +480,7 @@ export function createCustomerSessionStore(
     },
 
     reset() {
+      stopHearingOtherTabs(pageSession);
       config = null;
       generation += 1;
       publish(hasPageSignedOut() ? signedOutState : initialState);

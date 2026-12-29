@@ -2,16 +2,16 @@
 // the other open tabs, against a fake store API. The answers and what each
 // means are the store's: "Sign out" in the developer guide "Signing in".
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cartTokenForSignOut, resetCartTokenSignOutForTests } from '../cart/cart-token-sign-out.js';
-import {
-  createLocalStorageCartTokenStorage,
-  createStorefrontApiCartAdapter,
-} from '../cart/storefront-api-cart-adapter.js';
+import { cartStore } from '../cart/cart-store.js';
+import { resetCartTokenSignOutForTests } from '../cart/cart-token-sign-out.js';
+import type { CartAdapter, CartLine, CartSnapshot } from '../cart/cart-types.js';
+import { createStorefrontApiCartAdapter } from '../cart/storefront-api-cart-adapter.js';
 import {
   CUSTOMER_SESSION_DEADLINE_MS,
   CustomerSignOutError,
   createCustomerSessionStore,
 } from './customer-session-store.js';
+import { resetOtherTabSignOutForTests } from './other-tab-sign-out.js';
 import { hasPageSignedOut } from './page-sign-out.js';
 
 const STORE = { baseUrl: 'https://store.example.com/api/public/v1', publishableKey: 'pk_test' };
@@ -33,11 +33,13 @@ const unavailable = said(503, { error: 'sign_out_unavailable' });
 const added: [string, EventListenerOrEventListenerObject][] = [];
 
 /** One page load: its own session store, on the browser's one local storage. */
-async function openPage(options: { tokenStorageKey?: string } = {}) {
+async function openPage(options: { tokenStorageKey?: string; session?: unknown } = {}) {
   resetCartTokenSignOutForTests();
+  resetOtherTabSignOutForTests();
   const answers: Answer[] = [];
   const logouts: RequestInit[] = [];
-  const page = { session: ADA as unknown, sessionReads: 0 };
+  const { session = ADA, ...storefrontApi } = options;
+  const page = { session, sessionReads: 0 };
   const fetcher = (async (input: RequestInfo | URL, init: RequestInit = {}) => {
     if (String(input).endsWith('/auth/session')) {
       page.sessionReads += 1;
@@ -52,7 +54,7 @@ async function openPage(options: { tokenStorageKey?: string } = {}) {
   const store = createCustomerSessionStore({
     location: () => ({ href: 'https://www.example.com/wines', assign: vi.fn(), reload }),
   });
-  store.configure({ storefrontApi: { ...STORE, ...options }, fetcher });
+  store.configure({ storefrontApi: { ...STORE, ...storefrontApi }, fetcher });
   await vi.waitFor(() => expect(store.getSnapshot().status).not.toBe('pending'));
   const press = (answer: Answer) => {
     answers.push(answer);
@@ -66,7 +68,7 @@ async function openPage(options: { tokenStorageKey?: string } = {}) {
     expect(error).toBeInstanceOf(CustomerSignOutError);
     return error as CustomerSignOutError;
   };
-  return { page, store, reload, logouts, press, fail };
+  return { page, store, fetcher, reload, logouts, press, fail };
 }
 
 /** The cart token and the note, as local storage holds them. */
@@ -120,27 +122,47 @@ describe('signOut: the cart token goes with the request', () => {
     expect(stored().cart).toBe('cart-a');
   });
 
-  it('takes it from a cart adapter’s own tokenStorage when the key holds none', async () => {
-    localStorage.clear();
-    const { logouts, press } = await openPage();
-    let token: string | null = 'cart-own';
-    createStorefrontApiCartAdapter({
-      ...STORE,
-      tokenStorage: {
-        getCartToken: () => token,
-        setCartToken: (next) => {
-          token = next;
-        },
-        clearCartToken: () => {
-          token = null;
-        },
-      },
+  /** A cart adapter as `CartRuntime` makes one, under `key`, in use on the page. */
+  const useCart = (key: string, token: string) => {
+    localStorage.setItem(key, token);
+    cartStore.configure({
+      adapter: createStorefrontApiCartAdapter({ ...STORE, tokenStorageKey: key }),
     });
+  };
+
+  it('sends the cart the page uses, not an old one under the key the session was given', async () => {
+    // The header configured the session without the site's new key; the default
+    // key still holds a token from before.
+    const { logouts, press } = await openPage();
+    useCart('example_cart', 'cart-own');
 
     await press(cartIs('moved'));
 
     expect(logouts[0].body).toBe('{"cartToken":"cart-own"}');
-    expect(token).toBeNull();
+    expect(localStorage.getItem('example_cart')).toBeNull();
+    expect(stored().cart).toBe('cart-a');
+  });
+
+  it('sends the cart of the adapter in use now, not of one used before', async () => {
+    const { logouts, press } = await openPage();
+    useCart('first_cart', 'cart-first');
+    useCart('second_cart', 'cart-second');
+
+    await press(cartIs('moved'));
+
+    expect(logouts[0].body).toBe('{"cartToken":"cart-second"}');
+    expect(localStorage.getItem('second_cart')).toBeNull();
+    expect(localStorage.getItem('first_cart')).toBe('cart-first');
+  });
+
+  it('sends no token when the cart the page uses has none', async () => {
+    const { logouts, press } = await openPage();
+    useCart('example_cart', '');
+
+    await press(said(200, { status: 'anonymous' }));
+
+    expect(logouts[0].body).toBe('{}');
+    expect(stored()).toEqual({ cart: 'cart-a', note: null });
   });
 
   it('signs out without a cart: no token, no note', async () => {
@@ -362,6 +384,158 @@ describe('a sign-out this page did not make', () => {
     expect(stored().cart).toBe('cart-a');
   });
 
+  it('two session stores on the page: one reload', async () => {
+    const { fetcher, reload } = await openPage();
+    const own = createCustomerSessionStore({
+      location: () => ({ href: 'https://www.example.com/wines', assign: vi.fn(), reload }),
+    });
+    own.configure({ storefrontApi: STORE, fetcher });
+    await vi.waitFor(() => expect(own.getSnapshot().status).toBe('authenticated'));
+
+    storageEvent(SIGNED_OUT, '1');
+
+    expect(reload).toHaveBeenCalledOnce();
+    expect(own.getSnapshot().status).toBe('anonymous');
+  });
+
+  it('a tab still waiting for its session asks again, and does not reload', async () => {
+    resetCartTokenSignOutForTests();
+    resetOtherTabSignOutForTests();
+    const answers: ((response: Response) => void)[] = [];
+    const reload = vi.fn();
+    const store = createCustomerSessionStore({
+      location: () => ({ href: 'https://www.example.com/wines', assign: vi.fn(), reload }),
+    });
+    store.configure({
+      storefrontApi: STORE,
+      fetcher: () => new Promise<Response>((resolve) => answers.push(resolve)),
+    });
+
+    storageEvent(SIGNED_OUT, '1');
+    answers[1](new Response('{"status":"anonymous"}'));
+    await vi.waitFor(() => expect(store.getSnapshot().status).toBe('anonymous'));
+    // Answered before the sign-out: too late to count.
+    answers[0](new Response(JSON.stringify(ADA)));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(store.getSnapshot().status).toBe('anonymous');
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  describe('in a tab that shows a visitor', () => {
+    const line = (id: string, quantity: number): CartLine => ({
+      id,
+      productId: id,
+      title: id,
+      quantity,
+      unitPrice: 4800,
+    });
+    const cartOf = (...lines: CartLine[]): CartSnapshot => ({
+      id: 'cart',
+      currency: 'USD',
+      itemCount: lines.reduce((sum, { quantity }) => sum + quantity, 0),
+      subtotal: 0,
+      checkoutUrl: '',
+      lines,
+      updatedAt: '',
+    });
+    /** The store's side of the visitor's cart, and the page showing it. */
+    async function visitorPage(...lines: CartLine[]) {
+      const opened = await openPage({ session: { status: 'anonymous' } });
+      const remote = { cart: cartOf(...lines) };
+      const adapter = {
+        getCart: vi.fn(async () => remote.cart),
+        addItem: vi.fn(async () => remote.cart),
+        updateItem: vi.fn(async (id: string, quantity: number) => {
+          remote.cart = cartOf(
+            ...remote.cart.lines.map((each) => (each.id === id ? { ...each, quantity } : each)),
+          );
+          return remote.cart;
+        }),
+        removeItem: vi.fn(async () => remote.cart),
+        createCheckout: vi.fn(async () => ({ url: '' })),
+      } satisfies CartAdapter;
+      cartStore.configure({ adapter, initialCart: null });
+      // `initialCart: null` does not count as a cart already read.
+      await cartStore.refresh();
+      return { ...opened, remote, adapter };
+    }
+    const shown = () =>
+      cartStore.getSnapshot().cart?.lines.map(({ id, quantity }) => [id, quantity]);
+
+    it('a change made just before the signal is saved and stays; nothing reloads', async () => {
+      const { adapter, reload } = await visitorPage(line('L1', 1));
+
+      void cartStore.updateItem('L1', 2);
+      storageEvent(SIGNED_OUT, '1');
+      await vi.waitFor(() => expect(adapter.getCart).toHaveBeenCalledTimes(2));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(adapter.updateItem).toHaveBeenCalledWith('L1', 2);
+      expect(shown()).toEqual([['L1', 2]]);
+      expect(hasPageSignedOut()).toBe(false);
+      expect(reload).not.toHaveBeenCalled();
+      expect(stored().cart).toBe('cart-a');
+    });
+
+    it('a change made while the cart is read stays too', async () => {
+      const { adapter, remote } = await visitorPage(line('L1', 1));
+      const old = remote.cart;
+      adapter.getCart.mockImplementationOnce(async () => {
+        void cartStore.updateItem('L1', 3);
+        return old;
+      });
+
+      storageEvent(SIGNED_OUT, '1');
+      await vi.waitFor(() => expect(adapter.getCart).toHaveBeenCalledTimes(3));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(adapter.updateItem).toHaveBeenCalledWith('L1', 3);
+      expect(shown()).toEqual([['L1', 3]]);
+    });
+
+    it('a cart that is gone disappears, with a failed change to it', async () => {
+      const { adapter, remote, reload } = await visitorPage(line('L1', 1));
+      adapter.updateItem.mockRejectedValueOnce(new Error('no cart'));
+      remote.cart = cartOf();
+
+      void cartStore.updateItem('L1', 2);
+      storageEvent(SIGNED_OUT, '1');
+      await vi.waitFor(() => expect(shown()).toEqual([]));
+
+      expect(cartStore.getSnapshot()).toMatchObject({ error: null, lineSync: {} });
+      expect(reload).not.toHaveBeenCalled();
+    });
+
+    it('a newer cart shows, and a line that could not be saved stays with it', async () => {
+      const { adapter, remote } = await visitorPage(line('L1', 1));
+      adapter.addItem.mockRejectedValueOnce(new Error('offline'));
+      remote.cart = cartOf(line('L2', 1));
+
+      void cartStore.addItem({
+        productId: 'p3',
+        purchaseOptionId: 'v3',
+        display: { title: 'Rosé', unitPrice: 2000 },
+      });
+      storageEvent(SIGNED_OUT, '1');
+      await vi.waitFor(() => expect(shown()?.map(([id]) => id)).toContain('L2'));
+
+      expect(cartStore.getSnapshot().cart?.lines.map(({ title }) => title)).toEqual(['Rosé', 'L2']);
+      expect(Object.keys(cartStore.getSnapshot().lineSync)).toHaveLength(1);
+    });
+
+    it('a failed read leaves the cart as it is', async () => {
+      const { adapter } = await visitorPage(line('L1', 1));
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      adapter.getCart.mockRejectedValueOnce(new Error('offline'));
+
+      storageEvent(SIGNED_OUT, '1');
+      await vi.waitFor(() => expect(error).toHaveBeenCalled());
+
+      expect(shown()).toEqual([['L1', 1]]);
+    });
+  });
+
   it('any other change of storage does nothing', async () => {
     const { store, reload } = await openPage();
 
@@ -395,13 +569,5 @@ describe('a sign-out this page did not make', () => {
 
     expect(page.sessionReads).toBe(3);
     expect(reload).not.toHaveBeenCalled();
-  });
-});
-
-describe('cartTokenForSignOut', () => {
-  it('is undefined with no token anywhere', () => {
-    localStorage.clear();
-    resetCartTokenSignOutForTests();
-    expect(cartTokenForSignOut(createLocalStorageCartTokenStorage())).toBeUndefined();
   });
 });
