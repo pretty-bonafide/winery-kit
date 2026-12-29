@@ -317,22 +317,15 @@ export function createCustomerSessionStore(
   // The sign-out under way: a second press joins it.
   let signingOut: Promise<void> | null = null;
   let isWatching = false;
-  let hasLeft = false;
-  const isAway = () =>
-    hasLeft || (typeof document !== 'undefined' && document.visibilityState === 'hidden');
+  // How often the page was left or hidden.
+  let absences = 0;
   const listeners = new Set<() => void>();
 
   // Every subscriber hears every publication: one that throws is reported to
   // the page's error handling (rethrown in a microtask) and stops neither the
   // others nor the caller (a sign-out still reloads or navigates).
-  //
-  // A page that is away (left, or hidden) shows none of the customer's own
-  // prices, whatever is published meanwhile and whenever its answer comes.
   function publish(next: CustomerSessionState) {
-    state =
-      isAway() && next.status === 'authenticated' && next.customPrices
-        ? { ...next, customPrices: 'away' }
-        : next;
+    state = next;
     for (const listener of listeners) {
       try {
         listener();
@@ -377,6 +370,16 @@ export function createCustomerSessionStore(
     });
   }
 
+  const isHidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden';
+
+  /** Starts with a request. What it returns says whether the page was seen from
+   * then until now: only then does an answer show the customer's own prices.
+   * Somebody else may have signed in while it was away. */
+  function watchPage() {
+    const before = isHidden() ? null : absences;
+    return () => before === absences;
+  }
+
   function read(active: ConfigureCustomerSessionOptions) {
     // A page that has signed out reads nothing: its session is `anonymous`.
     if (hasPageSignedOut()) {
@@ -384,11 +387,18 @@ export function createCustomerSessionStore(
       return;
     }
     const readGeneration = generation;
+    const wasSeen = watchPage();
     // Answered after a reset, or after this page signed out: not applied.
     const isStale = () => readGeneration !== generation || hasPageSignedOut();
     askStore(active).then(
       (view) => {
-        if (!isStale()) publish(stateOf(view));
+        if (isStale()) return;
+        const next = stateOf(view);
+        if (!next.customPrices || wasSeen()) publish(next);
+        else {
+          publish({ ...next, customPrices: 'away' });
+          checkCustomer();
+        }
       },
       // A failed request, an error answer, or a 401 the renewal did not cure:
       // none of them is the store saying "anonymous".
@@ -423,21 +433,12 @@ export function createCustomerSessionStore(
   function watchForReturn() {
     if (isWatching || typeof window === 'undefined') return;
     isWatching = true;
-    window.addEventListener('pagehide', () => {
-      hasLeft = true;
-      hideCustomPrices();
-    });
+    window.addEventListener('pagehide', hideCustomPrices);
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'hidden') {
-        hideCustomPrices();
-        return;
-      }
-      // Comes before `pageshow` when the Back button brings the page back.
-      hasLeft = false;
-      if (state.customPrices) checkCustomer();
+      if (isHidden()) hideCustomPrices();
+      else if (state.customPrices) checkCustomer();
     });
     window.addEventListener('pageshow', (event) => {
-      hasLeft = false;
       if (!event.persisted) return;
       if (hasPageSignedOut()) getLocation().reload();
       else if (state.status === 'authenticated') checkCustomer();
@@ -445,20 +446,22 @@ export function createCustomerSessionStore(
   }
 
   function hideCustomPrices() {
+    absences += 1;
     if (!state.customPrices || state.status !== 'authenticated') return;
-    // A check under way no longer counts: the page may be away for long.
-    generation += 1;
-    publish(state);
+    publish({ ...state, customPrices: 'away' });
   }
 
   /** Reloads the page unless the customer it shows is still signed in. */
   function checkCustomer() {
     if (!config || state.customPrices === 'checking') return;
     // Still hidden: it is asked once the page is seen.
-    if (state.customPrices && isAway()) return;
+    if (state.customPrices && isHidden()) return;
     const checkGeneration = generation;
+    const wasSeen = watchPage();
     const { customer, customPrices } = state;
-    const isStale = () => checkGeneration !== generation || hasPageSignedOut();
+    // Away meanwhile: the return has started a check of its own.
+    const isStale = () =>
+      checkGeneration !== generation || hasPageSignedOut() || Boolean(customPrices && !wasSeen());
     if (customPrices) publish({ ...state, customPrices: 'checking' });
     askStore(config).then(
       (view) => {
@@ -558,7 +561,6 @@ export function createCustomerSessionStore(
     reset() {
       stopHearingOtherTabs(pageSession);
       config = null;
-      hasLeft = false;
       generation += 1;
       publish(hasPageSignedOut() ? signedOutState : initialState);
     },

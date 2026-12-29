@@ -157,23 +157,27 @@ const retry = async () => {
   await pass(100);
 };
 
+// The events in the order browsers send them.
 let visibility: DocumentVisibilityState = 'visible';
-const hide = () =>
-  act(() => {
-    visibility = 'hidden';
-    document.dispatchEvent(new Event('visibilitychange'));
-  });
+const turn = (next: DocumentVisibilityState) => {
+  visibility = next;
+  document.dispatchEvent(new Event('visibilitychange'));
+};
+const hide = () => act(() => turn('hidden'));
 const comeBack = async (wait = 100) => {
-  act(() => {
-    visibility = 'visible';
-    document.dispatchEvent(new Event('visibilitychange'));
-  });
+  act(() => turn('visible'));
   await pass(wait);
 };
-const leave = () => act(() => void window.dispatchEvent(new Event('pagehide')));
+const leave = () =>
+  act(() => {
+    window.dispatchEvent(new Event('pagehide'));
+    turn('hidden');
+  });
 const goBack = async (wait = 100) => {
-  const event = Object.assign(new Event('pageshow'), { persisted: true });
-  act(() => void window.dispatchEvent(event));
+  act(() => {
+    turn('visible');
+    window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
+  });
   await pass(wait);
 };
 
@@ -488,6 +492,63 @@ describe('a page that is left or hidden, and comes back', () => {
       await pass(600);
       expect(shown()).toBe('$40 | Retail price $48');
       expect(count(SESSION)).toBe(2);
+    });
+
+  for (const [what, go, back] of ways) {
+    it(`${what}, and another customer meanwhile: an answer asked for before it counts for nothing`, async () => {
+      store.answers[SESSION] = 2;
+      await loadPage();
+      go();
+      await pass(500);
+      store.customer = 'cus_2';
+      await back(5000);
+      expect([...named]).toEqual([]);
+      expect(reload).toHaveBeenCalledOnce();
+      expect(count(SESSION)).toBe(2);
+    });
+
+    it(`${what}, and back before the answer: the same customer is asked about once more`, async () => {
+      store.answers[SESSION] = 2;
+      await loadPage();
+      go();
+      await pass(500);
+      await back(1500);
+      expect([shown(), [...named], count(SESSION)]).toEqual(['', [], 2]);
+      await pass(2100);
+      expect(shown()).toBe('$40 | Retail price $48');
+      expect([count(SESSION), reload.mock.calls.length]).toEqual([2, 0]);
+    });
+
+    it(`${what}, again during that check: it is asked once more, and no price shows before`, async () => {
+      store.answers[SESSION] = 2;
+      await loadPage();
+      go();
+      await back(2000);
+      expect(count(SESSION)).toBe(2);
+      go();
+      await pass(500);
+      await back(1900);
+      expect([[...named], count(SESSION)]).toEqual([[], 3]);
+      await pass(300);
+      expect(shown()).toBe('$40 | Retail price $48');
+      expect(count(SESSION)).toBe(3);
+    });
+  }
+
+  for (const [who, customer, session] of [
+    ['a visitor', null, {}],
+    ['a customer with the switch off', 'cus_1', { customPricesEnabled: false }],
+    ['a customer with the switch missing', 'cus_1', {}],
+  ] as const)
+    it(`${who} hides the tab and returns before the answer: nothing more is asked`, async () => {
+      Object.assign(store, { customer, session });
+      store.answers[SESSION] = 2;
+      await loadPage();
+      hide();
+      await pass(500);
+      await comeBack(5000);
+      expect(kind()).toBeUndefined();
+      expect(count(SESSION)).toBe(1);
     });
 
   for (const [what, before, after] of [
