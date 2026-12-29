@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cartStore } from '../cart/cart-store.js';
 import { resetCartTokenSignOutForTests } from '../cart/cart-token-sign-out.js';
-import type { CartAdapter, CartLine, CartSnapshot } from '../cart/cart-types.js';
+import type { CartAdapter, CartSnapshot } from '../cart/cart-types.js';
 import { createStorefrontApiCartAdapter } from '../cart/storefront-api-cart-adapter.js';
 import {
   CUSTOMER_SESSION_DEADLINE_MS,
@@ -422,118 +422,44 @@ describe('a sign-out this page did not make', () => {
     expect(reload).not.toHaveBeenCalled();
   });
 
-  describe('in a tab that shows a visitor', () => {
-    const line = (id: string, quantity: number): CartLine => ({
-      id,
-      productId: id,
-      title: id,
-      quantity,
-      unitPrice: 4800,
-    });
-    const cartOf = (...lines: CartLine[]): CartSnapshot => ({
+  it('a tab that shows a visitor does nothing: its queued change is written once', async () => {
+    const { page, reload } = await openPage({ session: { status: 'anonymous' } });
+    const cartOf = (quantity: number): CartSnapshot => ({
       id: 'cart',
       currency: 'USD',
-      itemCount: lines.reduce((sum, { quantity }) => sum + quantity, 0),
-      subtotal: 0,
+      itemCount: quantity,
+      subtotal: 4800 * quantity,
       checkoutUrl: '',
-      lines,
+      lines: [{ id: 'L1', productId: 'p1', title: 'Cab', quantity, unitPrice: 4800 }],
       updatedAt: '',
     });
-    /** The store's side of the visitor's cart, and the page showing it. */
-    async function visitorPage(...lines: CartLine[]) {
-      const opened = await openPage({ session: { status: 'anonymous' } });
-      const remote = { cart: cartOf(...lines) };
-      const adapter = {
-        getCart: vi.fn(async () => remote.cart),
-        addItem: vi.fn(async () => remote.cart),
-        updateItem: vi.fn(async (id: string, quantity: number) => {
-          remote.cart = cartOf(
-            ...remote.cart.lines.map((each) => (each.id === id ? { ...each, quantity } : each)),
-          );
-          return remote.cart;
-        }),
-        removeItem: vi.fn(async () => remote.cart),
-        createCheckout: vi.fn(async () => ({ url: '' })),
-      } satisfies CartAdapter;
-      cartStore.configure({ adapter, initialCart: null });
-      // `initialCart: null` does not count as a cart already read.
-      await cartStore.refresh();
-      return { ...opened, remote, adapter };
-    }
-    const shown = () =>
-      cartStore.getSnapshot().cart?.lines.map(({ id, quantity }) => [id, quantity]);
+    const adapter = {
+      getCart: vi.fn(async () => cartOf(1)),
+      addItem: vi.fn(async () => cartOf(1)),
+      updateItem: vi.fn(async (_id: string, quantity: number) => cartOf(quantity)),
+      removeItem: vi.fn(async () => cartOf(1)),
+      createCheckout: vi.fn(async () => ({ url: '' })),
+    } satisfies CartAdapter;
+    cartStore.configure({ adapter, initialCart: null });
+    await cartStore.refresh();
 
-    it('a change made just before the signal is saved and stays; nothing reloads', async () => {
-      const { adapter, reload } = await visitorPage(line('L1', 1));
+    void cartStore.updateItem('L1', 2);
+    storageEvent(SIGNED_OUT, '1');
+    // Still queued: the signal does not send it early.
+    expect(adapter.updateItem).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(adapter.updateItem).toHaveBeenCalled(), { timeout: 2000 });
+    // Long enough for a second write or a late read to show.
+    await new Promise((resolve) => setTimeout(resolve, 600));
 
-      void cartStore.updateItem('L1', 2);
-      storageEvent(SIGNED_OUT, '1');
-      await vi.waitFor(() => expect(adapter.getCart).toHaveBeenCalledTimes(2));
-      await new Promise((resolve) => setTimeout(resolve, 0));
-
-      expect(adapter.updateItem).toHaveBeenCalledWith('L1', 2);
-      expect(shown()).toEqual([['L1', 2]]);
-      expect(hasPageSignedOut()).toBe(false);
-      expect(reload).not.toHaveBeenCalled();
-      expect(stored().cart).toBe('cart-a');
-    });
-
-    it('a change made while the cart is read stays too', async () => {
-      const { adapter, remote } = await visitorPage(line('L1', 1));
-      const old = remote.cart;
-      adapter.getCart.mockImplementationOnce(async () => {
-        void cartStore.updateItem('L1', 3);
-        return old;
-      });
-
-      storageEvent(SIGNED_OUT, '1');
-      await vi.waitFor(() => expect(adapter.getCart).toHaveBeenCalledTimes(3));
-      await new Promise((resolve) => setTimeout(resolve, 0));
-
-      expect(adapter.updateItem).toHaveBeenCalledWith('L1', 3);
-      expect(shown()).toEqual([['L1', 3]]);
-    });
-
-    it('a cart that is gone disappears, with a failed change to it', async () => {
-      const { adapter, remote, reload } = await visitorPage(line('L1', 1));
-      adapter.updateItem.mockRejectedValueOnce(new Error('no cart'));
-      remote.cart = cartOf();
-
-      void cartStore.updateItem('L1', 2);
-      storageEvent(SIGNED_OUT, '1');
-      await vi.waitFor(() => expect(shown()).toEqual([]));
-
-      expect(cartStore.getSnapshot()).toMatchObject({ error: null, lineSync: {} });
-      expect(reload).not.toHaveBeenCalled();
-    });
-
-    it('a newer cart shows, and a line that could not be saved stays with it', async () => {
-      const { adapter, remote } = await visitorPage(line('L1', 1));
-      adapter.addItem.mockRejectedValueOnce(new Error('offline'));
-      remote.cart = cartOf(line('L2', 1));
-
-      void cartStore.addItem({
-        productId: 'p3',
-        purchaseOptionId: 'v3',
-        display: { title: 'Rosé', unitPrice: 2000 },
-      });
-      storageEvent(SIGNED_OUT, '1');
-      await vi.waitFor(() => expect(shown()?.map(([id]) => id)).toContain('L2'));
-
-      expect(cartStore.getSnapshot().cart?.lines.map(({ title }) => title)).toEqual(['Rosé', 'L2']);
-      expect(Object.keys(cartStore.getSnapshot().lineSync)).toHaveLength(1);
-    });
-
-    it('a failed read leaves the cart as it is', async () => {
-      const { adapter } = await visitorPage(line('L1', 1));
-      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-      adapter.getCart.mockRejectedValueOnce(new Error('offline'));
-
-      storageEvent(SIGNED_OUT, '1');
-      await vi.waitFor(() => expect(error).toHaveBeenCalled());
-
-      expect(shown()).toEqual([['L1', 1]]);
-    });
+    expect(adapter.updateItem.mock.calls.map(([id, quantity]) => [id, quantity])).toEqual([
+      ['L1', 2],
+    ]);
+    expect(adapter.getCart).toHaveBeenCalledOnce();
+    expect(page.sessionReads).toBe(1);
+    expect(cartStore.getSnapshot().cart?.lines).toMatchObject([{ id: 'L1', quantity: 2 }]);
+    expect(hasPageSignedOut()).toBe(false);
+    expect(reload).not.toHaveBeenCalled();
+    expect(stored().cart).toBe('cart-a');
   });
 
   it('any other change of storage does nothing', async () => {

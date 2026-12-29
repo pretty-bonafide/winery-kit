@@ -1,4 +1,3 @@
-import { onCartMayBeGone } from '../storefront-api/other-tab-sign-out.js';
 import { hasPageSignedOut, onPageSignedOut } from '../storefront-api/page-sign-out.js';
 import { appendUtmToUrl } from '../utm/core.js';
 import { readStoredAcquisition } from '../utm/storage.js';
@@ -148,11 +147,11 @@ const removedLineSnapshots = new Map<string, CartLine>();
 // --- A page that has signed out -----------------------------------------------
 // Once this page has signed out (storefront-api/page-sign-out.ts) the store
 // is empty (`onPageSignedOut`, at the end of this file), asks the adapter
-// nothing and applies nothing an adapter answers: a reconfiguration changes nothing, a write or
-// checkout the visitor starts reloads the page (once per document) and rejects
-// with `signed_out`, changing nothing, and a write, read or quote still in
-// flight is dropped where it lands. A refresh, a quote or any background call
-// never reloads.
+// nothing and applies nothing an adapter answers: a reconfiguration changes
+// nothing, a write or checkout the visitor starts reloads the page (once per
+// document) and rejects with `signed_out`, changing nothing, and a write, read
+// or quote still in flight is dropped where it lands. A refresh, a quote or any
+// background call never reloads.
 
 // --- Lazy promotion quote -----------------------------------------------------
 // Order promotions come from a separate quote read that only the open cart
@@ -663,68 +662,13 @@ async function drainLineQueue(localId: string, version: number) {
   }
 }
 
-/** Sends every queued write now and waits until each is saved or has failed. */
-async function settleWrites() {
+async function waitForWritableCart() {
   flushScheduledDrains();
 
   while (drainingLines.size > 0 || drainTimers.size > 0) {
     flushScheduledDrains();
     await Promise.allSettled([...drainingLines.values()]);
   }
-}
-
-/** Reads the cart again on a page that stays open: another tab's sign-out may
- * have moved the cart shown here. Queued writes are sent first, and an edit made
- * during the read makes it read once more, so no change is lost. */
-async function readCartAgain() {
-  if (!state.isConfigured) return;
-  const version = adapterVersion;
-  const isStale = () => hasPageSignedOut() || version !== adapterVersion;
-  await refreshPromise?.catch(() => undefined);
-  try {
-    while (!isStale()) {
-      await settleWrites();
-      if (isStale()) return;
-      const generation = cartGeneration;
-      const cart = await adapter.getCart();
-      if (isStale()) return;
-      if (generation === cartGeneration && isOutboxIdle()) {
-        showCartReadAgain(cart);
-        return;
-      }
-    }
-  } catch (error) {
-    // The page keeps the cart it shows.
-    console.error('[storefront] the cart could not be read again', error);
-  }
-}
-
-/** Shows `cart`, keeping this page's own version of each line that is still in
- * it (its title, price and any failed change) and each line not saved yet. */
-function showCartReadAgain(cart: CartSnapshot) {
-  const savedIds = new Set(cart.lines.map((line) => line.id));
-  const kept: CartLine[] = [];
-  for (const line of currentCart().lines) {
-    const serverId = serverIdFor(line.id);
-    if (serverId === null || savedIds.has(serverId)) {
-      kept.push(line);
-      if (serverId !== null) savedIds.delete(serverId);
-      continue;
-    }
-    failedLineErrors.delete(line.id);
-    serverLineIds.delete(line.id);
-  }
-  seeded = true;
-  bumpCartGeneration();
-  setState({
-    cart: withLines(cart, [...kept, ...cart.lines.filter((line) => savedIds.has(line.id))]),
-    error: failedLineErrors.size > 0 ? state.error : null,
-  });
-  syncPromotions();
-}
-
-async function waitForWritableCart() {
-  await settleWrites();
 
   if (failedLineErrors.size > 0) {
     throw blockedCheckoutError();
@@ -952,8 +896,6 @@ onPageSignedOut(() => {
   forgetPendingWork(signedOutCartError());
   setState({ cart: emptySnapshot(), error: null, isLoading: false, isMutating: false });
 });
-
-onCartMayBeGone(() => void readCartAgain());
 
 // Standard cross-site event names (all kit-based sites share them); inline
 // scripts and Astro components can poke the store without importing it.

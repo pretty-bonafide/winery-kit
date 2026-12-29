@@ -1,7 +1,6 @@
 // Another tab of this site signed out. A tab that shows a signed-in customer
-// signs out too and reloads. A tab that shows a visitor has nothing of that
-// customer: it only reads its cart again, since the sign-out may have moved the
-// cart it shows. One handler per page, however many session stores it has.
+// signs out too and reloads, and one still reading its session asks again. Every
+// other tab does nothing. One handler per page, however many session stores it has.
 //
 // Internal: not exported from any entry point.
 import { hasPageSignedOut, markPageSignedOut } from './page-sign-out.js';
@@ -17,7 +16,6 @@ export interface PageSession {
 }
 
 const sessions = new Set<PageSession>();
-const cartReaders = new Set<() => void>();
 
 function onStorage(event: StorageEvent) {
   if (!isOtherTabSignOut(event) || hasPageSignedOut()) return;
@@ -31,7 +29,6 @@ function onStorage(event: StorageEvent) {
   for (const session of open) {
     if (session.getStatus() === 'pending') session.readAgain();
   }
-  for (const readCart of cartReaders) readCart();
 }
 
 /** A session store was configured. Adding the same handler twice does nothing. */
@@ -46,12 +43,7 @@ export function stopHearingOtherTabs(session: PageSession): void {
   sessions.delete(session);
 }
 
-/** The cart store registers how it reads its cart again. */
-export function onCartMayBeGone(readCart: () => void): void {
-  cartReaders.add(readCart);
-}
-
-/** Tests only: a fresh page. The cart store stays registered. */
+/** Tests only: a fresh page. */
 export function resetOtherTabSignOutForTests(): void {
   sessions.clear();
 }

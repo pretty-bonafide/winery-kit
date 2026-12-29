@@ -24,9 +24,9 @@ already calls `customerSessionStore.signOut()` needs no code change.
   memberships are gone from the page at once, also when the page doesn't reload.
   Before, they stayed until the reload.
 - **notice:** after a sign-out, the site's other open tabs that show a signed-in
-  customer reload. A tab that shows a visitor reads its cart again. A signed-in page
-  that comes back with the Back button reads the session again, and reloads when
-  that customer is no longer signed in.
+  customer reload, on pages that read the session (a purchase panel or
+  `useCustomerSession()`). A signed-in page that comes back with the Back button
+  reads the session again, and reloads when that customer is no longer signed in.
 - **notice:** two presses on Sign out at once send one request.
 - **notice:** a sign-out whose answer breaks off fails, with `code`
   `incomplete_answer`. A `503` no longer means that the customer is still signed

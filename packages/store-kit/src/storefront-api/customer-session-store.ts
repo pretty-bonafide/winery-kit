@@ -59,9 +59,9 @@ export interface CustomerSessionState {
 }
 
 export interface ConfigureCustomerSessionOptions {
-  /** The same value the cart uses. On a page with no `CartRuntime` a sign-out
-   * sends and removes the cart token under its `tokenStorageKey` (the default
-   * key when none is set). */
+  /** The same value the cart uses. On a page with no `CartRuntime`, or with a
+   * cart adapter the kit did not make, a sign-out sends and removes the cart
+   * token under its `tokenStorageKey` (the default key when none is set). */
   storefrontApi: StorefrontApiConfig & { tokenStorageKey?: string };
   fetcher?: typeof fetch;
 }
@@ -121,17 +121,17 @@ export interface CustomerSessionStore {
   signIn(returnTo?: string): void;
   /** Ends the sign-in on the store and moves the cart into the customer's
    * account (`POST /auth/logout` with the token of the cart the page uses: the
-   * cart store's adapter keeps it, or on a page with no `CartRuntime` it is under
-   * `tokenStorageKey`; one request, redirects not followed, `CUSTOMER_SESSION_DEADLINE_MS` to answer in full).
+   * cart store's adapter keeps it, or, with no `CartRuntime` or an adapter the
+   * kit did not make, it is under `tokenStorageKey`; one request, redirects not
+   * followed, `CUSTOMER_SESSION_DEADLINE_MS` to answer in full).
    * A call while one is under way joins it. On the endpoint's own 2xx the page
    * has signed out: until it unloads it sends nothing further, applies nothing
    * still in flight and holds nothing of the customer (page-sign-out.ts), and
    * every session store on the page publishes `anonymous`. The token that was
    * sent is removed if it is still stored, unless the store answered
    * `not_signed_in` to a first try: that cart is the visitor's and stays. This
-   * site's other open tabs are told: one that shows a customer reloads, one that
-   * shows a visitor reads its cart again. Then the page reloads (or goes
-   * to `redirectTo`), and the call resolves once that navigation has started. A
+   * site's other open tabs that show a signed-in customer reload. Then the page
+   * reloads (or goes to `redirectTo`), and the call resolves once that navigation has started. A
    * document the navigation does not replace (the target answers 204, or the
    * visitor stops it) works again after a reload, and is reloaded if it is
    * restored from the back-forward cache. Called again on such a page it sends
