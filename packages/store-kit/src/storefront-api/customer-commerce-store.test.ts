@@ -121,8 +121,9 @@ describe('customerCommerceStore', () => {
 
     customerCommerceStore.configure({ storefrontApi: CONFIG, variationIds: ['var_a'] });
     expect(fetcher).toHaveBeenCalledTimes(1);
-    const during = customerCommerceStore.getSnapshot();
     markPageSignedOut();
+    const during = customerCommerceStore.getSnapshot();
+    expect(during.isLoading).toBe(false);
 
     answer(new Response(JSON.stringify(purchaseContextResponse()), { status: 200 }));
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -134,5 +135,27 @@ describe('customerCommerceStore', () => {
 
     expect(fetcher).toHaveBeenCalledTimes(1);
     expect(customerCommerceStore.getSnapshot()).toBe(during);
+  });
+
+  it('forgets the customer’s prices, availability and memberships at the sign-out', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify(purchaseContextResponse()), { status: 200 })),
+    );
+    const { customerCommerceStore } = await loadStore();
+    const { markPageSignedOut } = await import('./page-sign-out');
+    customerCommerceStore.configure({ storefrontApi: CONFIG, variationIds: ['var_a'] });
+    await customerCommerceStore.refresh();
+    expect(customerCommerceStore.getSnapshot().pricing).not.toBeNull();
+
+    markPageSignedOut();
+
+    expect(customerCommerceStore.getSnapshot()).toMatchObject({
+      availability: null,
+      memberships: null,
+      pricing: null,
+      isConfigured: true,
+      isLoading: false,
+    });
   });
 });

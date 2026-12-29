@@ -303,7 +303,7 @@ describe('customerSessionStore: sign out, then reload', () => {
     window.localStorage.setItem(TOKEN_KEY, 'members-cart-token');
     const api = fakeApi({
       'GET /auth/session': () => json(SIGNED_IN),
-      // The contract: 200 on success, with no body to depend on.
+      // An older store: 200 on success, with no body to depend on.
       'POST /auth/logout': () => new Response(null, { status: 200 }),
     });
     const page = fakeLocation();
@@ -751,7 +751,7 @@ describe('customerSessionStore: a document that outlives its own sign-out', () =
     expect(page.events.map((event) => event.action)).toEqual(['assign']);
   });
 
-  it('a failed sign-out registers no pageshow listener', async () => {
+  it('after a failed sign-out, a restored page that still shows the signed-in customer does not reload', async () => {
     for (const logout of [
       () => json({ error: 'sign_out_unavailable' }, 503),
       () => {
@@ -759,11 +759,12 @@ describe('customerSessionStore: a document that outlives its own sign-out', () =
       },
     ] as Route[]) {
       const { page, store } = signedInStore(logout);
+      expect(await waitForStatus(store)).toBe('authenticated');
       await expect(store.signOut()).rejects.toBeInstanceOf(CustomerSignOutError);
       firePageshow(true);
+      await new Promise((resolve) => setTimeout(resolve, 0));
       expect(page.events).toEqual([]);
     }
-    expect(pageshowListeners).toEqual([]);
   });
 
   it('publishes anonymous before it navigates, so a document that stays shows the visitor signed out', async () => {
@@ -1131,12 +1132,11 @@ describe('customerSessionStore: a sign-out has a deadline', () => {
     expect(failure).toBeInstanceOf(CustomerSignOutError);
     expect(failure).toMatchObject({ code: 'timeout', status: undefined });
     expect((failure as Error).message).toContain('did not answer');
-    // Nothing local changed: token kept, no navigation, session as it was, no
-    // listener, no guard latched.
+    // Nothing on the page changed: token kept, no navigation, session as it
+    // was, no guard latched.
     expect(window.localStorage.getItem(TOKEN_KEY)).toBe('members-cart-token');
     expect(page.events).toEqual([]);
     expect(store.getSnapshot().status).toBe('authenticated');
-    expect(pageshowListeners).toEqual([]);
     await expectTokenWritesLand();
   }
 

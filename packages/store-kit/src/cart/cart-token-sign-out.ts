@@ -16,7 +16,7 @@
 // tabs.
 //
 // Internal: not exported from the `cart` entry point. `customerSessionStore`
-// calls `endCartTokensForSignOut()`; the Storefront API cart adapter wraps its
+// calls `cartTokenForSignOut()` and `endCartTokenForSignOut()`; the Storefront API cart adapter wraps its
 // token storage with `guardCartTokenStorage()`.
 import {
   hasPageSignedOut,
@@ -33,8 +33,8 @@ const adapterStorages = new Set<CartTokenStorage>();
 /** Wraps an adapter's token storage. Until this page signs out every call
  * passes through; from then on the adapter does not touch the storage at all:
  * a read finds no token, and a write or a clear is dropped (the sign-out
- * itself clears the unwrapped storage, `endCartTokensForSignOut`). The storage
- * is remembered so a sign-out can remove its token. */
+ * itself clears the unwrapped storage, `endCartTokenForSignOut`). The storage
+ * is remembered so a sign-out can send and remove its token. */
 export function guardCartTokenStorage(storage: CartTokenStorage): CartTokenStorage {
   adapterStorages.add(storage);
   return {
@@ -50,16 +50,31 @@ export function guardCartTokenStorage(storage: CartTokenStorage): CartTokenStora
   };
 }
 
-/** The store confirmed this page's sign-out (the caller has marked the page
- * signed out): the signed-out storefront's token is removed from `storage`
- * (the default storage under the storefront's key, which a page with no cart
- * still holds) and from every cart adapter's storage on this page. A storage
- * that throws while clearing is logged and may keep its token; the others are
- * still cleared, and the sign-out still completes. */
-export function endCartTokensForSignOut(storage: CartTokenStorage): void {
+/** The token of the cart this page holds, for the sign-out to send: from
+ * `storage` (the default storage under the storefront's key, which a page with
+ * no cart still holds), else from a cart adapter's own storage. */
+export function cartTokenForSignOut(storage: CartTokenStorage): string | undefined {
   for (const each of [storage, ...adapterStorages]) {
     try {
-      each.clearCartToken();
+      const token = each.getCartToken();
+      if (token) return token;
+    } catch (error) {
+      console.error('[storefront] sign-out could not read the cart token from storage', error);
+    }
+  }
+  return undefined;
+}
+
+/** The sign-out ended the cart of `sentToken` (the caller has marked the page
+ * signed out): the token is removed from `storage` and from every cart
+ * adapter's storage on this page, each only while it still holds that token,
+ * since another tab may have started a new cart meanwhile. A storage that
+ * throws is logged and may keep its token; the others are still cleared, and
+ * the sign-out still completes. */
+export function endCartTokenForSignOut(storage: CartTokenStorage, sentToken: string): void {
+  for (const each of [storage, ...adapterStorages]) {
+    try {
+      if (each.getCartToken() === sentToken) each.clearCartToken();
     } catch (error) {
       console.error('[storefront] sign-out could not remove the cart token from storage', error);
     }

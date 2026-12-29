@@ -9,6 +9,31 @@ changed and what a site must do to take it: **must** (it will not compile, or it
 breaks), **notice** (it behaves differently with no code change) and **may**
 (opt-in).
 
+## Unreleased
+
+Sign out now moves the cart into the customer's account (WINE-8683). A site that
+already calls `customerSessionStore.signOut()` needs no code change.
+
+- **notice:** `signOut()` sends the token of the cart on this page, and the store
+  keeps those bottles in the customer's account. Before, they were lost to the
+  customer. This needs the store's API of December 29, 2026; an older one still
+  signs out, without moving the cart.
+- **notice:** when nobody was signed in on the store any more, the first sign-out
+  leaves the cart on the site. Before, it was emptied.
+- **notice:** after a sign-out the drawer is empty and the customer's prices and
+  memberships are gone from the page at once, also when the page doesn't reload.
+  Before, they stayed until the reload.
+- **notice:** the site's other open tabs reload after a sign-out. A signed-in page
+  that comes back with the Back button reads the session again, and reloads when
+  that customer is no longer signed in.
+- **notice:** two presses on Sign out at once send one request.
+- **notice:** a sign-out whose answer breaks off fails, with `code`
+  `incomplete_answer`. A `503` no longer means that the customer is still signed
+  in: part of the sign-out may have happened. Say "We couldn't sign you out. Try
+  again." and keep the button; signing out again is safe.
+- **may:** `logout()` of `createStorefrontAuthClient()` takes the cart token and
+  returns what became of the cart in `cart`.
+
 ## [0.20.0] - 2026-12-23
 
 To upgrade a site (details below):

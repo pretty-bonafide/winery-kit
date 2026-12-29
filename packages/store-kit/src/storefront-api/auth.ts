@@ -19,7 +19,11 @@ export type CustomerSessionView = AnonymousCustomerSession | AuthenticatedCustom
 export interface StorefrontAuthClient {
   createLoginUrl(returnTo: string): string;
   getSession(): Promise<CustomerSessionView>;
-  logout(): Promise<CustomerSessionView>;
+  /** `POST /auth/logout` with the token of the cart the page holds. The store
+   * moves that cart into the customer's account and says in `cart` what became
+   * of it (`moved`, `nothing_to_move`, `kept_for_checkout`, `token_not_valid`,
+   * `not_signed_in`). No `cart` without a token, or from an older store. */
+  logout(cartToken?: string): Promise<CustomerSessionView & { cart?: string }>;
   refresh(): Promise<boolean>;
   startLogin(returnTo: string): void;
 }
@@ -114,13 +118,28 @@ export function createStorefrontAuthClient(
     return true;
   }
 
-  // One request. Only the endpoint's own 2xx means the sign-in is over (the
-  // body is not read; the contract promises none): a redirect is not
-  // followed, so it fails like any other non-2xx. No renewal: a failed
-  // sign-out changes nothing on the store.
-  async function logout(): Promise<CustomerSessionView> {
-    const response = await request('/logout', { method: 'POST', redirect: 'manual' });
-    if (response.ok) return { status: 'anonymous' };
+  // One request, never renewed. Only the endpoint's own 2xx, read to its end,
+  // means the sign-in is over: a redirect is not followed, so it fails like any
+  // other non-2xx, and so does an answer that breaks off. An older store may
+  // answer with no `cart`, or with no body at all.
+  async function logout(cartToken?: string) {
+    const response = await request('/logout', {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cartToken }),
+    });
+    if (response.ok) {
+      const text = await response.text();
+      const body = text === '' ? null : parseJson(text);
+      if (body === undefined) {
+        throw new StorefrontAuthError('The answer to the sign-out broke off.', {
+          code: 'incomplete_answer',
+        });
+      }
+      const cart = getString(asRecord(body), 'cart') ?? undefined;
+      return { status: 'anonymous' as const, cart };
+    }
     // A browser shows a redirect it did not follow as an opaque response with
     // status 0: no HTTP status to report.
     if (response.type === 'opaqueredirect' || response.status === 0) {
@@ -144,12 +163,15 @@ function normalizeBaseUrl(baseUrl: string) {
 
 async function readJsonBody(response: Response) {
   const text = await response.text();
-  if (!text) return null;
+  return parseJson(text) ?? null;
+}
 
+/** `undefined` when `text` is not JSON. */
+function parseJson(text: string): unknown {
   try {
     return JSON.parse(text) as unknown;
   } catch {
-    return null;
+    return undefined;
   }
 }
 

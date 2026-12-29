@@ -927,7 +927,44 @@ describe('cartStore — a page that has signed out', () => {
     vi.restoreAllMocks();
   });
 
-  it('a reconfiguration after the sign-out changes nothing: promotions and the displayed cart stay, initialCart included', async () => {
+  it('empties the cart at the sign-out: lines, promotions, quote, failed lines and the saved count', async () => {
+    const quote = { subtotal: 1000, savings: 200, total: 800 };
+    const getQuote = vi.fn(async () => ({ promotions: [FREE_SHIP], totals: quote }));
+    cartStore.configure({ adapter: stubAdapter({ getQuote }), initialCart: L1 });
+    cartStore.openSidebar();
+    await flush();
+    expect(cartStore.getSnapshot().cart?.quote).toEqual(quote);
+    expect(window.localStorage.getItem('pg_cart_item_count_v1')).toBe('1');
+
+    markPageSignedOut();
+
+    const { cart, ...rest } = cartStore.getSnapshot();
+    expect(cart).toMatchObject({ lines: [], itemCount: 0, subtotal: 0, promotions: [] });
+    expect(cart?.quote).toBeUndefined();
+    expect(rest).toMatchObject({ error: null, lineSync: {}, persistedItemCount: 0 });
+    expect(window.localStorage.getItem('pg_cart_item_count_v1')).toBe('0');
+  });
+
+  it('an add still waiting for its answer at the sign-out rejects with signed_out', async () => {
+    const answer = deferred<CartSnapshot>();
+    cartStore.configure({
+      adapter: stubAdapter({ addItem: () => answer.promise }),
+      initialCart: EMPTY,
+    });
+    const add = cartStore
+      .addItem({ kind: 'gift-card', productId: 'gift', purchaseOptionId: 'var_gift' } as never)
+      .catch((error: unknown) => error);
+    await flushDebouncedCartWork();
+
+    markPageSignedOut();
+
+    expect(await add).toMatchObject({ code: 'signed_out' });
+    answer.resolve(L1);
+    await flush();
+    expect(cartStore.getSnapshot().cart?.lines).toEqual([]);
+  });
+
+  it('a reconfiguration after the sign-out changes nothing: the cart stays empty, initialCart included', async () => {
     const other = snapshot('other', [
       { id: 'L9', productId: 'p9', title: 'Other', quantity: 4, unitPrice: 900 },
     ]);
@@ -938,8 +975,8 @@ describe('cartStore — a page that has signed out', () => {
     cartStore.openSidebar();
     await flush();
     expect(cartStore.getSnapshot().cart?.promotions).toEqual([FREE_SHIP]);
-    const before = cartStore.getSnapshot();
     markPageSignedOut();
+    const before = cartStore.getSnapshot();
 
     const later = stubAdapter({ getPromotions: vi.fn(async () => []) });
     for (const options of [
@@ -956,7 +993,7 @@ describe('cartStore — a page that has signed out', () => {
     expect(later.getPromotions).not.toHaveBeenCalled();
   });
 
-  it('a reconfiguration after the sign-out keeps a cart that is loading as loading', async () => {
+  it('a cart that is loading at the sign-out is empty, and stays so through a reconfiguration and its answer', async () => {
     const load = deferred<CartSnapshot>();
     cartStore.configure({
       adapter: stubAdapter({ getCart: () => load.promise }),
@@ -964,19 +1001,19 @@ describe('cartStore — a page that has signed out', () => {
     });
     void cartStore.refresh();
     expect(cartStore.getSnapshot().isLoading).toBe(true);
-    const before = cartStore.getSnapshot();
     markPageSignedOut();
+    const before = cartStore.getSnapshot();
 
     cartStore.configure({ adapter: stubAdapter(), initialCart: L1 });
 
     expect(cartStore.getSnapshot()).toBe(before);
-    expect(cartStore.getSnapshot().isLoading).toBe(true);
+    expect(before).toMatchObject({ isLoading: false, cart: { lines: [], itemCount: 0 } });
     load.resolve(L1);
     await flush();
     expect(cartStore.getSnapshot()).toBe(before);
   });
 
-  it('a reconfiguration after the sign-out keeps a checkout under way as under way', async () => {
+  it('a checkout under way at the sign-out is no longer shown as under way, and rejects', async () => {
     const write = deferred<CartSnapshot>();
     cartStore.configure({
       adapter: stubAdapter({ updateItem: () => write.promise }),
@@ -986,13 +1023,13 @@ describe('cartStore — a page that has signed out', () => {
     const checkout = cartStore.checkout().catch((error: unknown) => error);
     await flush();
     expect(cartStore.getSnapshot().isMutating).toBe(true);
-    const before = cartStore.getSnapshot();
     markPageSignedOut();
+    const before = cartStore.getSnapshot();
 
     cartStore.configure({ adapter: stubAdapter() });
 
     expect(cartStore.getSnapshot()).toBe(before);
-    expect(cartStore.getSnapshot().isMutating).toBe(true);
+    expect(before.isMutating).toBe(false);
     write.resolve(L1);
     expect(await checkout).toMatchObject({ code: 'signed_out' });
   });
@@ -1033,11 +1070,11 @@ describe('cartStore — a page that has signed out', () => {
     expect(reload).not.toHaveBeenCalled();
   });
 
-  it('a refresh after the sign-out reads nothing and keeps the displayed cart', async () => {
+  it('a refresh after the sign-out reads nothing', async () => {
     const getCart = vi.fn(async () => L1);
     cartStore.configure({ adapter: stubAdapter({ getCart }), initialCart: null });
-    const before = cartStore.getSnapshot();
     markPageSignedOut();
+    const before = cartStore.getSnapshot();
 
     await cartStore.refresh();
 
@@ -1057,15 +1094,15 @@ describe('cartStore — a page that has signed out', () => {
         initialCart: null,
       });
       const refresh = cartStore.refresh();
-      const during = cartStore.getSnapshot();
       markPageSignedOut();
+      const after = cartStore.getSnapshot();
 
       land(load);
       await refresh;
       await flush();
 
-      expect(cartStore.getSnapshot()).toBe(during);
-      expect(cartStore.getSnapshot().cart).toBeNull();
+      expect(cartStore.getSnapshot()).toBe(after);
+      expect(cartStore.getSnapshot().cart?.lines).toEqual([]);
       expect(cartStore.getSnapshot().error).toBeNull();
     }
   });
@@ -1073,8 +1110,8 @@ describe('cartStore — a page that has signed out', () => {
   it('a write or a checkout after the sign-out rejects with signed_out, sends nothing and changes nothing', async () => {
     const adapter = stubAdapter();
     cartStore.configure({ adapter, initialCart: L1 });
-    const before = cartStore.getSnapshot();
     markPageSignedOut();
+    const before = cartStore.getSnapshot();
 
     for (const write of [
       () => cartStore.addItem(cab),
@@ -1098,8 +1135,8 @@ describe('cartStore — a page that has signed out', () => {
     const adapter = stubAdapter();
     cartStore.configure({ adapter, initialCart: L1 });
     void cartStore.updateItem('L1', 2);
-    const before = cartStore.getSnapshot();
     markPageSignedOut();
+    const before = cartStore.getSnapshot();
 
     await flushDebouncedCartWork();
 
@@ -1130,8 +1167,8 @@ describe('cartStore — a page that has signed out', () => {
         });
         void write();
         await flushDebouncedCartWork();
-        const before = cartStore.getSnapshot();
         markPageSignedOut();
+        const before = cartStore.getSnapshot();
 
         if (outcome === 'succeeds') gate.resolve(answer);
         else gate.reject(new CartRequestError({ code: 'item_unavailable', message: 'nope' }));
@@ -1149,8 +1186,8 @@ describe('cartStore — a page that has signed out', () => {
     cartStore.configure({ adapter: stubAdapter({ getPromotions }), initialCart: L1 });
     cartStore.openSidebar();
     expect(getPromotions).toHaveBeenCalledTimes(1);
-    const before = cartStore.getSnapshot();
     markPageSignedOut();
+    const before = cartStore.getSnapshot();
 
     quote.resolve([FREE_SHIP]);
     await flush();
@@ -1188,8 +1225,8 @@ describe('cartStore — a page that has signed out', () => {
     });
     const second = cartStore.checkout().catch((error: unknown) => error);
     await flush();
-    const during = cartStore.getSnapshot();
     markPageSignedOut();
+    const during = cartStore.getSnapshot();
     answer.resolve({ url: 'https://checkout.example/session' });
 
     expect(await second).toMatchObject({ code: 'signed_out' });

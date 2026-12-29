@@ -56,7 +56,7 @@ import type {
 } from '../storefront-api/customer-context.js';
 import { createCustomerContextClient } from '../storefront-api/customer-context.js';
 import { customerSessionStore } from '../storefront-api/customer-session-store.js';
-import { hasPageSignedOut } from '../storefront-api/page-sign-out.js';
+import { hasPageSignedOut, onPageSignedOut } from '../storefront-api/page-sign-out.js';
 import type { StorefrontProductVariation, StorefrontPurchase } from '../storefront-api/products.js';
 import { fetchStorefrontProductBySlug } from '../storefront-api/products.js';
 import { notePanelHasSiteSession } from './legacy-session-warning.js';
@@ -297,8 +297,8 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
       : undefined);
   const hasSiteSession = effectiveSession !== undefined;
   // The session settles ONCE per mounted panel: the first settled status is
-  // frozen, so nothing below can ever see the visitor change (a site whose
-  // visitor changes remounts the panel). A later change is a contract violation
+  // frozen, so nothing below can see the visitor change, except to signed out
+  // when the page signs out (a site whose visitor changes remounts the panel). A later change is a contract violation
   // that is logged once, never recovered from.
   const suppliedStatus = effectiveSession?.status;
   const [settledStatus, setSettledStatus] = useState<'anonymous' | 'authenticated' | undefined>(
@@ -318,10 +318,9 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
       }
       return;
     }
-    // The shared read changes after it settled only when this page's sign-out
-    // succeeded (it publishes `anonymous` before the page reloads or
-    // navigates): the kit's own doing, not a site breaking the contract. The
-    // panel keeps what it showed; the reload replaces it.
+    // The shared read changes after it settled only when the page signed out:
+    // the kit's own doing, not a site breaking the contract (the effect that
+    // forgets the customer, below, handles it).
     if (followsSharedSession) return;
     if (suppliedStatus !== settledStatus && !hasLoggedViolation.current) {
       hasLoggedViolation.current = true;
@@ -367,6 +366,21 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
   useEffect(() => {
     setIsHydrated(true);
   }, []);
+
+  // The page signed out: nothing of the customer stays in the panel. It shows
+  // the public price and a signed-out visitor until the page reloads.
+  useEffect(
+    () =>
+      onPageSignedOut(() => {
+        setPricing(null);
+        setAvailability(null);
+        setMemberships(null);
+        setErrorLimit(null);
+        setIsAuthenticated(false);
+        if (followsSharedSession) setSettledStatus('anonymous');
+      }),
+    [followsSharedSession],
+  );
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: slug/cartSeed/storefrontApi/customerContextApi/lens/hasSiteSession are page-render constants.
   useEffect(() => {
@@ -456,10 +470,9 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
     // deadline, whichever comes first. Each of the last two, and an answer with
     // no context, fails open (the platform still refuses the add) and is
     // logged, so the buy button is never left pending and never opens silently.
-    // Once this page has signed out it does not settle at all, whatever status
-    // this panel froze: the client sends nothing, and an answer, a rejection
-    // or the deadline arriving after that moment changes nothing, so the panel
-    // keeps what it showed until the page reloads.
+    // Once this page has signed out it does not settle at all: the client sends
+    // nothing, and an answer, a rejection or the deadline arriving after that
+    // moment changes nothing.
     let cancelled = false;
     let settled = false;
     const isWanted = () => !cancelled && !settled && !hasPageSignedOut();

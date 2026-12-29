@@ -7,23 +7,34 @@
 // stores a customer token. This module reads who is signed in (once per page
 // load), starts a sign-in (a full page visit to the store), and ends one.
 //
-// It keeps no state across requests, page loads or tabs. The read happens once;
-// a sign-out reloads the page, which ends every request in flight and every
-// piece of in-memory state at once, so nothing has to be reconciled. A document
-// that outlives its own sign-out is ended in place: the sign-out marks the page
-// signed out (page-sign-out.ts), and from then on no kit store sends anything
-// or applies anything in flight.
+// The read happens once; a sign-out reloads the page, which ends every request
+// in flight, so nothing has to be reconciled. A document that outlives its own
+// sign-out is ended in place: the sign-out marks the page signed out
+// (page-sign-out.ts), and from then on every kit store has forgotten the
+// customer, sends nothing and applies nothing in flight.
+//
+// Beyond the page it keeps two things in local storage (sign-out-try.ts): the
+// note of a sign-out that got no confirmation, and the time of the last
+// confirmed one, which tells this site's other open tabs.
 //
 // One limit: the browser attaches the store's cookies only where the page and
 // the store share a registrable domain (`www.example.com` and
 // `store.example.com`). On any other host (a preview on another domain,
 // `localhost`) the read answers anonymous and the visitor is shown signed out.
-import { endCartTokensForSignOut } from '../cart/cart-token-sign-out.js';
+import { cartTokenForSignOut, endCartTokenForSignOut } from '../cart/cart-token-sign-out.js';
 import { createLocalStorageCartTokenStorage } from '../cart/storefront-api-cart-adapter.js';
 import { TOUCH_QUERY_PARAMS } from '../utm/core.js';
 import { type AuthenticatedCustomerSession, createStorefrontAuthClient } from './auth.js';
 import type { StorefrontApiConfig } from './config.js';
 import { hasPageSignedOut, markPageSignedOut, onPageSignedOut } from './page-sign-out.js';
+import {
+  endsSentCart,
+  forgetSignOutTry,
+  isOtherTabSignOut,
+  isRefusal,
+  noteSignOutTry,
+  tellOtherTabsSignedOut,
+} from './sign-out-try.js';
 
 /** How long the page's session read may take before it is `unknown`. Bounds
  * how long a buy button waits on the sign-in. A sign-out has the same
@@ -44,8 +55,8 @@ export interface CustomerSessionState {
 }
 
 export interface ConfigureCustomerSessionOptions {
-  /** The same value the cart uses: a sign-out removes the cart token under its
-   * `tokenStorageKey` (the default key when none is set). */
+  /** The same value the cart uses: a sign-out sends and removes the cart token
+   * under its `tokenStorageKey` (the default key when none is set). */
   storefrontApi: StorefrontApiConfig & { tokenStorageKey?: string };
   fetcher?: typeof fetch;
 }
@@ -60,13 +71,12 @@ export interface CustomerSignOutOptions {
 
 /** Why `signOut()` rejected. In every case nothing changed on the page: the
  * cart, session and page are as they were, so show the shopper that the
- * sign-out failed. With a `status` (the store's HTTP status; `503` with `code`
- * `sign_out_unavailable` when the store could not end the sign-in) the store
- * refused and the shopper is still signed in. Without one (the store could not
- * be reached, redirected the sign-out: `code` `redirected`, or did not answer
- * within `CUSTOMER_SESSION_DEADLINE_MS`: `code` `timeout`) the store's outcome
- * is unknown: it may or may not have ended the sign-in, and the next session
- * read says which. */
+ * sign-out failed and offer it again. With a `status` below 500 the store
+ * refused and the shopper is still signed in. With one from 500 up (`503`,
+ * `code` `sign_out_unavailable`), or with none (the store could not be reached;
+ * `code` `redirected`, `incomplete_answer`, or `timeout` after
+ * `CUSTOMER_SESSION_DEADLINE_MS`), the sign-out was not confirmed and part or
+ * all of it may have happened. Calling `signOut()` again is safe. */
 export class CustomerSignOutError extends Error {
   readonly code?: string;
   readonly status?: number;
@@ -104,25 +114,25 @@ export interface CustomerSessionStore {
    * Allowed on a page that has signed out: it is the visitor leaving the page,
    * not a background request, and it is how the page's account link recovers. */
   signIn(returnTo?: string): void;
-  /** Ends the sign-in on the store (`POST /auth/logout`, one request,
-   * redirects not followed, `CUSTOMER_SESSION_DEADLINE_MS` to answer). On the
-   * endpoint's own 2xx the page has signed out: from that moment until it
-   * unloads it sends nothing further and applies nothing still in flight (no
-   * session, purchase-context, product-card or cart request; page-sign-out.ts),
-   * and every session store on the page, this one and any other created with
-   * `createCustomerSessionStore()`, publishes `anonymous`. Then it removes this
-   * storefront's cart token from storage (under `tokenStorageKey`, and from the
-   * `tokenStorage` of every cart adapter created on this page), reloads the
-   * page (or goes to
-   * `redirectTo`), and resolves once that navigation has started. A document
-   * the navigation does not replace (the target answers 204, or the visitor
-   * stops it) reads `anonymous` here, keeps everything else as it showed it,
-   * works again after a reload, and is reloaded if it is restored from the
-   * back-forward cache. Called again on such a page it sends nothing and
-   * reloads or navigates again. On a 503, any other non-2xx, a redirect, a
-   * network failure or no answer in time: rejects with a
-   * `CustomerSignOutError` and changes nothing. Throws, sending nothing, for a
-   * `redirectTo` off this site. */
+  /** Ends the sign-in on the store and moves the cart into the customer's
+   * account (`POST /auth/logout` with the cart token under `tokenStorageKey`,
+   * else from the `tokenStorage` of a cart adapter on this page; one request,
+   * redirects not followed, `CUSTOMER_SESSION_DEADLINE_MS` to answer in full).
+   * A call while one is under way joins it. On the endpoint's own 2xx the page
+   * has signed out: until it unloads it sends nothing further, applies nothing
+   * still in flight and holds nothing of the customer (page-sign-out.ts), and
+   * every session store on the page publishes `anonymous`. The token that was
+   * sent is removed where it is still stored, unless the store answered
+   * `not_signed_in` to a first try: that cart is the visitor's and stays. This
+   * site's other open tabs are told, and reload. Then the page reloads (or goes
+   * to `redirectTo`), and the call resolves once that navigation has started. A
+   * document the navigation does not replace (the target answers 204, or the
+   * visitor stops it) works again after a reload, and is reloaded if it is
+   * restored from the back-forward cache. Called again on such a page it sends
+   * nothing and reloads or navigates again. On a 503, any other non-2xx, a
+   * redirect, a network failure or no full answer in time: rejects with a
+   * `CustomerSignOutError` and changes nothing on the page. Rejects, sending
+   * nothing, for a `redirectTo` off this site. */
   signOut(options?: CustomerSignOutOptions): Promise<void>;
   /** Tests, or a host that must start over: forgets the configuration and the
    * read. A page that has signed out stays `anonymous` and reads nothing. */
@@ -186,7 +196,9 @@ function toSignOutError(error: unknown) {
       ? `Sign-out failed: the store answered ${status}.`
       : code === 'redirected'
         ? 'Sign-out failed: the store redirected the sign-out.'
-        : 'Sign-out failed: the store could not be reached.',
+        : code === 'incomplete_answer'
+          ? 'Sign-out failed: the store’s answer broke off.'
+          : 'Sign-out failed: the store could not be reached.',
     {
       code: typeof code === 'string' ? code : undefined,
       status: hasStatus ? status : undefined,
@@ -195,11 +207,15 @@ function toSignOutError(error: unknown) {
   );
 }
 
-/** `POST /auth/logout`: resolves on the endpoint's own 2xx, otherwise rejects
- * with a `CustomerSignOutError`. Its own client and its own deadline, covering
- * the request and the read of an error body: nothing is shared with the
- * session read. */
-async function endSignInOnStore(storefrontApi: StorefrontApiConfig, fetcher?: typeof fetch) {
+/** `POST /auth/logout`: resolves on the endpoint's own 2xx with what became of
+ * the cart, otherwise rejects with a `CustomerSignOutError`. Its own client and
+ * its own deadline, covering the request and the read of its body: nothing is
+ * shared with the session read. */
+async function endSignInOnStore(
+  storefrontApi: StorefrontApiConfig,
+  cartToken: string | undefined,
+  fetcher?: typeof fetch,
+): Promise<string | undefined> {
   const baseFetcher: typeof fetch = fetcher ?? ((input, init) => globalThis.fetch(input, init));
   const controller = new AbortController();
   let deadline: ReturnType<typeof setTimeout> | undefined;
@@ -218,12 +234,39 @@ async function endSignInOnStore(storefrontApi: StorefrontApiConfig, fetcher?: ty
     fetcher: (input, init) => baseFetcher(input, { ...init, signal: controller.signal }),
   });
   try {
-    await Promise.race([client.logout(), timedOut]);
+    return (await Promise.race([client.logout(cartToken), timedOut])).cart;
   } catch (error) {
     throw error instanceof CustomerSignOutError ? error : toSignOutError(error);
   } finally {
     clearTimeout(deadline);
   }
+}
+
+/** One sign-out of the page: the try is noted before it goes out, and its
+ * answer touches only the token and the note of this try. */
+async function signOutOfStore({ storefrontApi, fetcher }: ConfigureCustomerSessionOptions) {
+  const storage = createLocalStorageCartTokenStorage(storefrontApi.tokenStorageKey);
+  const sentToken = cartTokenForSignOut(storage);
+  const isRetry = noteSignOutTry(sentToken);
+  let cart: string | undefined;
+  try {
+    cart = await endSignInOnStore(storefrontApi, sentToken, fetcher);
+  } catch (error) {
+    if (error instanceof CustomerSignOutError && isRefusal(error.status)) {
+      forgetSignOutTry(sentToken);
+    }
+    throw error;
+  }
+  // The sign-in is over. From this moment until the document unloads, the page
+  // sends nothing further, applies nothing still in flight, writes no cart
+  // token and holds nothing of the customer (page-sign-out.ts).
+  markPageSignedOut();
+  forgetSignOutTry(sentToken);
+  if (sentToken !== undefined && endsSentCart(cart, isRetry)) {
+    endCartTokenForSignOut(storage, sentToken);
+  }
+  // After the token is gone, so that a tab that reloads now finds none.
+  tellOtherTabsSignedOut();
 }
 
 export function createCustomerSessionStore(
@@ -235,6 +278,9 @@ export function createCustomerSessionStore(
   // Advances at reset(), so a read begun before it publishes nothing. (A read
   // still in flight at a sign-out is stopped by the page-wide fact instead.)
   let generation = 0;
+  // The sign-out under way: a second press joins it.
+  let signingOut: Promise<void> | null = null;
+  let isWatching = false;
   const listeners = new Set<() => void>();
 
   // Every subscriber hears every publication: one that throws is reported to
@@ -318,6 +364,42 @@ export function createCustomerSessionStore(
     );
   }
 
+  // A sign-out this page did not make. Another tab of this site tells its own;
+  // then nothing of the customer may stay here either, and the reload shows the
+  // page as a signed-out visitor sees it. And a page that comes back from the
+  // back-forward cache holds what it held when it was left: it reloads when it
+  // has signed out, or when the customer it shows is no longer the one signed in
+  // (a sign-out on the store, for one).
+  function watchForSignOutElsewhere() {
+    if (isWatching || typeof window === 'undefined') return;
+    isWatching = true;
+    window.addEventListener('storage', (event) => {
+      if (!isOtherTabSignOut(event)) return;
+      markPageSignedOut();
+      getLocation().reload();
+    });
+    window.addEventListener('pageshow', (event) => {
+      if (!event.persisted) return;
+      if (hasPageSignedOut()) getLocation().reload();
+      else if (config && state.status === 'authenticated') reloadUnlessStillSignedIn(config);
+    });
+  }
+
+  function reloadUnlessStillSignedIn({ storefrontApi, fetcher }: ConfigureCustomerSessionOptions) {
+    const shownId = state.customer?.id;
+    createStorefrontAuthClient(storefrontApi, { fetcher })
+      .getSession()
+      .then(
+        (view) => {
+          if (view.status !== 'authenticated' || view.customer.id !== shownId) {
+            getLocation().reload();
+          }
+        },
+        // No answer is not a sign-out: the page stays as it is.
+        () => undefined,
+      );
+  }
+
   function createSignInUrl(returnTo?: string) {
     const { storefrontApi, fetcher } = requireConfig('a sign-in');
     const target = resolveSignInReturnTo(returnTo, getLocation().href);
@@ -328,6 +410,7 @@ export function createCustomerSessionStore(
     configure(next) {
       if (config) return;
       config = next;
+      watchForSignOutElsewhere();
       read(next);
     },
 
@@ -353,7 +436,7 @@ export function createCustomerSessionStore(
     },
 
     async signOut(signOutOptions = {}) {
-      const { storefrontApi, fetcher } = requireConfig('a sign-out');
+      const active = requireConfig('a sign-out');
       // Validated before the store is asked, so a `redirectTo` off this site
       // is refused with nothing changed.
       const location = getLocation();
@@ -364,33 +447,17 @@ export function createCustomerSessionStore(
       // A page that has already signed out sends nothing: the sign-in is over,
       // so it only does again what that sign-out did on this page.
       if (!hasPageSignedOut()) {
-        await endSignInOnStore(storefrontApi, fetcher);
-        // The sign-in is over. From this moment until the document unloads,
-        // the page sends nothing further, applies nothing still in flight and
-        // writes no cart token (page-sign-out.ts). Every session store on the
-        // page, this one included, publishes `anonymous` now.
-        markPageSignedOut();
-      }
-      // This storefront's token goes now (under its key, and from the storage
-      // of every cart adapter on this page), then the page reloads or
-      // navigates. Where to is decided now, against the page's URL at this
-      // moment: the current page is reloaded, and a target that is this
-      // document (only the fragment may differ) is gone to and then reloaded,
-      // never left standing.
-      endCartTokensForSignOut(createLocalStorageCartTokenStorage(storefrontApi.tokenStorageKey));
-      // A navigation may not replace this document (the target answers 204,
-      // or the visitor stops it), and back can restore it from the
-      // back-forward cache. Restored, it reloads; while it stands, its
-      // session reads signed out and the rest of it keeps what it showed.
-      if (typeof window !== 'undefined') {
-        window.addEventListener('pageshow', (event) => {
-          if ((event as PageTransitionEvent).persisted) location.reload();
+        const isJoining = signingOut !== null;
+        signingOut ??= signOutOfStore(active).finally(() => {
+          signingOut = null;
         });
+        await signingOut;
+        // The call it joined reloads or navigates.
+        if (isJoining) return;
       }
-      // A subscriber that throws stops nothing (`publish` isolates each one):
-      // the page still reloads or navigates. Usually already published at the
-      // moment the page signed out (above).
-      if (state !== signedOutState) publish(signedOutState);
+      // Where to is decided now, against the page's URL at this moment: the
+      // current page is reloaded, and a target that is this document (only the
+      // fragment may differ) is gone to and then reloaded, never left standing.
       if (target === null) {
         location.reload();
         return;
