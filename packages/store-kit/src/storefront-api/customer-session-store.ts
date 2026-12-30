@@ -67,8 +67,8 @@ export interface CustomerSessionState {
    * authorization fact: the platform decides every request itself. */
   customer: AuthenticatedCustomerSession['customer'] | null;
   /** Whether the customer's own prices may show. Absent where nobody can have
-   * any: a visitor, or a winery without custom prices. `on` once the read said
-   * who is signed in; `away` while the page is hidden or left; `checking` while
+   * any: a visitor, a winery without custom prices, or a site without
+   * `showCustomerPrices`. `on` once the read said who is signed in; `away` while the page is hidden or left; `checking` while
    * it is asked again; `failed` when that got no answer. Only `on` shows them. */
   customPrices?: 'on' | 'away' | 'checking' | 'failed';
 }
@@ -213,10 +213,18 @@ function resolveOnPageOrigin(url: string, pageUrl: string, what: string): URL {
   return target;
 }
 
-function stateOf(view: CustomerSessionView): CustomerSessionState {
+/** A site that shows no customer's own prices never hears of the winery's switch. */
+function stateOf(
+  view: CustomerSessionView,
+  { showCustomerPrices }: StorefrontApiConfig,
+): CustomerSessionState {
   if (view.status !== 'authenticated') return { status: 'anonymous', customer: null };
   const { status, customer, customPricesEnabled } = view;
-  return { status, customer, ...(customPricesEnabled ? { customPrices: 'on' } : {}) };
+  return {
+    status,
+    customer,
+    ...(showCustomerPrices && customPricesEnabled ? { customPrices: 'on' } : {}),
+  };
 }
 
 /** The document a URL names: origin, path and query; the fragment, a bare
@@ -395,7 +403,7 @@ export function createCustomerSessionStore(
     askStore(active).then(
       (view) => {
         if (isStale()) return;
-        const next = stateOf(view);
+        const next = stateOf(view, active.storefrontApi);
         if (!next.customPrices || wasSeen()) publish(next);
         else {
           publish({ ...next, customPrices: 'away' });
@@ -465,10 +473,11 @@ export function createCustomerSessionStore(
     const isStale = () =>
       checkGeneration !== generation || hasPageSignedOut() || Boolean(customPrices && !wasSeen());
     if (customPrices) publish({ ...state, customPrices: 'checking' });
+    const { storefrontApi } = config;
     askStore(config).then(
       (view) => {
         if (isStale()) return;
-        const next = stateOf(view);
+        const next = stateOf(view, storefrontApi);
         const isSame = next.customer?.id === customer?.id;
         const isSwitched = Boolean(next.customPrices) !== Boolean(customPrices);
         if (!isSame || isSwitched) getLocation().reload();

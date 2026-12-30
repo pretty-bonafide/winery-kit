@@ -38,11 +38,37 @@ needs no code change; one with its own drawer or buttons should make a small one
 A customer with a price of their own sees that price in the cart drawer, on the wine page
 and on the site's list cards (WINE-8684).
 
-**What a site's developer does for 0.22.0.** Do it before the winery switches custom prices
-on. Until then, and for every visitor, the prices are the ones the site shows now; they
-only wait for the page's one session read.
+**Changes on every site**, with or without the setting below. They are all in the cart
+drawer:
 
-What comes by itself with the two new versions, for a site on the store's sign-in:
+- **notice, more reads:** an add, and opening the drawer, each read the cart once more
+  than before.
+- **notice, a change of quantity or a removal that fails:** the line goes back to the quantity the store has and
+  says why, or "This change wasn't saved. Try again.", and checkout stays open. Before, it
+  kept the shopper's quantity, showed the technical message and held checkout back.
+- **notice, the store's price:** a line takes the store's price after an add or a change.
+  Before, a line added on the page kept the page's price until a reload.
+- **notice, what isn't known:** a price or a cart that didn't load says so, with Try again,
+  and is never $0 or an empty cart. A wine whose add failed no longer counts in the
+  subtotal or the number of items.
+- **must, a drawer of your own:** check `line.priceStatus` before showing
+  `line.unitPrice`, and any total beside it, and offer the cart's `retryRead()`. The
+  same goes for `cart.subtotalFailed` and `cart.subtotal`. `CartSidebar` does all of this
+  for any `mapLine`.
+
+"The cart drawer" below has the details.
+
+**What a site's developer does for 0.22.0.** Do it before the winery switches custom prices
+on.
+
+- **may, the setting:** `showCustomerPrices: true` in the `storefrontApi` value that every
+  island and `CartRuntime` get says that the site shows customers their own prices.
+  Without it the wine page and the list cards wait for nothing, ask for nothing more and
+  show the prices they show now, whatever the winery has switched on and also when the
+  sign-in can't be read. Set it last, after the changes below: from then on every price
+  waits for the page's one session read.
+
+With the setting, this comes by itself for a site on the store's sign-in:
 
 - the wine page, in `PurchasePanel` and `PurchasePanel.Summary`;
 - the drawer, in `CartSidebar`.
@@ -56,10 +82,6 @@ And where the site has it:
 - **must, own list cards:** they show retail to everyone until they use `useCustomerPrice`
   for the price, `CustomerPrice` (store-ui) or your own markup to show it, and pass
   `customerPrice` to `usePurchaseAction` for the add. The README has the card in full.
-- **must, a drawer of your own:** check `line.priceStatus` before showing
-  `line.unitPrice`, and any total beside it, and offer the cart's `retryRead()`. The
-  same goes for `cart.subtotalFailed` and `cart.subtotal`. `CartSidebar` does all of this
-  for any `mapLine`.
 - **must, prices in the built pages** (a wine page or a list): take them out of the HTML.
   They show before any script runs, so a customer would see retail first.
 - **must, a panel that arranges `PriceLabel`, `Price` and `RetailPrice` itself:** add
@@ -75,7 +97,15 @@ store's sign-in first; its wine page is as it was.
 **Known limit.** A bottle that is still being added at the moment of Sign out can stay in
 the browser. The next version fixes it.
 
-The rest of this entry says what is different.
+What breaks in TypeScript, with or without the setting:
+
+- **must, a `CustomerContextClient` of your own** (a mock, for one): add
+  `fetchBasePrices(variationIds)`. It may answer null.
+- **must, code that reads `cartSubtotalCents` of a `checkout_started` event**
+  (`CheckoutStartedInput`): it can be missing, while an amount in the cart isn't known.
+
+The rest of this entry says what is different. What it says of the list cards and the wine
+page is for a site with the setting.
 
 The list cards:
 
@@ -145,9 +175,10 @@ The cart drawer:
 - **notice:** a change of quantity or a removal that failed shows what the store has, with
   its message, and checkout is open again. Before, the line kept the refused quantity and
   held checkout back. A failed add and a refused ticket still do.
-- **notice:** a change that failed without a reason from the store says "This change wasn't
-  saved. Try again." Before, the drawer showed the technical message. A reason the store
-  gives, such as a limit, is shown as before.
+- **notice:** a change that failed without a text from the store, or because the store
+  itself failed, says "This change wasn't saved. Try again." Before, the drawer showed the
+  technical message. A text the store writes for the shopper, such as a limit, is shown as
+  before.
 - **notice:** a wine whose add failed stays in the drawer with its message, but counts in
   neither the subtotal nor the number of items. Before, it did.
 - **notice:** a cart or a quote that doesn't answer within 10 seconds didn't load.

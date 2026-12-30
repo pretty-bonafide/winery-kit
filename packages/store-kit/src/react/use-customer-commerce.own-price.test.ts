@@ -10,7 +10,11 @@ import { useVariationCommerce } from './use-customer-commerce.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const STORE = { baseUrl: 'https://store.example.com/api', publishableKey: 'pk_test' };
+const STORE = {
+  baseUrl: 'https://store.example.com/api',
+  publishableKey: 'pk_test',
+  showCustomerPrices: true,
+};
 const PROXY = { baseUrl: 'https://site.example.com/api/store', publishableKey: 'pk_test' };
 const IDS = ['var-1'];
 

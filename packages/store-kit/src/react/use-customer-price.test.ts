@@ -35,7 +35,11 @@ vi.stubGlobal(
   },
 );
 
-const STORE = { baseUrl: 'https://store.example.com/api/public/v1', publishableKey: 'pk_test' };
+const STORE = {
+  baseUrl: 'https://store.example.com/api/public/v1',
+  publishableKey: 'pk_test',
+  showCustomerPrices: true,
+};
 const SESSION = 'GET /auth/session';
 const PRICES = 'POST /pricing/base';
 type Row = { variationId: string } & Record<string, unknown>;

@@ -147,7 +147,11 @@ export function useStoryStore(
     cartStore.closeSidebar();
     // The page's one session read, started over for this story's visitor.
     customerSessionStore.reset();
-    setStorefrontApi({ baseUrl: `https://${STORY_HOST}/${storyId}`, publishableKey: 'pg_pub_storybook' });
+    setStorefrontApi({
+      baseUrl: `https://${STORY_HOST}/${storyId}`,
+      publishableKey: 'pg_pub_storybook',
+      showCustomerPrices: scenario.ownPrice !== undefined,
+    });
     return () => {
       scenarios.delete(storyId);
     };
