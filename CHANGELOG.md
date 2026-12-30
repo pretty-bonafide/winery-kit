@@ -9,7 +9,7 @@ changed and what a site must do to take it: **must** (it will not compile, or it
 breaks), **notice** (it behaves differently with no code change) and **may**
 (opt-in).
 
-## Unreleased
+## [0.22.0] - 2026-12-30
 
 A customer with a price of their own sees that price in the cart drawer, on the wine page
 and on the site's list cards (WINE-8684).
@@ -23,7 +23,11 @@ What comes by itself with the two new versions, for a site on the store's sign-i
 - the wine page, in `PurchasePanel` and `PurchasePanel.Summary`;
 - the drawer, in `CartSidebar`.
 
-What must change, where the site has it:
+What must change:
+
+- **must:** set both `@bonafide/store-kit` and `@bonafide/store-ui` to `^0.22.0`.
+
+And where the site has it:
 
 - **must, own list cards:** they show retail to everyone until they use `useCustomerPrice`
   for the price, `CustomerPrice` (store-ui) or your own markup to show it, and pass
@@ -43,6 +47,9 @@ What must change, where the site has it:
 
 A site that still holds its own sign-in (`session` or `customerContextApi`) moves to the
 store's sign-in first; its wine page is as it was.
+
+**Known limit.** A bottle that is still being added at the moment of Sign out can stay in
+the browser. The next version fixes it.
 
 The rest of this entry says what is different.
 
