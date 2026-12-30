@@ -577,9 +577,10 @@ const action = usePurchaseAction({
 ```
 
 **Customers' own prices** show on a site that says so, with `showCustomerPrices: true` in
-the one `storefrontApi` value all islands share. One panel, card or `useCustomerSession()`
-that has it turns it on for the whole page, in whatever order they start. Without it no price waits for
-the session read or is asked for, whatever the winery has switched on: the wine page and
+the one `storefrontApi` value all islands share. The first panel, card or
+`useCustomerSession()` that starts the page's session read settles it for the whole page,
+on or off: an island that says otherwise follows, and the console warns. Without it no
+price waits for the session read or is asked for, whatever the winery has switched on: the wine page and
 the cards show the public price at once. With it, the winery's switch in the session
 answer (`customPricesEnabled`) decides.
 
