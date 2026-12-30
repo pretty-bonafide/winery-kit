@@ -98,7 +98,7 @@ function openStore(baseUrl: string) {
       savedReads.push({ url, init });
       return answer();
     }
-    return json({ error: 'not_found' }, 404);
+    return json({ id: 'draft', items: [] });
   }) as typeof fetch;
   cartStore.configure({
     adapter: createStorefrontApiCartAdapter({ ...STORE, baseUrl, fetcher }),

@@ -9,6 +9,50 @@ changed and what a site must do to take it: **must** (it will not compile, or it
 breaks), **notice** (it behaves differently with no code change) and **may**
 (opt-in).
 
+## Unreleased
+
+A customer with a price of their own sees that price in the cart drawer (WINE-8684,
+first part).
+
+- **notice:** a purchase panel on the store's sign-in hands the cart the price it read for
+  this customer, before promotions. Before, it handed over retail, and the drawer said $48
+  where the page said $40. When that read fails it hands over no price.
+- **notice:** analytics: `price_cents` on `product_added_to_cart` and
+  `cart_subtotal_cents` on `checkout_started` follow the price this customer sees, before
+  promotions. Before, a wine added on the page counted as retail.
+- **notice:** adding a size that is already in the cart gives its line the price the page
+  shows. Before, only tickets did.
+- **notice:** the drawer shows the store's cart whole (lines, quantities, prices and the
+  quote): when it opens, and once after the shopper's changes, however many
+  (an add costs one more cart request than before). That includes a change made in another
+  tab. Before, a line added on the page kept the page's price until a reload.
+  `cartStore.refresh()` and `pg:cart-refresh` read it every time too. Before, only the
+  first read counted.
+- **notice:** a price that isn't known is never $0. The line waits, or says "The price
+  didn't load." with Try again, and the subtotal shows only when it is known, so
+  not while the cart loads. Checkout stays open. When the cart can't be read after a
+  change, the lines keep their prices and Try again stands in the subtotal's place. A
+  cart that can't be read at all says "Your cart didn't load." with Try again.
+- **notice:** a change that was stored stays when the cart can't be read after it. Before,
+  the line said "Could not save this change", and changing it could add the wine twice.
+  An add counts as stored also when its answer breaks off.
+- **notice:** a change of quantity or a removal that failed shows what the store has, with
+  its message, and checkout is open again. Before, the line kept the refused quantity and
+  held checkout back. A failed add and a refused ticket still do.
+- **notice:** a wine whose add failed stays in the drawer with its message, but counts in
+  neither the subtotal nor the number of items. Before, it did.
+- **notice:** a cart or a quote that doesn't answer within 10 seconds didn't load.
+- **must**, for a drawer of your own: check `line.priceStatus` before showing
+  `line.unitPrice`, and offer `cartStore.retryRead()`. `CartSidebar` does this for any
+  `mapLine`. The same goes for `cart.subtotalFailed` and `cart.subtotal`.
+- **may**, for a drawer of your own: leave checkout open for a line whose
+  `lineSync[id].canCheckout` is set, and leave a line with `lineSync[id].notAdded` out of
+  a total you add up yourself (`cart.subtotal` and `cart.itemCount` already do).
+- **may**, for a cart adapter of your own: `writeQuantity(lineId, quantity)` writes without
+  reading the cart, which saves a request. `updateItem` and `removeItem` work as before.
+- **may:** reword the new sentences with `priceFailedMessage`, `cartFailedMessage` and
+  `retryLabel`.
+
 ## [0.21.0] - 2026-12-29
 
 To upgrade a site (details below):

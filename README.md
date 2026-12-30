@@ -148,7 +148,8 @@ winery). Purchases and orders are out of scope.
 | `store_link_clicked` | `trackStoreLinkClicks()`, when the visitor clicks a link to the store (see [Store link clicks](#store-link-clicks-trackstorelinkclicks)) | `destination` (`club_join`, `shop`, `account`, `reservation`, `gift_card` or `other`), `link_path` (the store URL's path), `path` (the current page's path) |
 
 Money is always integer cents. `price_cents` and `cart_subtotal_cents` are
-catalog prices, before promotions, also for a member. A gift card's
+before promotions, also for a member. On `product_added_to_cart` and
+`checkout_started` they are this customer's own price where they have one. A gift card's
 `price_cents` is its amount.
 
 Every event also carries the visitor's stored last-touch acquisition from
@@ -524,9 +525,8 @@ const pair = planCartAdd({
   bundle does not offer, a group's units outside its range: each is refused with
   a typed `problem`, never swapped. Prices are the exception: when the CMS price
   sent as `expectedUnitPriceCents` differs from the store's, the platform adds the
-  bundle at its own price. Its answer names both prices, which the kit does not
-  show. The line has the CMS price until a reload, and the drawer's subtotal and
-  total have the store's.
+  bundle at its own price. The line has the CMS price until the cart answers the
+  add, then the store's.
 - **`problem.kind`** is one of: `product-unread` (with the seed's `slug`),
   `not-sold-here` (`cause`), `needs-order` (a gift card or configured bundle
   planned without an order), `order-mismatch` (the order is for another kind
@@ -680,6 +680,14 @@ if (card?.purchase?.kind === 'gift-card') {
   panel or `useCustomerSession()`. A visitor, a count of 0, a failed read and a store that
   doesn't have the read yet show no line. `savedCartMessage` (a function of the count) and
   `savedCartLabel` reword it.
+
+- **Prices in the drawer** come from the store's cart, before promotions, a
+  customer's own price included. The drawer reads the cart and its quote again each
+  time it opens. A line whose price isn't known says "The price didn't load." with
+  Try again, and a cart that can't be read "Your cart didn't load.":
+  `priceFailedMessage`, `cartFailedMessage` and `retryLabel` reword them. A drawer of
+  your own reads `line.priceStatus` before it shows `line.unitPrice`, and calls
+  `cartStore.retryRead()`.
 
 ## Standard cross-site conventions
 

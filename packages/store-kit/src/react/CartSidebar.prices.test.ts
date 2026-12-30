@@ -311,20 +311,25 @@ describe("the drawer's money is the checkout quote's, before and after a reload"
 });
 
 describe("when the store's price is not the one the page shows", () => {
-  const PAGE = { linePrices: [5200], cartSubtotal: 5200, cartCount: 1 };
-
   for (const [what, off] of [
     ['a promotion', 460],
     ['no promotion', 0],
   ] as const)
-    it(`takes every amount from the quote, with ${what}`, async () => {
+    it(`takes every amount from the store, with ${what}`, async () => {
       await loadPage();
       await add('wine', { listPrice: 4600, off });
-      const quoted = { subtotal: 4600, saved: off, total: 4600 - off };
-      expect(money()).toEqual({ ...PAGE, ...quoted });
+      const stored = {
+        linePrices: [4600],
+        cartSubtotal: 4600,
+        cartCount: 1,
+        subtotal: 4600,
+        saved: off,
+        total: 4600 - off,
+      };
+      expect(money()).toEqual(stored);
 
       await loadPage();
-      expect(money()).toEqual({ linePrices: [4600], cartSubtotal: 4600, cartCount: 1, ...quoted });
+      expect(money()).toEqual(stored);
     });
 
   it('adds up the lines, with no saving, while a quote is pending or after it fails', async () => {
@@ -338,14 +343,14 @@ describe("when the store's price is not the one the page shows", () => {
       answer = resolve;
     });
     await more();
-    const lines = { ...PAGE, cartSubtotal: 10400, cartCount: 2 };
-    expect(money()).toEqual({ ...lines, subtotal: 10400, saved: 0, total: 10400 });
+    const lines = { linePrices: [4600], cartSubtotal: 9200, cartCount: 2 };
+    expect(money()).toEqual({ ...lines, subtotal: 9200, saved: 0, total: 9200 });
 
     platform.failsQuotes = true;
     answer();
     await settle();
     expect(logged).toHaveBeenCalledOnce();
-    expect(money()).toEqual({ ...lines, subtotal: 10400, saved: 0, total: 10400 });
+    expect(money()).toEqual({ ...lines, subtotal: 9200, saved: 0, total: 9200 });
 
     platform.failsQuotes = false;
     await more();

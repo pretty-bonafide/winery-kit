@@ -77,10 +77,15 @@ function stubAdapter(overrides: Partial<CartAdapter> = {}): CartAdapter {
   };
 }
 
+/** Every answer is the cart as it is stored. */
+function storedAdapter(cart: CartSnapshot, overrides: Partial<CartAdapter> = {}) {
+  const answer = async () => cart;
+  return stubAdapter({ getCart: answer, addItem: answer, updateItem: answer, ...overrides });
+}
+
 describe('cartStore — local-first', () => {
   beforeEach(() => {
-    // Reset module state: configuring with an adapter clears in-flight bookkeeping
-    // and the seed flag; null initialCart leaves the store unseeded.
+    // Reset module state: configuring with an adapter clears in-flight bookkeeping.
     cartStore.configure({ adapter: stubAdapter(), initialCart: null });
   });
 
@@ -102,30 +107,17 @@ describe('cartStore — local-first', () => {
     expect(s.lineSync[OPTIMISTIC_CAB_ID]).toBeUndefined();
   });
 
-  it('keeps the local cart after the write resolves — does not reconcile to the server snapshot', async () => {
-    // Server returns an unrelated extra line; the displayed cart must ignore it.
-    const serverCart = snapshot('cart', [
-      {
-        id: 'srv-1',
-        productId: 'p-cab',
-        purchaseOptionId: 'v-cab',
-        title: '2022 Cabernet',
-        quantity: 1,
-        unitPrice: 4500,
-      },
-      { id: 'ghost', productId: 'p-ghost', title: 'Ghost', quantity: 9, unitPrice: 100 },
-    ]);
-    cartStore.configure({
-      adapter: stubAdapter({ addItem: async () => serverCart }),
-      initialCart: EMPTY,
-    });
+  it('shows the platform’s cart once an add is written: the line keeps its id', async () => {
+    const [line] = serverCabCart.lines;
+    const other = { id: 'other', productId: 'p-2', title: 'Rosé', quantity: 9, unitPrice: 100 };
+    const serverCart = snapshot('cart', [line, other]);
+    cartStore.configure({ adapter: storedAdapter(serverCart), initialCart: EMPTY });
 
     await cartStore.addItem(cab);
     await flushDebouncedCartWork();
 
     const s = cartStore.getSnapshot();
-    expect(s.cart?.lines).toHaveLength(1);
-    expect(s.cart?.lines[0].id).toBe(OPTIMISTIC_CAB_ID);
+    expect(s.cart?.lines.map(({ id }) => id)).toEqual([OPTIMISTIC_CAB_ID, 'other']);
     expect(s.isMutating).toBe(false);
   });
 
@@ -146,7 +138,7 @@ describe('cartStore — local-first', () => {
       },
     ]);
     cartStore.configure({
-      adapter: stubAdapter({ addItem: async () => serverCart }),
+      adapter: storedAdapter(serverCart),
       initialCart: EMPTY,
     });
 
@@ -162,20 +154,9 @@ describe('cartStore — local-first', () => {
   it("replaces the add's guessed caption with the platform's once it answers", async () => {
     const serverComponents = [{ title: '2022 Syrah 750 mL bottle', quantity: 3 }];
     cartStore.configure({
-      adapter: stubAdapter({
-        addItem: async () =>
-          snapshot('cart', [
-            {
-              id: 'srv-1',
-              productId: 'p-cab',
-              purchaseOptionId: 'v-cab',
-              title: '2022 Cabernet',
-              quantity: 1,
-              unitPrice: 4500,
-              components: serverComponents,
-            },
-          ]),
-      }),
+      adapter: storedAdapter(
+        snapshot('cart', [{ ...serverCabCart.lines[0], components: serverComponents }]),
+      ),
       initialCart: EMPTY,
     });
 
@@ -195,10 +176,9 @@ describe('cartStore — local-first', () => {
 
   it("keeps a product line's CMS title when the platform names it otherwise", async () => {
     cartStore.configure({
-      adapter: stubAdapter({
-        addItem: async () =>
-          snapshot('cart', [{ ...serverCabCart.lines[0], title: '2022 Cabernet 750 mL bottle' }]),
-      }),
+      adapter: storedAdapter(
+        snapshot('cart', [{ ...serverCabCart.lines[0], title: '2022 Cabernet 750 mL bottle' }]),
+      ),
       initialCart: EMPTY,
     });
 
@@ -210,7 +190,7 @@ describe('cartStore — local-first', () => {
 
   it("keeps the add's caption when the platform's line has none", async () => {
     cartStore.configure({
-      adapter: stubAdapter({ addItem: async () => serverCabCart }),
+      adapter: storedAdapter(serverCabCart),
       initialCart: EMPTY,
     });
     const caption = [{ title: '2022 Syrah \u2014 750', quantity: 3 }];
@@ -250,7 +230,7 @@ describe('cartStore — local-first', () => {
     expect(cartStore.getSnapshot().cart).toBeNull();
   });
 
-  it('merges fresh promotion data from successful background writes', async () => {
+  it('takes promotions from the cart an adapter without quotes reads', async () => {
     const serverCart = {
       ...serverCabCart,
       promotions: [
@@ -264,7 +244,7 @@ describe('cartStore — local-first', () => {
       ],
     };
     cartStore.configure({
-      adapter: stubAdapter({ addItem: async () => serverCart }),
+      adapter: storedAdapter(serverCart),
       initialCart: EMPTY,
     });
 
@@ -307,7 +287,9 @@ describe('cartStore — local-first', () => {
         unitPrice: 3200,
       },
     ]);
-    const adapter = stubAdapter();
+    const black = { ...start.lines[0], id: 'srv-black', purchaseOptionId: 'var-black' };
+    const cart = snapshot('cart', [...start.lines, { ...black, variantId: 'var-black' }]);
+    const adapter = storedAdapter(cart, { updateItem: vi.fn(), addItem: vi.fn(async () => cart) });
     cartStore.configure({ adapter, initialCart: start });
 
     await cartStore.addItem({
@@ -338,7 +320,7 @@ describe('cartStore — local-first', () => {
       throw new CartRequestError({ code: 'item_unavailable', message: 'nope' });
     });
     cartStore.configure({
-      adapter: stubAdapter({ addItem }),
+      adapter: storedAdapter(confirmed, { addItem }),
       initialCart: confirmed,
     });
 
@@ -361,7 +343,12 @@ describe('cartStore — local-first', () => {
       { id: 'L1', productId: 'p1', title: 'Wine', quantity: 1, unitPrice: 1000 },
     ]);
     const updateItem = vi.fn(async () => EMPTY);
-    cartStore.configure({ adapter: stubAdapter({ updateItem }), initialCart: start });
+    cartStore.configure({
+      adapter: storedAdapter(snapshot('cart', [{ ...start.lines[0], quantity: 4 }]), {
+        updateItem,
+      }),
+      initialCart: start,
+    });
 
     void cartStore.updateItem('L1', 2);
     void cartStore.updateItem('L1', 3);
@@ -383,7 +370,7 @@ describe('cartStore — local-first', () => {
   it('addresses the real server id for edits made after an add resolves', async () => {
     const updateItem = vi.fn(async () => EMPTY);
     cartStore.configure({
-      adapter: stubAdapter({ addItem: async () => serverCabCart, updateItem }),
+      adapter: storedAdapter(serverCabCart, { updateItem }),
       initialCart: EMPTY,
     });
 
@@ -418,20 +405,261 @@ describe('cartStore — local-first', () => {
     expect(updateItem).not.toHaveBeenCalled();
   });
 
-  it('seeds the displayed cart only on the initial load', async () => {
-    const getCart = vi.fn(async () => EMPTY);
-    cartStore.configure({ adapter: stubAdapter({ getCart }), initialCart: null });
+  it('takes the cart as the platform has it on a read, keeping the shown lines’ ids and titles', async () => {
+    const rose = { id: 'srv-2', productId: 'p-rose', title: 'Rosé', quantity: 1, unitPrice: 2000 };
+    const [line] = serverCabCart.lines;
+    const elsewhere = snapshot('cart', [
+      rose,
+      { ...line, title: 'Cabernet, 750 mL', quantity: 2, unitPrice: 4000 },
+    ]);
+    const getCart = vi.fn(async () => elsewhere);
+    cartStore.configure({ adapter: stubAdapter({ getCart }), initialCart: EMPTY });
+    await cartStore.addItem(cab);
+    await flushDebouncedCartWork();
+    expect(getCart).toHaveBeenCalledOnce();
 
-    await cartStore.refresh(); // initial load seeds
-    expect(getCart).toHaveBeenCalledTimes(1);
+    const { cart } = cartStore.getSnapshot();
+    expect(cart?.lines).toEqual([
+      expect.objectContaining({
+        id: OPTIMISTIC_CAB_ID,
+        title: '2022 Cabernet',
+        imageUrl: 'cab.jpg',
+        quantity: 2,
+        unitPrice: 4000,
+      }),
+      rose,
+    ]);
+    expect(cart).toMatchObject({ itemCount: 3, subtotal: 10000 });
+  });
+
+  it('a wine that is gone from the platform’s cart goes, and is added anew afterwards', async () => {
+    const addItem = vi.fn(async () => serverCabCart);
+    const adapter = stubAdapter({ addItem });
+    cartStore.configure({ adapter, initialCart: EMPTY });
+    await cartStore.addItem(cab);
+    await flushDebouncedCartWork();
+    await cartStore.refresh();
+    expect(cartStore.getSnapshot().cart?.lines).toEqual([]);
 
     await cartStore.addItem(cab);
     await flushDebouncedCartWork();
-    getCart.mockClear();
+    expect(addItem).toHaveBeenCalledTimes(2);
+    expect(adapter.updateItem).not.toHaveBeenCalled();
+  });
 
-    await cartStore.refresh(); // already seeded → no server read, no override
+  it('an edit made while the cart is read wins, and the cart is read again once it is written', async () => {
+    const line = { ...serverCabCart.lines[0], unitPrice: 4000 };
+    const cartOf = (quantity: number) => snapshot('cart', [{ ...line, quantity }]);
+    const first = deferred<CartSnapshot>();
+    const getCart = vi
+      .fn<() => Promise<CartSnapshot>>()
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValue(cartOf(3));
+    const updateItem = vi.fn(async () => cartOf(3));
+    cartStore.configure({ adapter: stubAdapter({ getCart, updateItem }), initialCart: cartOf(1) });
+
+    const read = cartStore.refresh();
+    void cartStore.updateItem('srv-1', 3);
+    first.resolve(cartOf(1));
+    await read;
+    expect(cartStore.getSnapshot().cart?.itemCount).toBe(3);
+
+    await flushDebouncedCartWork();
+    expect(getCart).toHaveBeenCalledTimes(2);
+    expect(cartStore.getSnapshot().cart).toMatchObject({ itemCount: 3, subtotal: 12000 });
+  });
+
+  it('a read overtaken by a change is dropped whole, also when it lands last', async () => {
+    const line = { ...serverCabCart.lines[0], unitPrice: 4200, quantity: 2 };
+    const old = deferred<CartSnapshot>();
+    const getCart = vi
+      .fn<() => Promise<CartSnapshot>>()
+      .mockReturnValueOnce(old.promise)
+      .mockResolvedValue(snapshot('cart', [line]));
+    cartStore.configure({ adapter: stubAdapter({ getCart }), initialCart: serverCabCart });
+
+    const read = cartStore.refresh();
+    void cartStore.updateItem('srv-1', 2);
+    await flushDebouncedCartWork();
+    expect(cartStore.getSnapshot().cart).toMatchObject({ itemCount: 2, subtotal: 8400 });
+
+    old.resolve(snapshot('cart', [{ ...line, unitPrice: 4000, quantity: 1 }]));
+    await read;
+    await flush();
+    expect(cartStore.getSnapshot().cart).toMatchObject({ itemCount: 2, subtotal: 8400 });
+    expect(getCart).toHaveBeenCalledTimes(2);
+  });
+
+  it('the answer to one change reprices no other line; one read follows the last change', async () => {
+    const cartAt = (unitPrice: number) =>
+      snapshot('cart', [
+        { id: 'L1', productId: 'p1', title: 'Wine', quantity: 2, unitPrice },
+        { id: 'L2', productId: 'p2', title: 'Rosé', quantity: 2, unitPrice },
+      ]);
+    const first = deferred<CartSnapshot>();
+    const second = deferred<CartSnapshot>();
+    const last = deferred<CartSnapshot>();
+    const getCart = vi.fn(() => last.promise);
+    const updateItem = (id: string) => (id === 'L1' ? first.promise : second.promise);
+    cartStore.configure({
+      adapter: stubAdapter({ getCart, updateItem }),
+      initialCart: cartAt(1000),
+    });
+    const prices = () => cartStore.getSnapshot().cart?.lines.map((line) => line.unitPrice);
+
+    void cartStore.updateItem('L1', 2);
+    void cartStore.updateItem('L2', 2);
+    await flushDebouncedCartWork();
+    second.resolve(cartAt(1200));
+    await flush();
     expect(getCart).not.toHaveBeenCalled();
-    expect(cartStore.getSnapshot().cart?.lines[0].id).toBe(OPTIMISTIC_CAB_ID);
+    first.resolve(cartAt(900));
+    await flush();
+    expect(prices()).toEqual([1000, 1000]);
+
+    last.resolve(cartAt(1200));
+    await flush();
+    expect(prices()).toEqual([1200, 1200]);
+    expect(getCart).toHaveBeenCalledOnce();
+  });
+
+  for (const status of [200, 404])
+    it(`a read (${status}) of a cart another tab has replaced is not shown: the new one is`, async () => {
+      const answers = { a: deferred<Response>(), b: deferred<Response>() };
+      const body = (id: string) => ({
+        id,
+        items: [{ id, productVariationId: id, name: id, quantity: 1, listPrice: 100, price: 100 }],
+      });
+      vi.stubGlobal('fetch', (_url: string, init: RequestInit) =>
+        JSON.stringify([...new Headers(init.headers)]).includes('cart-a')
+          ? answers.a.promise
+          : answers.b.promise,
+      );
+      let token: string | null = 'cart-a';
+      const adapter = createStorefrontApiCartAdapter({
+        baseUrl: 'https://store.example.com/api/public/v1',
+        publishableKey: 'pk_test',
+        tokenStorage: {
+          getCartToken: () => token,
+          setCartToken: (next) => {
+            token = next;
+          },
+          clearCartToken: () => {
+            token = null;
+          },
+        },
+      });
+      cartStore.configure({ adapter, initialCart: null });
+
+      const read = cartStore.refresh();
+      token = 'cart-b';
+      answers.a.resolve(Response.json(status === 200 ? body('old') : {}, { status }));
+      await flush();
+      expect(cartStore.getSnapshot()).toMatchObject({ cart: null, isLoading: true });
+      answers.b.resolve(Response.json(body('new')));
+      await read;
+      expect(cartStore.getSnapshot().cart?.lines.map((line) => line.id)).toEqual(['new']);
+      expect(token).toBe('cart-b');
+      vi.unstubAllGlobals();
+    });
+
+  it('a later read that fails changes nothing', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const getCart = async () => Promise.reject(new Error('down'));
+    cartStore.configure({ adapter: stubAdapter({ getCart }), initialCart: serverCabCart });
+    await cartStore.refresh();
+    expect(cartStore.getSnapshot()).toMatchObject({ cart: serverCabCart, error: null });
+    expect(logged).toHaveBeenCalledOnce();
+    // Also on the next page, where the site configures the store again.
+    cartStore.configure({ adapter: stubAdapter({ getCart }) });
+    await cartStore.refresh();
+    expect(cartStore.getSnapshot().cart?.subtotalFailed).toBeUndefined();
+    logged.mockRestore();
+  });
+
+  const failed = (message: string) =>
+    Promise.reject(new CartRequestError({ code: 'cart_request_failed', message }));
+  const twoWines = (cab: number, rose: number, unitPrice = 1000) =>
+    snapshot('cart', [
+      { id: 'L1', productId: 'p1', title: 'Cabernet', quantity: cab, unitPrice },
+      { id: 'L2', productId: 'p2', title: 'Rosé', quantity: rose, unitPrice: 2000 },
+    ]);
+
+  it('one failed change holds no other line back, and checkout opens once the cart is shown', async () => {
+    const read = deferred<CartSnapshot>();
+    const getCart = vi.fn(() => read.promise);
+    const createCheckout = vi.fn(async () => ({ url: '#checkout' }));
+    const updateItem = vi.fn(async (id: string) =>
+      id === 'L2' ? failed('Only two left.') : twoWines(3, 2),
+    );
+    const adapter = stubAdapter({ getCart, updateItem, createCheckout });
+    cartStore.configure({ adapter, initialCart: twoWines(1, 2) });
+    void cartStore.updateItem('L1', 3);
+    void cartStore.updateItem('L2', 5);
+    await flushDebouncedCartWork();
+    expect(cartStore.getSnapshot().lineSync.L2?.canCheckout).toBeUndefined();
+    await expect(cartStore.checkout()).rejects.toThrow('Some cart changes could not be saved');
+
+    read.resolve(twoWines(3, 2, 1200));
+    await flush();
+    const { cart, lineSync } = cartStore.getSnapshot();
+    expect(cart?.lines.map((line) => [line.quantity, line.unitPrice])).toEqual([
+      [3, 1200],
+      [2, 2000],
+    ]);
+    expect(lineSync).toMatchObject({
+      L2: { status: 'failed', error: { message: 'Only two left.' }, canCheckout: true },
+    });
+    expect(getCart).toHaveBeenCalledOnce();
+    await cartStore.checkout();
+    expect(createCheckout).toHaveBeenCalledOnce();
+  });
+
+  it('a failed add stays beside the cart that is read, and holds checkout back', async () => {
+    const adapter = storedAdapter(twoWines(1, 2), { addItem: () => failed('Sold out.') });
+    cartStore.configure({ adapter, initialCart: twoWines(1, 1) });
+    await cartStore.addItem(cab);
+    await flushDebouncedCartWork();
+    await cartStore.refresh();
+    const { cart, lineSync } = cartStore.getSnapshot();
+    expect(cart?.lines.map((line) => [line.id, line.quantity])).toEqual([
+      ['L1', 1],
+      ['L2', 2],
+      [OPTIMISTIC_CAB_ID, 1],
+    ]);
+    expect(lineSync[OPTIMISTIC_CAB_ID]).toMatchObject({ error: { message: 'Sold out.' } });
+    await expect(cartStore.checkout()).rejects.toThrow('Some cart changes could not be saved');
+
+    void cartStore.removeItem(OPTIMISTIC_CAB_ID);
+    await flushDebouncedCartWork();
+    expect(cartStore.getSnapshot().cart?.itemCount).toBe(3);
+    await cartStore.checkout();
+  });
+
+  it('a failed change of a line that is gone from the store holds nothing back', async () => {
+    const rose = snapshot('cart', [twoWines(1, 1).lines[1] as CartLine]);
+    const adapter = storedAdapter(rose, { updateItem: () => failed('Not found.') });
+    cartStore.configure({ adapter, initialCart: twoWines(1, 1) });
+    void cartStore.updateItem('L1', 2);
+    await flushDebouncedCartWork();
+    expect(cartStore.getSnapshot().cart?.lines.map((line) => line.id)).toEqual(['L2']);
+    await cartStore.checkout();
+  });
+
+  it('writes through `writeQuantity` when the adapter has it', async () => {
+    const writeQuantity = vi.fn(async () => {});
+    const adapter = stubAdapter({ writeQuantity, getCart: vi.fn(async () => twoWines(2, 1)) });
+    cartStore.configure({ adapter, initialCart: twoWines(1, 1) });
+    void cartStore.updateItem('L1', 2);
+    void cartStore.removeItem('L2');
+    await flushDebouncedCartWork();
+    expect(writeQuantity.mock.calls).toEqual([
+      ['L1', 2],
+      ['L2', 0],
+    ]);
+    expect(adapter.updateItem).not.toHaveBeenCalled();
+    expect(adapter.removeItem).not.toHaveBeenCalled();
+    expect(adapter.getCart).toHaveBeenCalledOnce();
   });
 
   it('blocks checkout when a visible line failed to persist', async () => {
@@ -491,12 +719,13 @@ describe('cartStore — local-first', () => {
       .fn()
       .mockRejectedValueOnce(new CartRequestError({ code: 'invalid_quantity', message: 'nope' }))
       .mockResolvedValue(EMPTY);
-    cartStore.configure({ adapter: stubAdapter({ updateItem }), initialCart: start });
+    cartStore.configure({ adapter: storedAdapter(start, { updateItem }), initialCart: start });
 
     void cartStore.updateItem('L1', 3);
     await flushDebouncedCartWork();
 
-    expect(cartStore.getSnapshot().cart?.lines[0].quantity).toBe(3);
+    // The line shows what the store has, beside its message.
+    expect(cartStore.getSnapshot().cart?.lines[0].quantity).toBe(1);
     expect(cartStore.getSnapshot().lineSync.L1?.status).toBe('failed');
 
     void cartStore.updateItem('L1', 4);
@@ -516,7 +745,8 @@ describe('cartStore — local-first', () => {
       if (quantity === 2) return first.promise;
       return Promise.resolve(EMPTY);
     });
-    cartStore.configure({ adapter: stubAdapter({ updateItem }), initialCart: start });
+    const stored = snapshot('cart', [{ ...start.lines[0], quantity: 4 }]);
+    cartStore.configure({ adapter: storedAdapter(stored, { updateItem }), initialCart: start });
 
     void cartStore.updateItem('L1', 2);
     await flushDebouncedCartWork();
@@ -537,7 +767,7 @@ describe('cartStore — local-first', () => {
       { id: 'L1', productId: 'p1', title: 'Wine', quantity: 1, unitPrice: 1000 },
     ]);
     cartStore.configure({
-      adapter: stubAdapter({
+      adapter: storedAdapter(start, {
         removeItem: async () => {
           throw new CartRequestError({ code: 'cart_request_failed', message: 'delete failed' });
         },
@@ -592,7 +822,10 @@ describe('cartStore — lazy promotion quote', () => {
 
   it('quotes once when the sheet opens on a cart with lines', async () => {
     const getPromotions = vi.fn(async () => [FREE_SHIP]);
-    cartStore.configure({ adapter: stubAdapter({ getPromotions }), initialCart: L1 });
+    cartStore.configure({
+      adapter: stubAdapter({ getCart: async () => L1, getPromotions }),
+      initialCart: L1,
+    });
 
     cartStore.openSidebar();
     cartStore.openSidebar(); // a second open while the quote is in flight
@@ -601,11 +834,11 @@ describe('cartStore — lazy promotion quote', () => {
     expect(getPromotions).toHaveBeenCalledTimes(1);
     expect(cartStore.getSnapshot().cart?.promotions).toEqual([FREE_SHIP]);
 
-    // Reopening an unchanged cart reuses the quote.
+    // Reopening reads the cart and its quote again.
     cartStore.closeSidebar();
     cartStore.openSidebar();
     await flush();
-    expect(getPromotions).toHaveBeenCalledTimes(1);
+    expect(getPromotions).toHaveBeenCalledTimes(2);
   });
 
   it('quotes after the boot read when the sheet was opened while loading', async () => {
@@ -655,7 +888,7 @@ describe('cartStore — lazy promotion quote', () => {
     const getPromotions = vi.fn(async () => [FREE_SHIP]);
     const updateItem = vi.fn(async () => L1);
     cartStore.configure({
-      adapter: stubAdapter({ getPromotions, updateItem }),
+      adapter: stubAdapter({ getCart: async () => L1, getPromotions, updateItem }),
       initialCart: L1,
     });
 
@@ -679,13 +912,16 @@ describe('cartStore — lazy promotion quote', () => {
     expect(getPromotions).toHaveBeenCalledTimes(2);
   });
 
-  it('does not quote while a write has failed, and quotes again once it is fixed', async () => {
+  it('a failed write is followed by the cart and its quote too', async () => {
     const getPromotions = vi.fn(async () => [FREE_SHIP]);
     const updateItem = vi
       .fn<CartAdapter['updateItem']>()
       .mockRejectedValueOnce(new CartRequestError({ code: 'invalid_quantity', message: 'no' }))
       .mockResolvedValue(L1);
-    cartStore.configure({ adapter: stubAdapter({ getPromotions, updateItem }), initialCart: L1 });
+    cartStore.configure({
+      adapter: stubAdapter({ getCart: async () => L1, getPromotions, updateItem }),
+      initialCart: L1,
+    });
     cartStore.openSidebar();
     await flush();
     expect(getPromotions).toHaveBeenCalledTimes(1);
@@ -694,13 +930,13 @@ describe('cartStore — lazy promotion quote', () => {
     void cartStore.updateItem('L1', 5);
     await flushDebouncedCartWork();
     expect(cartStore.getSnapshot().lineSync.L1).toMatchObject({ status: 'failed' });
-    expect(getPromotions).toHaveBeenCalledTimes(1);
-    expect(cartStore.getSnapshot().cart?.promotions).toEqual([]);
+    expect(getPromotions).toHaveBeenCalledTimes(2);
+    expect(cartStore.getSnapshot().cart?.promotions).toEqual([FREE_SHIP]);
 
     void cartStore.updateItem('L1', 2);
     await flushDebouncedCartWork();
     expect(cartStore.getSnapshot().lineSync.L1).toBeUndefined();
-    expect(getPromotions).toHaveBeenCalledTimes(2);
+    expect(getPromotions).toHaveBeenCalledTimes(3);
     expect(cartStore.getSnapshot().cart?.promotions).toEqual([FREE_SHIP]);
   });
 
@@ -717,7 +953,7 @@ describe('cartStore — lazy promotion quote', () => {
     expect(cartStore.getSnapshot().cart?.promotions).toEqual([SPRING]);
   });
 
-  it('discards a quote that lands after the cart changed, then quotes the newer cart', async () => {
+  it('discards a quote that lands after the cart changed; the newer cart brings its own', async () => {
     const first = deferred<CartPromotionView[]>();
     const second = deferred<CartPromotionView[]>();
     const getPromotions = vi
@@ -725,7 +961,7 @@ describe('cartStore — lazy promotion quote', () => {
       .mockReturnValueOnce(first.promise)
       .mockReturnValueOnce(second.promise);
     cartStore.configure({
-      adapter: stubAdapter({ getPromotions, updateItem: async () => L1 }),
+      adapter: stubAdapter({ getCart: async () => L1, getPromotions, updateItem: async () => L1 }),
       initialCart: L1,
     });
 
@@ -734,8 +970,7 @@ describe('cartStore — lazy promotion quote', () => {
 
     void cartStore.updateItem('L1', 2);
     await flushDebouncedCartWork();
-    // Only one quote in flight: the newer cart waits for the stale one.
-    expect(getPromotions).toHaveBeenCalledTimes(1);
+    expect(getPromotions).toHaveBeenCalledTimes(2);
 
     first.resolve([FREE_SHIP]);
     await flush();
@@ -755,7 +990,7 @@ describe('cartStore — lazy promotion quote', () => {
       .mockResolvedValueOnce([{ ...SIX_OFF, savings: 600 }])
       .mockReturnValueOnce(requote.promise);
     cartStore.configure({
-      adapter: stubAdapter({ getPromotions, updateItem: async () => L1 }),
+      adapter: stubAdapter({ getCart: async () => L1, getPromotions, updateItem: async () => L1 }),
       initialCart: L1,
     });
     cartStore.openSidebar();
@@ -783,7 +1018,7 @@ describe('cartStore — lazy promotion quote', () => {
       .mockResolvedValueOnce([{ ...SIX_OFF, savings: 600 }])
       .mockReturnValueOnce(new Promise<CartPromotionView[]>(() => {}));
     cartStore.configure({
-      adapter: stubAdapter({ getPromotions, updateItem: async () => L1 }),
+      adapter: stubAdapter({ getCart: async () => L1, getPromotions, updateItem: async () => L1 }),
       initialCart: L1,
     });
     cartStore.openSidebar();
@@ -797,46 +1032,18 @@ describe('cartStore — lazy promotion quote', () => {
     expect(cartStore.getSnapshot().cart?.promotions).toEqual([SIX_OFF]);
   });
 
-  it('shows a write response promotion by name and never with an amount', async () => {
-    const SIX_OFF = { id: 'promo_six', title: '$6 off six bottles', applied: true };
-    const twoLines = snapshot('cart', [
-      { id: 'L1', productId: 'p1', title: 'Wine', quantity: 1, unitPrice: 1000 },
-      { id: 'L2', productId: 'p2', title: 'Rosé', quantity: 1, unitPrice: 1000 },
-    ]);
-    const first = deferred<CartSnapshot>();
-    const second = deferred<CartSnapshot>();
-    const updateItem = vi
-      .fn<CartAdapter['updateItem']>()
-      .mockReturnValueOnce(first.promise)
-      .mockReturnValueOnce(second.promise);
-    cartStore.configure({ adapter: stubAdapter({ updateItem }), initialCart: twoLines });
-
-    void cartStore.updateItem('L1', 3);
-    void cartStore.updateItem('L2', 3);
-    await flushDebouncedCartWork();
-    expect(updateItem).toHaveBeenCalledTimes(2);
-
-    // The later write answers first, then the earlier one: neither response
-    // says which contents its amount was priced for.
-    second.resolve({ ...twoLines, promotions: [{ ...SIX_OFF, savings: 600 }] });
-    await flush();
-    expect(cartStore.getSnapshot().cart?.promotions).toEqual([SIX_OFF]);
-
-    first.resolve({ ...twoLines, promotions: [{ ...SIX_OFF, savings: 400 }] });
-    await flush();
-    expect(cartStore.getSnapshot().cart?.promotions).toEqual([SIX_OFF]);
-  });
-
   it('ignores a quote from a replaced adapter, and drops its promotions', async () => {
     const stale = deferred<CartPromotionView[]>();
     cartStore.configure({
-      adapter: stubAdapter({ getPromotions: () => stale.promise }),
+      adapter: stubAdapter({ getCart: async () => L1, getPromotions: () => stale.promise }),
       initialCart: { ...L1, promotions: [SPRING] },
     });
     cartStore.openSidebar(); // adapter A's quote is now in flight
 
     const fresh = vi.fn(async () => [FREE_SHIP]);
-    cartStore.configure({ adapter: stubAdapter({ getPromotions: fresh }) });
+    cartStore.configure({
+      adapter: stubAdapter({ getCart: async () => L1, getPromotions: fresh }),
+    });
     // The carried-over cart drops adapter A's promotions; adapter B quotes.
     expect(cartStore.getSnapshot().cart?.promotions).toEqual([]);
     expect(fresh).toHaveBeenCalledTimes(1);
@@ -852,7 +1059,10 @@ describe('cartStore — lazy promotion quote', () => {
       .fn<() => Promise<CartPromotionView[]>>()
       .mockRejectedValueOnce(new CartRequestError({ code: 'cart_request_failed', message: '500' }))
       .mockResolvedValue([FREE_SHIP]);
-    cartStore.configure({ adapter: stubAdapter({ getPromotions }), initialCart: L1 });
+    cartStore.configure({
+      adapter: stubAdapter({ getCart: async () => L1, getPromotions }),
+      initialCart: L1,
+    });
 
     cartStore.openSidebar();
     await flush();
@@ -875,7 +1085,7 @@ describe('cartStore — lazy promotion quote', () => {
   it('drops promotions for an older cart while the sheet is closed', async () => {
     const getPromotions = vi.fn(async () => [FREE_SHIP]);
     cartStore.configure({
-      adapter: stubAdapter({ getPromotions, updateItem: async () => L1 }),
+      adapter: stubAdapter({ getCart: async () => L1, getPromotions, updateItem: async () => L1 }),
       initialCart: L1,
     });
     cartStore.openSidebar();
@@ -891,18 +1101,6 @@ describe('cartStore — lazy promotion quote', () => {
     await flush();
     expect(getPromotions).toHaveBeenCalledTimes(2);
     expect(cartStore.getSnapshot().cart?.promotions).toEqual([FREE_SHIP]);
-  });
-
-  it('still merges promotions from write responses for adapters without getPromotions', async () => {
-    cartStore.configure({
-      adapter: stubAdapter({ addItem: async () => ({ ...serverCabCart, promotions: [SPRING] }) }),
-      initialCart: EMPTY,
-    });
-
-    await cartStore.addItem(cab);
-    await flushDebouncedCartWork();
-
-    expect(cartStore.getSnapshot().cart?.promotions).toEqual([SPRING]);
   });
 });
 
@@ -930,7 +1128,10 @@ describe('cartStore — a page that has signed out', () => {
   it('empties the cart at the sign-out: lines, promotions, quote, failed lines and the saved count', async () => {
     const quote = { subtotal: 1000, savings: 200, total: 800 };
     const getQuote = vi.fn(async () => ({ promotions: [FREE_SHIP], totals: quote }));
-    cartStore.configure({ adapter: stubAdapter({ getQuote }), initialCart: L1 });
+    cartStore.configure({
+      adapter: stubAdapter({ getCart: async () => L1, getQuote }),
+      initialCart: L1,
+    });
     cartStore.openSidebar();
     await flush();
     expect(cartStore.getSnapshot().cart?.quote).toEqual(quote);

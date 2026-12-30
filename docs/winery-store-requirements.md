@@ -221,8 +221,9 @@ omitting a reachable state is a **compile error**.
 - Add-to-cart input carries `productId`, `purchaseOptionId` (= variation ID), `variantId`,
   `sku`, `quantity`, plus a `display` object (title, unitPrice, imageUrl, and a fixed
   bundle's `components`) used only for rendering — never as transaction truth.
-  `display.unitPrice` is the catalog price, also for a member: the cart shows a member's
-  price as a saving.
+  `display.unitPrice` is the price before promotions that the page shows this customer:
+  their own when they have one, else retail, also for a member (the cart shows a member's
+  price as a saving). Left out when it isn't known; the line then waits for the cart.
 
 **Reference:** `src/pages/wine/[slug].astro`, `src/components/pdp/<Brand>PurchasePanel.tsx`,
 `src/lib/wine-display.ts`; the state machine and data wiring live in the kit —
@@ -261,16 +262,32 @@ test suites) and `winery-kit/packages/store-ui` (PurchasePanel compound API);
 
 **Cart contract** (normalized across adapters)
 - `CartSnapshot`: `{ id, currency: 'USD', itemCount, subtotal (cents), checkoutUrl, lines, promotions?, quote?, updatedAt }`
-- `CartLine`: `{ id, productId, purchaseOptionId?, variantId?, sku?, title, quantity, unitPrice (cents), imageUrl?, components?, giftCard?, configuration?, event?, quantityFixed? }`
-- **Prices are before promotions.** `unitPrice` is the store's `listPrice` and `subtotal`
-  adds the lines up, before and after a page reload. The store's cart read also answers
+- `CartLine`: `{ id, productId, purchaseOptionId?, variantId?, sku?, title, quantity, unitPrice (cents), priceStatus?, imageUrl?, components?, giftCard?, configuration?, event?, quantityFixed? }`
+- **Prices are before promotions.** `unitPrice` is the store's `listPrice`, a customer's own
+  price included, and `subtotal` adds the lines up. The page's price only fills the line
+  it adds to until the cart answers. The store's cart is shown whole (lines, quantities,
+  prices and the quote): when the drawer opens, and once after the shopper's changes, written
+  or failed. A read that a change overtook, or of a cart another tab has replaced, is
+  dropped. While the drawer stays open it keeps what it shows. The store's cart read also answers
   `price` and `subtotal` with promotions taken off; the kit does not use them. A club
   member's price is a promotion like any other.
 - **The drawer's amounts are the checkout quote's.** `quote: { subtotal, savings }` is on
   the snapshot while a quote for its contents is there, and the drawer shows its
-  subtotal, saving and total. While a quote is pending or after it failed, the drawer
-  adds up the lines and shows no saving. When a price changed since the page read it, a
-  line can differ from the quote's subtotal until a reload.
+  subtotal, saving and total. It is asked only beside a cart read. While that is pending
+  or after the quote failed, the drawer adds up the lines and shows no saving. When the
+  cart can't be read after a change, `subtotalFailed` is set and the drawer shows Try
+  again in the subtotal's place.
+- **A failed change shows what the store has**, with its message, and checkout is open
+  again once the cart was read (`lineSync[id].canCheckout`). A failed add stays beside
+  the store's cart but counts in no total (`lineSync[id].notAdded`), and that line and a
+  refused ticket hold checkout back.
+- **A price that isn't known is never $0.** `priceStatus` is `loading` until the cart
+  answers and `failed` when it didn't: the line says "The price didn't load." with Try
+  again (`cartStore.retryRead()`), and the subtotal shows only when it is known. Checkout
+  stays open. A cart that can't be read at all says "Your cart didn't load."
+- **A stored change stays.** When the cart can't be read after a change was written, the
+  adapter rejects with `CartUnreadError`; the store keeps the change and never sends it
+  again.
 - **Adds** (`CartAddInput`, tagged by `kind`): a product `{ kind?: 'product', productId, purchaseOptionId, quantity?, display? }`
   (unchanged; `kind` may be left out), a gift card `{ kind: 'gift-card', productId, amountCents, recipientEmail, message?, productSlug?, display? }`,
   and a configured bundle `{ kind: 'configured-bundle', productVariationId, choices, modifierIds?, expectedUnitPriceCents?, quantity?, productSlug?, display? }`.

@@ -19,6 +19,7 @@ export function useCartSidebar() {
     lines,
     openCart: () => cartStore.openSidebar(),
     removeItem: (lineId: string) => cartStore.removeItem(lineId),
+    retryRead: () => cartStore.retryRead(),
     setOpen: (open: boolean) => {
       if (open) cartStore.openSidebar();
       else cartStore.closeSidebar();

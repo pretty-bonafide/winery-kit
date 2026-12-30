@@ -669,6 +669,15 @@ describe('cart token rejection self-heal (mutations)', () => {
     consoleError.mockRestore();
   });
 
+  it.each([Number.NaN, -1, 1.5])('writeQuantity refuses %s and sends nothing', async (quantity) => {
+    const { adapter, fetcher } = createAdapter();
+    const write = adapter.writeQuantity?.('item_1', quantity);
+    await expect(write).rejects.toMatchObject({ code: 'invalid_quantity' });
+    expect(fetcher).not.toHaveBeenCalled();
+    await adapter.writeQuantity?.('item_1', 0);
+    expect(fetcher.mock.calls.map(([, init]) => init.method)).toEqual(['DELETE']);
+  });
+
   it('removeItem resets to an empty cart instead of erroring forever', async () => {
     const { adapter, tokenStorage, consoleError } = createRotatedSecretHarness();
 
