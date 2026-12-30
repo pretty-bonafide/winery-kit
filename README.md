@@ -38,8 +38,8 @@ Sites install the kit from npm:
 ```jsonc
 // package.json
 "dependencies": {
-  "@bonafide/store-kit": "^0.20.0",
-  "@bonafide/store-ui": "^0.20.0"
+  "@bonafide/store-kit": "^0.21.0",
+  "@bonafide/store-ui": "^0.21.0"
 }
 ```
 
@@ -755,7 +755,9 @@ export function AccountLink({ storefrontApi }) {
 - **One read per page load.** Every purchase panel and every `useCustomerSession()`
   share one `GET /auth/session`: `pending` until it ends, then `authenticated`,
   `anonymous`, or `unknown` when the read failed, took over 6 s or was answered with an
-  error (logged). Render `unknown` as signed out; it causes nothing else.
+  error (logged). Render `unknown` as signed out; it causes nothing else. Two cases read
+  again: another tab signs out while the read runs, and the Back button brings back a page
+  that shows a customer.
 - **Sign in** (`signIn(returnTo?)` / `createSignInUrl(returnTo?)`) visits the store's
   sign-in and comes back to the current page, without its UTM and ad click-id
   parameters or any username and password. A `returnTo` that is not on the page's own

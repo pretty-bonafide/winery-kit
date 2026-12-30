@@ -32,6 +32,7 @@ function purchaseContextResponse() {
 }
 
 afterEach(() => {
+  vi.doUnmock('./customer-context');
   vi.unstubAllGlobals();
 });
 
@@ -135,6 +136,32 @@ describe('customerCommerceStore', () => {
 
     expect(fetcher).toHaveBeenCalledTimes(1);
     expect(customerCommerceStore.getSnapshot()).toBe(during);
+  });
+
+  it('once the page has signed out: a read that fails late publishes nothing', async () => {
+    let fail: (error: Error) => void = () => undefined;
+    // The real client answers a failed request with null; this one rejects.
+    vi.doMock('./customer-context', () => ({
+      createCustomerContextClient: () => ({
+        fetchPurchaseContext: () =>
+          new Promise((_resolve, reject) => {
+            fail = reject;
+          }),
+      }),
+    }));
+    const { customerCommerceStore } = await loadStore();
+    const { markPageSignedOut } = await import('./page-sign-out');
+    customerCommerceStore.configure({ storefrontApi: CONFIG, variationIds: ['var_a'] });
+    const reading = customerCommerceStore.refresh();
+    markPageSignedOut();
+    const listener = vi.fn();
+    customerCommerceStore.subscribe(listener);
+
+    fail(new Error('offline'));
+    await reading;
+
+    expect(listener).not.toHaveBeenCalled();
+    expect(customerCommerceStore.getSnapshot().error).toBeNull();
   });
 
   it('forgets the customer’s prices, availability and memberships at the sign-out', async () => {

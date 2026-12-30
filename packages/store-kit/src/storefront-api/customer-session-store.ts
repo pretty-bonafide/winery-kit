@@ -7,10 +7,12 @@
 // stores a customer token. This module reads who is signed in (once per page
 // load), starts a sign-in (a full page visit to the store), and ends one.
 //
-// The read happens once; a sign-out reloads the page, which ends every request
-// in flight, so nothing has to be reconciled. A document that outlives its own
-// sign-out is ended in place: the sign-out marks the page signed out
-// (page-sign-out.ts), and from then on every kit store has forgotten the
+// The read happens once, with two exceptions: another tab's sign-out while it
+// runs starts it again, and a page the Back button brings back checks that the
+// customer it shows is still signed in. A sign-out reloads the page, which ends
+// every request in flight, so nothing has to be reconciled. A document that
+// outlives its own sign-out is ended in place: the sign-out marks the page signed
+// out (page-sign-out.ts), and from then on every kit store has forgotten the
 // customer, sends nothing and applies nothing in flight.
 //
 // Beyond the page it keeps two things in local storage (sign-out-try.ts): the

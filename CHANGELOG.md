@@ -9,7 +9,14 @@ changed and what a site must do to take it: **must** (it will not compile, or it
 breaks), **notice** (it behaves differently with no code change) and **may**
 (opt-in).
 
-## Unreleased
+## [0.21.0] - 2026-12-29
+
+To upgrade a site (details below):
+
+- **must:** set both `@bonafide/store-kit` and `@bonafide/store-ui` to `^0.21.0`.
+
+No other code change is needed, unless the site gives its cart adapter its own
+`tokenStorage`.
 
 Sign out now moves the cart into the customer's account (WINE-8683). A site that
 already calls `customerSessionStore.signOut()` needs no code change.
