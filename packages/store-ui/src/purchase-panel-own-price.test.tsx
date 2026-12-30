@@ -11,7 +11,11 @@ import { PurchasePanel, type PurchasePanelClasses } from './index.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const STORE = { baseUrl: 'https://store.example', publishableKey: 'pk_test' };
+const STORE = {
+  baseUrl: 'https://store.example',
+  publishableKey: 'pk_test',
+  showCustomerPrices: true,
+};
 const OLD: PurchasePanelClasses = {
   priceLabel: 'label',
   priceAmount: 'price',

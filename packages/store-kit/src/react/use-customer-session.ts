@@ -25,11 +25,14 @@ export function useCustomerSession(
   const baseUrl = storefrontApi?.baseUrl;
   const publishableKey = storefrontApi?.publishableKey;
   const tokenStorageKey = storefrontApi?.tokenStorageKey;
+  const showCustomerPrices = storefrontApi?.showCustomerPrices;
 
   useEffect(() => {
     if (baseUrl === undefined || publishableKey === undefined) return;
-    customerSessionStore.configure({ storefrontApi: { baseUrl, publishableKey, tokenStorageKey } });
-  }, [baseUrl, publishableKey, tokenStorageKey]);
+    customerSessionStore.configure({
+      storefrontApi: { baseUrl, publishableKey, tokenStorageKey, showCustomerPrices },
+    });
+  }, [baseUrl, publishableKey, tokenStorageKey, showCustomerPrices]);
 
   return useSyncExternalStore(
     customerSessionStore.subscribe,

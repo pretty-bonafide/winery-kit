@@ -53,6 +53,9 @@ export interface CartErrorPayload {
    * refusal (400/403/409). Its `message` is `CartErrorPayload.message`, shown
    * as given. */
   refusal?: CartRefusal;
+  /** `message` is the kit's own and technical: the store gave no text for the
+   * shopper. A failed change then says that it wasn't saved. */
+  isTechnical?: true;
 }
 
 /** Why the platform refused a configured bundle's choice (`data.refusal` on
@@ -460,6 +463,7 @@ export class CartRequestError extends Error {
   readonly quantityLimit?: CartQuantityLimit;
   readonly reason?: string;
   readonly refusal?: CartRefusal;
+  readonly isTechnical?: true;
 
   constructor(payload: CartErrorPayload) {
     super(payload.message);
@@ -470,6 +474,7 @@ export class CartRequestError extends Error {
     this.quantityLimit = payload.quantityLimit;
     this.reason = payload.reason;
     this.refusal = payload.refusal;
+    this.isTechnical = payload.isTechnical;
   }
 }
 
@@ -486,7 +491,7 @@ export class CartUnreadError extends CartRequestError {
   }
 }
 
-/** A change that failed without a reason from the store. */
+/** A change that failed without a text from the store for the shopper. */
 export const CHANGE_NOT_SAVED = "This change wasn't saved. Try again.";
 
 export function toCartErrorPayload(error: unknown): CartErrorPayload {

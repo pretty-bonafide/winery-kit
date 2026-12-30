@@ -309,7 +309,9 @@ or `useCustomerSession()` in `@bonafide/store-kit/react` for your header):
   somewhere else.
 
 To show a signed-in visitor their member price, nothing else is needed: the
-purchase-context read carries the store's cookies.
+purchase-context read carries the store's cookies. To show customers prices of
+their own, set `showCustomerPrices: true` in `storefrontApi`, the same value for
+every island: the price then waits for the sign-in.
 
 `session` and `customerContextApi` exist only for sites built on 0.7.x that keep
 their own session in their own cookie. A site that supplies `session` must give
@@ -383,7 +385,7 @@ Props of the pre-assembled `<PurchasePanel>`.
 | Prop | Type | Default | Description |
 |------|------|---------|-------------|
 | `cartSeed` | `CartProductSeed` | **required** | What the cart line shows before the store answers: `title` (required), `slug`, `imageUrl` (used when the store product has no image), `fallbackUnitPriceCents` (the price in cents with no store). |
-| `storefrontApi` | `{ baseUrl, publishableKey }` | none | The store's public API. Without it the panel renders from `cartSeed` alone (see [Before you start](#before-you-start)). |
+| `storefrontApi` | `{ baseUrl, publishableKey, showCustomerPrices? }` | none | The store's public API. Without it the panel renders from `cartSeed` alone (see [Before you start](#before-you-start)). |
 | `slug` | `string` | none | The product's slug on the store; the panel reads `GET /products/{slug}`. |
 | `fallbackPriceLabel` | `string` | none | Price shown until (or unless) the store's price arrives, e.g. `"$52"`. |
 | `unitNoun` | `string` | `'bottle'` | Noun for quantities: "2 bottles in your cart", the stepper's "Increase bottle". |

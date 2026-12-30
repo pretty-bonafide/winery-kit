@@ -15,10 +15,11 @@
 // HttpOnly cookies and the panel's requests carry them. A panel given neither
 // `session` nor `customerContextApi` follows that read exactly as it would a
 // site-supplied `session` (a failed read, `unknown`, counts as signed out). It
-// shows no amount before that read has answered. Then a visitor, and a customer
-// of a winery without custom prices, see what they always did; where the winery
-// has them the price waits for this customer's own, and a read that failed says
-// so (`priceReadOf`). One time limit covers the whole wait.
+// shows the public price at once, unless the site shows customers their own prices
+// (`showCustomerPrices`): then no amount before that read has answered. After it a
+// visitor, and a customer of a winery without custom prices, see what they always
+// did; where the winery has them the price waits for this customer's own, and a
+// read that failed says so (`priceReadOf`). One time limit covers the whole wait.
 // A 0.7.x site that passes either prop still holds its own session: the panel
 // then behaves exactly as 0.7.2 did and never reads the store's session.
 //
@@ -49,7 +50,6 @@ import {
   resolveCartProduct,
   resolveVariationForOptionValue,
 } from '../pdp/purchase-panel-state.js';
-import { shownPrice } from '../pdp/shown-price.js';
 import { answerForCustomer } from '../storefront-api/answer-for-customer.js';
 import { createStorefrontAuthClient } from '../storefront-api/auth.js';
 import type { StorefrontApiConfig } from '../storefront-api/config.js';
@@ -373,7 +373,7 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
   // The wait for the customer's own price. A new one starts it again.
   const [priceWait, setPriceWait] = useState({ failed: false });
   const priceRead = followsSharedSession
-    ? priceReadOf(sharedSession, pricing, priceWait.failed)
+    ? priceReadOf(storefrontApi, sharedSession, pricing, priceWait.failed)
     : undefined;
   const customPrices = isAuthenticated ? sharedSession.customPrices : undefined;
   const ownPriceWait = customPrices ? priceWait : null;
@@ -729,12 +729,9 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
   const isPermissionPending =
     hasSiteSession && (sessionStatus === 'pending' || (isReadDue && !isContextSettled));
   // The cart line's price is the one the panel shows, and none when it shows
-  // none. A 0.7.x site's cart is an anonymous one (`CartRuntime`), so its lines
-  // start at retail.
+  // none. Elsewhere it starts at retail, as it always has.
   const entry = pricing?.find((each) => each.variationId === selectedVariation?.id);
-  const linePrice =
-    view.summary.shown ??
-    (followsSharedSession && entry ? shownPrice(entry.variationId, [entry]) : entry);
+  const linePrice = view.summary.shown ?? entry;
   const addInput =
     cartProduct && selectedVariation
       ? buildSelectedCartInput(cartProduct, selectedVariation, linePrice, cartSeed.title)

@@ -37,7 +37,11 @@ vi.stubGlobal(
   },
 );
 
-const STORE = { baseUrl: 'https://store.example.com/api/public/v1', publishableKey: 'pk_test' };
+const STORE = {
+  baseUrl: 'https://store.example.com/api/public/v1',
+  publishableKey: 'pk_test',
+  showCustomerPrices: true,
+};
 const UNREAD = "The price didn't load.";
 
 /** The store. Whoever is signed in when it answers gets their own price. */
@@ -51,6 +55,8 @@ class Store {
   items: { id: string; quantity: number }[] = [];
   /** Requests that fail, and requests that wait, by key. */
   failing = new Set<string>();
+  /** Requests the store refuses, with its answer. */
+  refusing = new Map<string, () => Response>();
   waiting = new Map<string, Promise<void>>();
   /** What the answer to an add is, when it can't be read. */
   addAnswer: (() => Response) | null = null;
@@ -77,7 +83,7 @@ class Store {
     // Written before the wait, answered after it.
     const answer = this.failing.has(key)
       ? Response.json({ message: 'PLATFORM' }, { status: 500 })
-      : this.answer(key, body);
+      : (this.refusing.get(key)?.() ?? this.answer(key, body));
     await this.waiting.get(key);
     return answer;
   };
@@ -738,6 +744,24 @@ describe('a change', () => {
     expect([text('.pgc-price'), subtotal()]).toEqual([['$45'], '$90']);
     expect(text('.pgc-retry')).toEqual([]);
   });
+
+  const NOT_SAVED = "This change wasn't saved. Try again.";
+  for (const [what, status, body, words] of [
+    ['400 without a text', 400, {}, NOT_SAVED],
+    ['400 with a reason but no text', 400, { data: { reason: 'out_of_stock' } }, NOT_SAVED],
+    ['409 with only a code', 409, { error: 'cart_locked' }, NOT_SAVED],
+    ['422 with a text', 422, { message: 'Only two left.' }, 'Only two left.'],
+    ['400 with a text', 400, { error: { message: 'Only two left.' } }, 'Only two left.'],
+    ['503 with a text', 503, { message: 'Upstream timed out' }, NOT_SAVED],
+  ] as const)
+    it(`that failed with a ${what}: the line says so`, async () => {
+      quiet();
+      await loadPage();
+      await add();
+      store.refusing.set(PATCH, () => Response.json(body, { status }));
+      await press('Increase');
+      expect([text('.pgc-line-status-failed'), text('.pgc-error')]).toEqual([[words], [words]]);
+    });
 
   it('that failed: the line shows the store’s quantity, and checkout opens with it', async () => {
     quiet();

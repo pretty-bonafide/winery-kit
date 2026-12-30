@@ -108,6 +108,7 @@ needs it:
 const storefrontApi = {
   baseUrl: 'https://store.example.com/api/public/v1',
   publishableKey: 'pg_pub_…', // safe in the browser
+  // showCustomerPrices: true, // once the site shows customers their own prices
 };
 ```
 

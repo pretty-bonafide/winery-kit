@@ -5,6 +5,11 @@
 export interface StorefrontApiConfig {
   baseUrl: string;
   publishableKey: string;
+  /** The site shows customers their own prices. Leave it out until it does: no
+   * price then waits for the sign-in or is asked for, whatever the winery has
+   * switched on. With it, the store's session answer decides
+   * (`customPricesEnabled`). Give every island and `CartRuntime` the same value. */
+  showCustomerPrices?: boolean;
 }
 
 export function isStorefrontApiConfig(

@@ -38,7 +38,11 @@ const PRODUCT = {
   defaultVariation: BOTTLE,
   variations: [BOTTLE],
 };
-const STORE = { baseUrl: 'https://store.example.com/api/public/v1', publishableKey: 'pk_test' };
+const STORE = {
+  baseUrl: 'https://store.example.com/api/public/v1',
+  publishableKey: 'pk_test',
+  showCustomerPrices: true,
+};
 const SESSION = 'GET /auth/session';
 const CONTEXT = 'POST /purchase-context';
 

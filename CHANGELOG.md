@@ -15,10 +15,17 @@ A customer with a price of their own sees that price in the cart drawer, on the 
 and on the site's list cards (WINE-8684).
 
 **What a site's developer does for 0.22.0.** Do it before the winery switches custom prices
-on. Until then, and for every visitor, the prices are the ones the site shows now; they
-only wait for the page's one session read.
+on.
 
-What comes by itself with the two new versions, for a site on the store's sign-in:
+- **may, the setting:** `showCustomerPrices: true` in the `storefrontApi` value that every
+  island and `CartRuntime` get says that the site shows customers their own prices.
+  Without it the wine page and the list cards wait for nothing, ask for nothing more and
+  show the prices they show now, whatever the winery has switched on and also when the
+  sign-in can't be read. The changes under "The cart drawer" below come to every site. Set
+  it last, after the changes below: from then on every price waits for the page's one session
+  read.
+
+With the setting, this comes by itself for a site on the store's sign-in:
 
 - the wine page, in `PurchasePanel` and `PurchasePanel.Summary`;
 - the drawer, in `CartSidebar`.
@@ -44,7 +51,15 @@ What must change, where the site has it:
 A site that still holds its own sign-in (`session` or `customerContextApi`) moves to the
 store's sign-in first; its wine page is as it was.
 
-The rest of this entry says what is different.
+What breaks in TypeScript, with or without the setting:
+
+- **must, a `CustomerContextClient` of your own** (a mock, for one): add
+  `fetchBasePrices(variationIds)`. It may answer null.
+- **must, code that reads `cartSubtotalCents` of a `checkout_started` event**
+  (`CheckoutStartedInput`): it can be missing, while an amount in the cart isn't known.
+
+The rest of this entry says what is different. What it says of the list cards and the wine
+page is for a site with the setting.
 
 The list cards:
 
@@ -114,9 +129,10 @@ The cart drawer:
 - **notice:** a change of quantity or a removal that failed shows what the store has, with
   its message, and checkout is open again. Before, the line kept the refused quantity and
   held checkout back. A failed add and a refused ticket still do.
-- **notice:** a change that failed without a reason from the store says "This change wasn't
-  saved. Try again." Before, the drawer showed the technical message. A reason the store
-  gives, such as a limit, is shown as before.
+- **notice:** a change that failed without a text from the store, or because the store
+  itself failed, says "This change wasn't saved. Try again." Before, the drawer showed the
+  technical message. A text the store writes for the shopper, such as a limit, is shown as
+  before.
 - **notice:** a wine whose add failed stays in the drawer with its message, but counts in
   neither the subtotal nor the number of items. Before, it did.
 - **notice:** a cart or a quote that doesn't answer within 10 seconds didn't load.

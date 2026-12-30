@@ -576,6 +576,12 @@ const action = usePurchaseAction({
 });
 ```
 
+**Customers' own prices** show on a site that says so, with `showCustomerPrices: true` in
+the `storefrontApi` value every island and `CartRuntime` get. Without it no price waits for
+the session read or is asked for, whatever the winery has switched on: the wine page and
+the cards show the public price at once. With it, the winery's switch in the session
+answer (`customPricesEnabled`) decides.
+
 **A card's price** comes from `useCustomerPrice`, so that a customer with a price of
 their own sees it in the list too:
 
@@ -594,7 +600,7 @@ const action = usePurchaseAction({
 </CustomerPrice>
 ```
 
-`price.shown` is `undefined` where the site's own price stands. Otherwise its `kind` is
+`price.shown` is `undefined` where the site's own price stands (always without the setting). Otherwise its `kind` is
 `loading`, `failed`, `retail` or `own`, and `price` ("$40") and `retailNote` ("Retail
 price $48") are the texts, each with "from" where the sizes differ in it. No card shows an
 amount before the page's one session read has answered. For a visitor, or a winery

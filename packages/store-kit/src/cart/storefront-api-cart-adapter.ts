@@ -100,7 +100,11 @@ export function createEmptyCartSnapshot(now: () => Date = () => new Date()): Car
 const CART_DEADLINE_MS = 10_000;
 
 function cartNotAvailableError() {
-  return new CartRequestError({ code: 'cart_unavailable', message: 'Cart is not available.' });
+  return new CartRequestError({
+    code: 'cart_unavailable',
+    message: 'Cart is not available.',
+    isTechnical: true,
+  });
 }
 
 /** Runs a request and the reading of its body under the deadline. */
@@ -355,6 +359,7 @@ export function createStorefrontApiCartAdapter(
       throw new CartRequestError({
         code: 'invalid_quantity',
         message: 'Quantity must be 0 or greater.',
+        isTechnical: true,
       });
     }
     const cartToken = await requireCartToken();
@@ -541,13 +546,19 @@ function addQuantity(value: number | undefined) {
     throw new CartRequestError({
       code: 'invalid_quantity',
       message: 'Quantity must be at least 1.',
+      isTechnical: true,
     });
   }
   return quantity;
 }
 
 function invalidAdd(message: string) {
-  return new CartRequestError({ code: 'item_unavailable', message, recoverable: false });
+  return new CartRequestError({
+    code: 'item_unavailable',
+    message,
+    recoverable: false,
+    isTechnical: true,
+  });
 }
 
 // The add's answer is `{ draftId, itemId, productId, unitPriceCents }`. An
@@ -561,11 +572,7 @@ async function readAddedLineId(response: Response): Promise<string | undefined> 
 function getPurchaseOptionId(input: AddToCartInput) {
   const purchaseOptionId = input.purchaseOptionId ?? input.variantId;
   if (!purchaseOptionId) {
-    throw new CartRequestError({
-      code: 'item_unavailable',
-      message: 'A purchase option id is required for the public storefront API.',
-      recoverable: false,
-    });
+    throw invalidAdd('A purchase option id is required for the public storefront API.');
   }
   return purchaseOptionId;
 }
@@ -593,6 +600,7 @@ async function parseJsonResponse<T>(
       message: `Storefront API returned an unexpected ${issuePath} value.`,
       recoverable: false,
       status: response.status,
+      isTechnical: true,
     });
   }
 
@@ -605,8 +613,12 @@ async function toCartRequestError(
 ): Promise<CartRequestError> {
   const body = await readJsonBody(response);
   const reason = getErrorReason(body);
+  const text = getErrorMessage(body);
+  // A bare `{"error":"token_expired"}` is a code, and says nothing to a shopper.
   const message =
-    getErrorMessage(body) ?? `Storefront API request failed with status ${response.status}.`;
+    text ??
+    getString(asRecord(body), 'error') ??
+    `Storefront API request failed with status ${response.status}.`;
 
   const refusal = cartRefusalOf(response.status, body);
 
@@ -617,6 +629,7 @@ async function toCartRequestError(
     quantityLimit: getErrorQuantityLimit(body),
     reason: reason ?? undefined,
     ...(refusal === undefined ? {} : { refusal }),
+    ...(text === null ? { isTechnical: true } : {}),
   });
 }
 
@@ -679,16 +692,12 @@ function mapErrorCode(
   return fallbackCode;
 }
 
+/** The text the store wrote for the shopper. */
 function getErrorMessage(value: unknown): string | null {
   const record = asRecord(value);
   const error = asRecord(record?.error);
 
-  return (
-    getString(error, 'message') ??
-    getString(record, 'message') ??
-    getString(record, 'error') ??
-    null
-  );
+  return getString(error, 'message') ?? getString(record, 'message') ?? null;
 }
 
 function getErrorReason(value: unknown): string | null {
