@@ -2,11 +2,12 @@
 // also when the sign-in can't be read, its wine page asks and shows what it did in
 // 0.21.0. The requests and prices below are what 0.21.0 gave for this same test,
 // which then had no list card in it.
-import { act, createElement, Fragment } from 'react';
+import { act, createElement, Fragment, type ReactElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { cartStore } from '../cart/cart-store.js';
 import { resetCartTokenSignOutForTests } from '../cart/cart-token-sign-out.js';
+import { customerPriceStore } from '../storefront-api/customer-price-store.js';
 import { customerSessionStore } from '../storefront-api/customer-session-store.js';
 import CartRuntime from './CartRuntime.js';
 import { useCustomerPrice, useFailedPrices } from './use-customer-price.js';
@@ -23,6 +24,9 @@ vi.stubGlobal(
 );
 
 const STORE = { baseUrl: 'https://store.example.com/api/public/v1', publishableKey: 'pk_test' };
+/** The same store on a site that shows customers their own prices. */
+const SHOWS = { ...STORE, showCustomerPrices: true };
+type Island = { storefrontApi?: typeof STORE };
 const VARIATION = { id: 'var-1', sku: 'cab', price: 4800, isDefault: true, unitName: 'Bottle' };
 const PRODUCT = {
   id: 'prod',
@@ -68,6 +72,13 @@ async function answer(input: RequestInfo | URL, init: RequestInit = {}) {
         memberships: [],
         availability: [],
       });
+    case 'POST /pricing/base':
+      return Response.json({
+        signedIn: session === 'customer',
+        prices: [
+          { variationId: 'var-1', retailPrice: 4800, basePrice: 4000, basePriceKind: 'custom' },
+        ],
+      });
     case 'GET /carts/current':
       return Response.json({ id: 'draft', items: [] });
     default:
@@ -82,9 +93,9 @@ let prices: string[];
 /** The same of a list card. */
 let cards: string[];
 
-function Panel() {
+function Panel({ storefrontApi = STORE }: Island) {
   panel = usePurchasePanel({
-    storefrontApi: STORE,
+    storefrontApi,
     slug: 'cabernet',
     cartSeed: { slug: 'cabernet', title: 'Estate Cabernet' },
     fallbackPriceLabel: '$48',
@@ -95,23 +106,26 @@ function Panel() {
   return null;
 }
 
-function Card() {
-  const { shown } = useCustomerPrice({ storefrontApi: STORE, variationIds: ['var-1'] });
-  const { somePricesFailed } = useFailedPrices(STORE);
+function Card({ storefrontApi = STORE }: Island) {
+  const { shown } = useCustomerPrice({ storefrontApi, variationIds: ['var-1'] });
+  const { somePricesFailed } = useFailedPrices(storefrontApi);
   const text = somePricesFailed ? 'failed' : (shown?.kind ?? "the site's own price");
   if (cards.at(-1) !== text) cards.push(text);
   return null;
 }
 
 const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+const render = (...islands: ReactElement[]) =>
+  act(async () => {
+    root ??= createRoot(document.body.appendChild(document.createElement('div')));
+    root.render(createElement(Fragment, null, ...islands));
+  });
 async function loadPage() {
-  root = createRoot(document.body.appendChild(document.createElement('div')));
-  const parts = [
+  await render(
     createElement(CartRuntime, { key: 'runtime', storefrontApi: STORE }),
     createElement(Panel, { key: 'panel' }),
     createElement(Card, { key: 'card' }),
-  ];
-  await act(async () => root?.render(createElement(Fragment, null, ...parts)));
+  );
   await pass(7000);
 }
 
@@ -125,8 +139,10 @@ beforeEach(() => {
 });
 afterEach(() => {
   act(() => root?.unmount());
+  root = null;
   document.body.innerHTML = '';
   resetCartTokenSignOutForTests();
+  customerPriceStore.reset();
   customerSessionStore.reset();
   cartStore.configure({ initialCart: null });
   vi.restoreAllMocks();
@@ -156,3 +172,45 @@ for (const [who, title] of [
     expect(panel.addInput?.display?.unitPrice).toBe(4800);
     expect(cards).toEqual(["the site's own price"]);
   });
+
+it('a card alone reads no session and asks for no price', async () => {
+  session = 'customer';
+  await render(createElement(Card));
+  await pass(7000);
+  expect(calls).toEqual([]);
+  expect(cards).toEqual(["the site's own price"]);
+});
+
+// One island with the setting turns it on for the page, whichever starts first.
+const panelWith = createElement(Panel, { key: 'panel', storefrontApi: SHOWS });
+const cardWith = createElement(Card, { key: 'card', storefrontApi: SHOWS });
+const panelWithout = createElement(Panel, { key: 'panel' });
+const cardWithout = createElement(Card, { key: 'card' });
+for (const [what, first, second] of [
+  ['the panel has it and starts first', panelWith, cardWithout],
+  ['the panel has it and starts last', cardWithout, panelWith],
+  ['the card has it and starts first', cardWith, panelWithout],
+  ['the card has it and starts last', panelWithout, cardWith],
+] as const)
+  for (const wait of [0, 1000])
+    it(`${what}, ${wait} ms apart: both show the customer's own price`, async () => {
+      session = 'customer';
+      await render(first);
+      await pass(wait);
+      await render(first, second);
+      await pass(1000);
+      expect(panel.view.summary.shown).toMatchObject({ kind: 'own', cents: 4000 });
+      expect(panel.addInput?.display?.unitPrice).toBe(4000);
+      expect(cards.at(-1)).toBe('own');
+      expect(calls.filter((call) => call === 'POST /pricing/base')).toHaveLength(1);
+    });
+
+it.each([
+  [panelWith, cardWithout],
+  [cardWithout, panelWith],
+])('with the setting on one island a failed session read is told on both', async (...islands) => {
+  session = 'fails';
+  await render(...islands);
+  await pass(1000);
+  expect([panel.view.summary.shown?.kind, cards.at(-1)]).toEqual(['failed', 'failed']);
+});

@@ -18,10 +18,13 @@ and on the site's list cards (WINE-8684).
 drawer:
 
 - **notice, more reads:** an add, and opening the drawer, each read the cart once more
-  than before.
-- **notice, a change of quantity or a removal that fails:** the line goes back to the quantity the store has and
-  says why, or "This change wasn't saved. Try again.", and checkout stays open. Before, it
-  kept the shopper's quantity, showed the technical message and held checkout back.
+  than before. So does every `cartStore.refresh()` and `pg:cart-refresh`. Before, those
+  read it only until the cart had loaded once.
+- **notice, a change of quantity or a removal that fails:** the line says why, or "This
+  change wasn't saved. Try again.", and the cart is read again. Once that read succeeds
+  the line has the store's quantity and checkout is open; until then checkout is held
+  back. Before, the line kept the shopper's quantity, showed the technical message and
+  held checkout back.
 - **notice, the store's price:** a line takes the store's price after an add or a change.
   Before, a line added on the page kept the page's price until a reload.
 - **notice, what isn't known:** a price or a cart that didn't load says so, with Try again,
@@ -37,8 +40,9 @@ drawer:
 **What a site's developer does for 0.22.0.** Do it before the winery switches custom prices
 on.
 
-- **may, the setting:** `showCustomerPrices: true` in the `storefrontApi` value that every
-  island and `CartRuntime` get says that the site shows customers their own prices.
+- **may, the setting:** `showCustomerPrices: true` in the one `storefrontApi` value that all
+  islands share says that the site shows customers their own prices. One panel, card or
+  `useCustomerSession()` that has it turns it on for the whole page.
   Without it the wine page and the list cards wait for nothing, ask for nothing more and
   show the prices they show now, whatever the winery has switched on and also when the
   sign-in can't be read. Set it last, after the changes below: from then on every price
@@ -142,7 +146,7 @@ The cart drawer:
   the line said "Could not save this change", and changing it could add the wine twice.
   An add counts as stored also when its answer breaks off.
 - **notice:** a change of quantity or a removal that failed shows what the store has, with
-  its message, and checkout is open again. Before, the line kept the refused quantity and
+  its message, and checkout is open again, once the cart was read again. Before, the line kept the refused quantity and
   held checkout back. A failed add and a refused ticket still do.
 - **notice:** a change that failed without a text from the store, or because the store
   itself failed, says "This change wasn't saved. Try again." Before, the drawer showed the
