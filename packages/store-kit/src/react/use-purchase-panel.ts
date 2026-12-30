@@ -66,7 +66,7 @@ import { hasPageSignedOut, onPageSignedOut } from '../storefront-api/page-sign-o
 import type { StorefrontProductVariation, StorefrontPurchase } from '../storefront-api/products.js';
 import { fetchStorefrontProductBySlug } from '../storefront-api/products.js';
 import { notePanelHasSiteSession } from './legacy-session-warning.js';
-import { priceReadOf } from './price-read.js';
+import { priceReadOf, useShowsCustomerPrices } from './price-read.js';
 import { panelProductView } from './product-view.js';
 import { useCartStore } from './use-cart-store.js';
 import { useCustomerSession } from './use-customer-session.js';
@@ -374,8 +374,9 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
         : undefined;
   // The wait for the customer's own price. A new one starts it again.
   const [priceWait, setPriceWait] = useState({ failed: false });
+  const showsOwnPrices = useShowsCustomerPrices(storefrontApi);
   const priceRead = followsSharedSession
-    ? priceReadOf(storefrontApi, sharedSession, pricing, priceWait.failed)
+    ? priceReadOf(showsOwnPrices, sharedSession, pricing, priceWait.failed)
     : undefined;
   const customPrices = isAuthenticated ? sharedSession.customPrices : undefined;
   const ownPriceWait = customPrices ? priceWait : null;

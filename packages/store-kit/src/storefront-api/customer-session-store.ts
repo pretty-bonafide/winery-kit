@@ -72,8 +72,6 @@ export interface CustomerSessionState {
    * the page is hidden or left; `checking` while it is asked again; `failed` when
    * that got no answer. Only `on` shows them. */
   customPrices?: 'on' | 'away' | 'checking' | 'failed';
-  /** This page shows customers their own prices: one configuration said so. */
-  showCustomerPrices?: true;
 }
 
 export interface ConfigureCustomerSessionOptions {
@@ -122,8 +120,8 @@ export interface CreateCustomerSessionStoreOptions {
 
 export interface CustomerSessionStore {
   /** Starts the page's one session read. Every consumer may call it: a call
-   * after the first starts nothing (one read per page load), except that the
-   * first with `showCustomerPrices` turns that on for the whole page. */
+   * after the first does nothing (one read per page load), but warns when its
+   * `showCustomerPrices` is another than the first's, which the page keeps. */
   configure(options: ConfigureCustomerSessionOptions): void;
   /** Asks the store again who is signed in, after an answer that was not this
    * customer's: the page reloads when they are gone. Does nothing where nobody
@@ -132,6 +130,9 @@ export interface CustomerSessionStore {
   /** Try again, after the read (`unknown`) or the check of a page that came
    * back (`customPrices` `failed`) got no answer. Otherwise does nothing. */
   retryRead(): void;
+  /** Whether this page shows customers their own prices, as its first
+   * configuration said. `undefined` until there is one. */
+  getShowCustomerPrices(): boolean | undefined;
   getSnapshot(): CustomerSessionState;
   /** The pristine `pending` state, for SSR and the hydration render. */
   getServerSnapshot(): CustomerSessionState;
@@ -317,10 +318,10 @@ export function createCustomerSessionStore(
   // The sign-out under way: a second press joins it.
   let signingOut: Promise<void> | null = null;
   let isWatching = false;
-  // The page shows customers their own prices, and the winery has them, as the
-  // last answer said. Without the first nobody hears of the second.
-  let showsCustomerPrices = false;
-  let isSwitchedOn = false;
+  // The setting, from the first configuration. Without it nobody hears of the
+  // winery's switch.
+  let showCustomerPrices: boolean | undefined;
+  let hasWarned = false;
   // How often the page was left or hidden.
   let absences = 0;
   const listeners = new Set<() => void>();
@@ -329,7 +330,7 @@ export function createCustomerSessionStore(
   // the page's error handling (rethrown in a microtask) and stops neither the
   // others nor the caller (a sign-out still reloads or navigates).
   function publish(next: CustomerSessionState) {
-    state = showsCustomerPrices ? { ...next, showCustomerPrices: true } : next;
+    state = next;
     for (const listener of listeners) {
       try {
         listener();
@@ -349,21 +350,18 @@ export function createCustomerSessionStore(
   });
 
   function stateOf(view: CustomerSessionView): CustomerSessionState {
-    isSwitchedOn = view.status === 'authenticated' && view.customPricesEnabled === true;
     if (view.status !== 'authenticated') return { status: 'anonymous', customer: null };
-    const { status, customer } = view;
-    const showsOwn = showsCustomerPrices && isSwitchedOn;
+    const { status, customer, customPricesEnabled } = view;
+    const showsOwn = showCustomerPrices && customPricesEnabled;
     return { status, customer, ...(showsOwn ? { customPrices: 'on' } : {}) };
   }
 
-  /** From here every price on the page follows, also those already shown. A
-   * customer who is known is asked for again first, as when a page comes back. */
-  function showCustomerPrices() {
-    showsCustomerPrices = true;
-    if (state.status !== 'authenticated' || !isSwitchedOn) return publish(state);
-    generation += 1;
-    publish({ ...state, customPrices: 'away' });
-    checkCustomer();
+  function warnOfOtherSetting() {
+    if (hasWarned) return;
+    hasWarned = true;
+    console.warn(
+      `[storefront] showCustomerPrices is ${showCustomerPrices} for this page, as the first island said, but another island says otherwise and is not followed. Give all islands the same storefrontApi.`,
+    );
   }
 
   function requireConfig(action: string) {
@@ -509,9 +507,15 @@ export function createCustomerSessionStore(
 
   return {
     configure(next) {
-      if (next.storefrontApi.showCustomerPrices && !showsCustomerPrices) showCustomerPrices();
-      if (config) return;
+      const setting = next.storefrontApi.showCustomerPrices ?? false;
+      if (config) {
+        if (setting !== showCustomerPrices) warnOfOtherSetting();
+        return;
+      }
       config = next;
+      showCustomerPrices = setting;
+      // Cards that started before hear of it. Without it nothing changes for them.
+      if (setting) publish(state);
       hearOtherTabs(pageSession);
       watchForReturn();
       read(next);
@@ -527,6 +531,8 @@ export function createCustomerSessionStore(
       publish({ ...state, customPrices: 'checking' });
       pageSession.readAgain();
     },
+
+    getShowCustomerPrices: () => showCustomerPrices,
 
     getSnapshot() {
       return state;
@@ -585,8 +591,8 @@ export function createCustomerSessionStore(
       stopHearingOtherTabs(pageSession);
       config = null;
       generation += 1;
-      showsCustomerPrices = false;
-      isSwitchedOn = false;
+      showCustomerPrices = undefined;
+      hasWarned = false;
       publish(hasPageSignedOut() ? signedOutState : initialState);
     },
   };

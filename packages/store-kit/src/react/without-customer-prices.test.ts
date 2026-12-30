@@ -133,6 +133,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.stubGlobal('fetch', answer);
   vi.spyOn(console, 'error').mockImplementation(() => {});
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
   [calls, prices, cards] = [[], [], []];
   localStorage.clear();
   localStorage.setItem('wine_turbo_public_cart_token', 'token');
@@ -181,36 +182,70 @@ it('a card alone reads no session and asks for no price', async () => {
   expect(cards).toEqual(["the site's own price"]);
 });
 
-// One island with the setting turns it on for the page, whichever starts first.
+// Islands that disagree: the one that starts the session read settles it for the
+// page. A card without the setting starts none.
 const panelWith = createElement(Panel, { key: 'panel', storefrontApi: SHOWS });
 const cardWith = createElement(Card, { key: 'card', storefrontApi: SHOWS });
 const panelWithout = createElement(Panel, { key: 'panel' });
 const cardWithout = createElement(Card, { key: 'card' });
-for (const [what, first, second] of [
-  ['the panel has it and starts first', panelWith, cardWithout],
-  ['the panel has it and starts last', cardWithout, panelWith],
-  ['the card has it and starts first', cardWith, panelWithout],
-  ['the card has it and starts last', panelWithout, cardWith],
+for (const [what, first, second, isOn] of [
+  ['a panel with it, then a card without', panelWith, cardWithout, true],
+  ['a card without it, then a panel with', cardWithout, panelWith, true],
+  ['a card with it, then a panel without', cardWith, panelWithout, true],
+  ['a panel without it, then a card with', panelWithout, cardWith, false],
 ] as const)
   for (const wait of [0, 1000])
-    it(`${what}, ${wait} ms apart: both show the customer's own price`, async () => {
+    it(`${what}, ${wait} ms apart: one rule for both, and one warning`, async () => {
       session = 'customer';
       await render(first);
       await pass(wait);
+      const before = prices.length;
       await render(first, second);
+      await pass(7000);
+      turn('hidden');
+      turn('visible');
       await pass(1000);
-      expect(panel.view.summary.shown).toMatchObject({ kind: 'own', cents: 4000 });
-      expect(panel.addInput?.display?.unitPrice).toBe(4000);
-      expect(cards.at(-1)).toBe('own');
-      expect(calls.filter((call) => call === 'POST /pricing/base')).toHaveLength(1);
+
+      const { shown, price } = panel.view.summary;
+      const asked = calls.filter((call) => call === 'POST /pricing/base').length;
+      if (isOn) {
+        expect(shown).toMatchObject({ kind: 'own', cents: 4000 });
+        expect([price, cards.at(-1), asked]).toEqual(['$40', 'own', 2]);
+        expect(panel.addInput?.display?.unitPrice).toBe(4000);
+      } else {
+        // As without the setting anywhere: a price already shown stays.
+        expect([shown, price, cards.at(-1), asked]).toEqual([
+          undefined,
+          '$43.20',
+          "the site's own price",
+          0,
+        ]);
+        const reads = calls.filter((call) => !call.includes('/carts/'));
+        expect(reads).toEqual(['GET /auth/session', 'POST /purchase-context']);
+        if (wait) expect(prices).toHaveLength(before);
+      }
+      expect(console.warn).toHaveBeenCalledOnce();
+      expect(vi.mocked(console.warn).mock.calls[0]?.[0]).toContain(
+        `showCustomerPrices is ${isOn} for this page`,
+      );
     });
 
-it.each([
-  [panelWith, cardWithout],
-  [cardWithout, panelWith],
-])('with the setting on one island a failed session read is told on both', async (...islands) => {
-  session = 'fails';
-  await render(...islands);
+it('islands that agree are not warned of', async () => {
+  session = 'customer';
+  await render(panelWith, cardWith);
   await pass(1000);
-  expect([panel.view.summary.shown?.kind, cards.at(-1)]).toEqual(['failed', 'failed']);
+  expect(cards.at(-1)).toBe('own');
+  expect(console.warn).not.toHaveBeenCalled();
+});
+
+it.each([
+  [panelWith, cardWithout, 'failed'],
+  [cardWithout, panelWith, 'failed'],
+  [panelWithout, cardWith, "the site's own price"],
+])('a failed session read is told on both islands or on neither', async (first, second, card) => {
+  session = 'fails';
+  await render(first, second);
+  await pass(1000);
+  const kind = panel.view.summary.shown?.kind ?? "the site's own price";
+  expect([kind, cards.at(-1)]).toEqual([card, card]);
 });
