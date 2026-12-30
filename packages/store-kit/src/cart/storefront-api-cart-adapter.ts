@@ -1,8 +1,10 @@
 import type { z } from 'zod';
 import { hasPageSignedOut } from '../storefront-api/page-sign-out.js';
+import { lastSignOut } from '../storefront-api/sign-out-try.js';
 import { cartRefusalOf } from './cart-refusal.js';
 import {
   guardCartTokenStorage,
+  holdDuringSignOut,
   noteAdapterTokenStorage,
   refuseCartAfterSignOut,
 } from './cart-token-sign-out.js';
@@ -98,6 +100,8 @@ export function createEmptyCartSnapshot(now: () => Date = () => new Date()): Car
 
 /** How long making a new cart may take before the adds waiting for it fail. */
 const CART_CREATION_DEADLINE_MS = 10_000;
+/** A read, though it is a POST. */
+const QUOTE_PATH = '/checkout/quote';
 
 function cartNotAvailableError() {
   return new CartRequestError({ code: 'cart_unavailable', message: 'Cart is not available.' });
@@ -110,8 +114,10 @@ export function createStorefrontApiCartAdapter(
   const fetcher: typeof fetch = options.fetcher ?? ((input, init) => fetch(input, init));
   // Every request goes out through here: once this page has signed out
   // (storefront-api/page-sign-out.ts) nothing is sent, the renewal and the
-  // retry inside a request included; the call rejects with `signed_out`.
-  const send: typeof fetch = (input, init) => {
+  // retry inside a request included; the call rejects with `signed_out`. While a
+  // sign-out is on its way only reads go out.
+  const send = async (input: string, init: RequestInit) => {
+    if (init.method !== 'GET' && !input.endsWith(QUOTE_PATH)) await holdDuringSignOut();
     refuseCartAfterSignOut();
     return fetcher(input, init);
   };
@@ -194,7 +200,11 @@ export function createStorefrontApiCartAdapter(
         'cart_unavailable',
       );
     try {
+      const signedOutBefore = lastSignOut();
       const { cartToken } = await Promise.race([created(), timedOut]);
+      await holdDuringSignOut();
+      // Another tab has signed out since: this cart was that customer's.
+      if (lastSignOut() !== signedOutBefore) throw cartNotAvailableError();
       tokenStorage.setCartToken(cartToken);
       return cartToken;
     } finally {
@@ -275,7 +285,7 @@ export function createStorefrontApiCartAdapter(
   async function getQuote(signal?: AbortSignal): Promise<CartQuote> {
     const cartToken = tokenStorage.getCartToken();
     if (!cartToken) return { promotions: [] };
-    const response = await request('/checkout/quote', {
+    const response = await request(QUOTE_PATH, {
       cartToken,
       method: 'POST',
       signal,

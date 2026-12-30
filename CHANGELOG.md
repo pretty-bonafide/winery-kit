@@ -9,6 +9,20 @@ changed and what a site must do to take it: **must** (it will not compile, or it
 breaks), **notice** (it behaves differently with no code change) and **may**
 (opt-in).
 
+## [Unreleased]
+
+Sign out waits for the cart (WINE-8683). No code change is needed.
+
+- **notice:** a bottle that is still being added when the customer presses Sign out
+  goes into their account too, the first one included. `signOut()` lets cart changes
+  under way finish first, for three seconds at most, so its promise can take that much
+  longer: a button that shows it is busy until the promise settles needs no change.
+- **notice:** a cart change made after the press waits for the answer. If the sign-out
+  fails it is written; if not, it is dropped with the page.
+- **notice:** a confirmed sign-out always leaves an empty cart in that browser. A cart
+  token that arrives late, in this window or another, is no longer kept. The cart still
+  stays when nobody was signed in on the store any more.
+
 ## [0.21.0] - 2026-12-29
 
 To upgrade a site (details below):

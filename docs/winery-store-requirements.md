@@ -445,8 +445,7 @@ nowhere else: a page on a preview host on another domain, a `*.workers.dev` fall
   every island gets the same `storefrontApi`. The store moves that cart into the customer's
   account and answers `200` with `cart`: `moved`, `nothing_to_move`, `kept_for_checkout`,
   `token_not_valid` or `not_signed_in`. Only the endpoint's own 2xx, read to its end,
-  counts. On it the kit removes the token it sent if it is still stored there (a new cart
-  from another tab stays); the shared session becomes `anonymous`, and the page reloads, or
+  counts. On it the kit removes the cart token stored there, whichever it is; the shared session becomes `anonymous`, and the page reloads, or
   `signOut({ redirectTo })` goes to that URL. `redirectTo` must be
   http(s) on the page's own origin (anything else is refused before the request is sent,
   and any username and password in it are dropped); one that is the current document, a
@@ -454,6 +453,12 @@ nowhere else: a page on a preview host on another domain, a `*.workers.dev` fall
   ends every request in flight and every piece of in-memory state at once, so nothing is
   reconciled on the page. A session subscriber that throws, on this or any publication, is
   rethrown asynchronously and stops neither the other subscribers nor the navigation.
+- **Cart changes finish before the sign-out is sent.** From the press the kit writes the
+  changes that wait or are under way, for three seconds at most, then reads the token and
+  sends the request. A change made after the press, and every cart write once the request
+  is sent, waits for the answer: it goes on if the sign-out failed and is dropped if it was
+  confirmed. The token of a cart whose creation began before a confirmed sign-out, in any
+  tab, is not stored. A sign-out does not wait for another tab's changes.
 - **`not_signed_in` keeps the token on a first try, and removes it on a retry.** On a first
   try nobody was signed in on the store, so the cart is the visitor's. After a try that got
   no confirmation it means that the earlier try went through. Before each request the kit

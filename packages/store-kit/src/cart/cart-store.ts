@@ -2,7 +2,10 @@ import { hasPageSignedOut, onPageSignedOut } from '../storefront-api/page-sign-o
 import { appendUtmToUrl } from '../utm/core.js';
 import { readStoredAcquisition } from '../utm/storage.js';
 import {
+  afterSignOut,
+  isSigningOut,
   noteCartAdapterInUse,
+  noteCartChanges,
   refuseCartAfterSignOut,
   signedOutCartAction,
   signedOutCartError,
@@ -663,14 +666,18 @@ async function drainLineQueue(localId: string, version: number) {
   }
 }
 
-async function waitForWritableCart() {
+/** Writes every change that waits, and resolves once none is under way. */
+async function finishChanges() {
   flushScheduledDrains();
 
   while (drainingLines.size > 0 || drainTimers.size > 0) {
     flushScheduledDrains();
     await Promise.allSettled([...drainingLines.values()]);
   }
+}
 
+async function waitForWritableCart() {
+  await finishChanges();
   if (failedLineErrors.size > 0) {
     throw blockedCheckoutError();
   }
@@ -791,6 +798,7 @@ export const cartStore = {
   addItem(input: CartAddInput): Promise<CartSnapshot> {
     if (hasPageSignedOut()) return Promise.reject(signedOutCartAction());
     if (!state.isConfigured) return Promise.reject(cartNotReadyError());
+    if (isSigningOut()) return afterSignOut(() => cartStore.addItem(input));
     seeded = true;
     bumpCartGeneration();
     const before = currentCart();
@@ -821,10 +829,11 @@ export const cartStore = {
   /** 0 removes the line, as `removeItem` does: it comes back if that fails. A
    * line whose quantity is fixed (a gift card) only goes: any other quantity is
    * refused with `quantity_fixed`, changing nothing. */
-  updateItem(lineId: string, quantity: number) {
+  updateItem(lineId: string, quantity: number): Promise<CartSnapshot> {
     if (hasPageSignedOut()) return Promise.reject(signedOutCartAction());
     if (!state.isConfigured) return Promise.reject(cartNotReadyError());
     if (quantity <= 0) return cartStore.removeItem(lineId);
+    if (isSigningOut()) return afterSignOut(() => cartStore.updateItem(lineId, quantity));
     const fixed = currentCart().lines.find((line) => line.id === lineId)?.quantityFixed === true;
     if (fixed) return Promise.reject(quantityFixedError());
     seeded = true;
@@ -837,9 +846,10 @@ export const cartStore = {
     return Promise.resolve(state.cart as CartSnapshot);
   },
 
-  removeItem(lineId: string) {
+  removeItem(lineId: string): Promise<CartSnapshot> {
     if (hasPageSignedOut()) return Promise.reject(signedOutCartAction());
     if (!state.isConfigured) return Promise.reject(cartNotReadyError());
+    if (isSigningOut()) return afterSignOut(() => cartStore.removeItem(lineId));
     seeded = true;
     const line = currentCart().lines.find((cartLine) => cartLine.id === lineId);
     if (line) removedLineSnapshots.set(lineId, line);
@@ -865,7 +875,8 @@ export const cartStore = {
       refuseCartAfterSignOut();
       asked = currentCart().lines;
       const acquisition = readStoredAcquisition();
-      const { url } = await adapter.createCheckout(checkoutInputOf(acquisition));
+      const createCheckout = () => adapter.createCheckout(checkoutInputOf(acquisition));
+      const { url } = await (isSigningOut() ? afterSignOut(createCheckout) : createCheckout());
       // A checkout answered after this page signed out is not gone to.
       refuseCartAfterSignOut();
       window.location.href = appendUtmToUrl(url, acquisition.utm);
@@ -896,6 +907,9 @@ export const cartStore = {
     return (await adapter.getSavedCart?.()) ?? null;
   },
 };
+
+// A sign-out lets the changes under way finish first.
+noteCartChanges(() => (isOutboxIdle() ? undefined : finishChanges()));
 
 // A page that has signed out holds nothing of that customer's cart. (A cart the
 // sign-out left with the visitor is read again after the reload.)

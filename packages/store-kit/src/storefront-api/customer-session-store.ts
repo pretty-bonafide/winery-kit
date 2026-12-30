@@ -27,6 +27,7 @@ import {
   cartTokenStorageForSignOut,
   endCartTokenForSignOut,
   readCartTokenForSignOut,
+  signOutAfterCartChanges,
 } from '../cart/cart-token-sign-out.js';
 import { createLocalStorageCartTokenStorage } from '../cart/storefront-api-cart-adapter.js';
 import { TOUCH_QUERY_PARAMS } from '../utm/core.js';
@@ -125,13 +126,15 @@ export interface CustomerSessionStore {
    * account (`POST /auth/logout` with the token of the cart the page uses: the
    * cart store's adapter keeps it, or, with no `CartRuntime` or an adapter the
    * kit did not make, it is under `tokenStorageKey`; one request, redirects not
-   * followed, `CUSTOMER_SESSION_DEADLINE_MS` to answer in full).
+   * followed, `CUSTOMER_SESSION_DEADLINE_MS` to answer in full). Cart changes
+   * under way finish first, for three seconds at most, and none starts until
+   * the answer: show that the sign-out is running while the call is pending.
    * A call while one is under way joins it. On the endpoint's own 2xx the page
    * has signed out: until it unloads it sends nothing further, applies nothing
    * still in flight and holds nothing of the customer (page-sign-out.ts), and
-   * every session store on the page publishes `anonymous`. The token that was
-   * sent is removed if it is still stored, unless the store answered
-   * `not_signed_in` to a first try: that cart is the visitor's and stays. This
+   * every session store on the page publishes `anonymous`. The cart token is
+   * removed, unless the store answered `not_signed_in` to a first try: that
+   * cart is the visitor's and stays. This
    * site's other open tabs that show a signed-in customer reload. Then the page
    * reloads (or goes to `redirectTo`), and the call resolves once that navigation has started. A
    * document the navigation does not replace (the target answers 204, or the
@@ -251,7 +254,7 @@ async function endSignInOnStore(
 }
 
 /** One sign-out of the page: the try is noted before it goes out, and its
- * answer touches only the token and the note of this try. */
+ * answer touches only the page's cart token and the note of this try. */
 async function signOutOfStore({ storefrontApi, fetcher }: ConfigureCustomerSessionOptions) {
   const storage = cartTokenStorageForSignOut(
     createLocalStorageCartTokenStorage(storefrontApi.tokenStorageKey),
@@ -272,9 +275,7 @@ async function signOutOfStore({ storefrontApi, fetcher }: ConfigureCustomerSessi
   // token and holds nothing of the customer (page-sign-out.ts).
   markPageSignedOut();
   forgetSignOutTry(sentToken);
-  if (sentToken !== undefined && endsSentCart(cart, isRetry)) {
-    endCartTokenForSignOut(storage, sentToken);
-  }
+  if (endsSentCart(cart, isRetry)) endCartTokenForSignOut(storage);
   // After the token is gone, so that a tab that reloads now finds none.
   tellOtherTabsSignedOut();
 }
@@ -462,7 +463,7 @@ export function createCustomerSessionStore(
       // so it only does again what that sign-out did on this page.
       if (!hasPageSignedOut()) {
         const isJoining = signingOut !== null;
-        signingOut ??= signOutOfStore(active).finally(() => {
+        signingOut ??= signOutAfterCartChanges(() => signOutOfStore(active)).finally(() => {
           signingOut = null;
         });
         await signingOut;
