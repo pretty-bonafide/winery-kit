@@ -19,7 +19,7 @@ drawer:
 
 - **notice, more reads:** an add, and opening the drawer, each read the cart once more
   than before.
-- **notice, a change that fails:** the line goes back to the quantity the store has and
+- **notice, a change of quantity or a removal that fails:** the line goes back to the quantity the store has and
   says why, or "This change wasn't saved. Try again.", and checkout stays open. Before, it
   kept the shopper's quantity, showed the technical message and held checkout back.
 - **notice, the store's price:** a line takes the store's price after an add or a change.
@@ -27,6 +27,10 @@ drawer:
 - **notice, what isn't known:** a price or a cart that didn't load says so, with Try again,
   and is never $0 or an empty cart. A wine whose add failed no longer counts in the
   subtotal or the number of items.
+- **must, a drawer of your own:** check `line.priceStatus` before showing
+  `line.unitPrice`, and any total beside it, and offer the cart's `retryRead()`. The
+  same goes for `cart.subtotalFailed` and `cart.subtotal`. `CartSidebar` does all of this
+  for any `mapLine`.
 
 "The cart drawer" below has the details.
 
@@ -37,9 +41,8 @@ on.
   island and `CartRuntime` get says that the site shows customers their own prices.
   Without it the wine page and the list cards wait for nothing, ask for nothing more and
   show the prices they show now, whatever the winery has switched on and also when the
-  sign-in can't be read. Set
-  it last, after the changes below: from then on every price waits for the page's one session
-  read.
+  sign-in can't be read. Set it last, after the changes below: from then on every price
+  waits for the page's one session read.
 
 With the setting, this comes by itself for a site on the store's sign-in:
 
@@ -51,10 +54,6 @@ What must change, where the site has it:
 - **must, own list cards:** they show retail to everyone until they use `useCustomerPrice`
   for the price, `CustomerPrice` (store-ui) or your own markup to show it, and pass
   `customerPrice` to `usePurchaseAction` for the add. The README has the card in full.
-- **must, a drawer of your own:** check `line.priceStatus` before showing
-  `line.unitPrice`, and any total beside it, and offer the cart's `retryRead()`. The
-  same goes for `cart.subtotalFailed` and `cart.subtotal`. `CartSidebar` does all of this
-  for any `mapLine`.
 - **must, prices in the built pages** (a wine page or a list): take them out of the HTML.
   They show before any script runs, so a customer would see retail first.
 - **must, a panel that arranges `PriceLabel`, `Price` and `RetailPrice` itself:** add
