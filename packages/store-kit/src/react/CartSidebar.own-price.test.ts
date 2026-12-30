@@ -637,7 +637,7 @@ describe('a price that isn’t known', () => {
     expect(text('.pgc-price-failed')).toEqual([`${UNREAD} Try again`]);
     expect(text('.pgc-price')).toEqual([]);
     expect(subtotal()).toBeNull();
-    expect(drawer()).not.toMatch(/\$|Could not save/);
+    expect(drawer()).not.toMatch(/\$|wasn't saved/);
     expect(checkoutButton()?.disabled).toBe(false);
 
     await press('Try again');
@@ -693,7 +693,7 @@ describe('an add that was written stays an add', () => {
     await loadPage();
     await add();
     expect(text('.pgc-price')).toEqual(['$40']);
-    expect(drawer()).not.toContain('Could not save');
+    expect(drawer()).not.toContain("wasn't saved");
     expect(checkoutButton()?.disabled).toBe(false);
 
     // The next change goes to the line that was written.
@@ -701,7 +701,7 @@ describe('an add that was written stays an add', () => {
     expect(store.count(ADD)).toBe(1);
     expect(store.count('PATCH /carts/current/items/item-1')).toBe(1);
     expect(store.items).toEqual([{ id: 'item-1', quantity: 2 }]);
-    expect(drawer()).not.toContain('Could not save');
+    expect(drawer()).not.toContain("wasn't saved");
   });
 });
 
@@ -745,7 +745,8 @@ describe('a change', () => {
     await add();
     for (const key of [PATCH, CART]) store.failing.add(key);
     await press('Increase');
-    expect(text('.pgc-line-status-failed')).toHaveLength(1);
+    const words = ["This change wasn't saved. Try again."];
+    expect([text('.pgc-line-status-failed'), text('.pgc-error')]).toEqual([words, words]);
     expect(subtotal()).toBeNull();
     expect(checkoutButton()?.disabled).toBe(true);
 
@@ -771,7 +772,7 @@ describe('an add whose answer can’t be read is stored', () => {
       await press('Increase');
       expect(store.count(ADD)).toBe(1);
       expect(store.items).toEqual([{ id: 'item-1', quantity: 2 }]);
-      expect(drawer()).not.toContain('Could not save');
+      expect(drawer()).not.toContain("wasn't saved");
     });
 
     it(`${what}, and the cart can’t be read either: a press meanwhile adds nothing twice`, async () => {

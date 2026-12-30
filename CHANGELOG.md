@@ -114,6 +114,9 @@ The cart drawer:
 - **notice:** a change of quantity or a removal that failed shows what the store has, with
   its message, and checkout is open again. Before, the line kept the refused quantity and
   held checkout back. A failed add and a refused ticket still do.
+- **notice:** a change that failed without a reason from the store says "This change wasn't
+  saved. Try again." Before, the drawer showed the technical message. A reason the store
+  gives, such as a limit, is shown as before.
 - **notice:** a wine whose add failed stays in the drawer with its message, but counts in
   neither the subtotal nor the number of items. Before, it did.
 - **notice:** a cart or a quote that doesn't answer within 10 seconds didn't load.

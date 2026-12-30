@@ -486,6 +486,9 @@ export class CartUnreadError extends CartRequestError {
   }
 }
 
+/** A change that failed without a reason from the store. */
+export const CHANGE_NOT_SAVED = "This change wasn't saved. Try again.";
+
 export function toCartErrorPayload(error: unknown): CartErrorPayload {
   if (error instanceof CartRequestError) {
     return {

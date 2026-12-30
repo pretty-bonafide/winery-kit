@@ -21,7 +21,12 @@ import type {
   CartSnapshot,
   SavedCart,
 } from './cart-types.js';
-import { CartRequestError, CartUnreadError, toCartErrorPayload } from './cart-types.js';
+import {
+  CartRequestError,
+  CartUnreadError,
+  CHANGE_NOT_SAVED,
+  toCartErrorPayload,
+} from './cart-types.js';
 import { checkoutInputOf } from './checkout-input.js';
 import {
   applyAddItem,
@@ -385,6 +390,11 @@ function markLineFailed(
   holdsCheckout: LineFailure['holdsCheckout'] = 'until-read',
 ) {
   const payload = toCartErrorPayload(error);
+  // A refusal's message is the store's, for the shopper. No answer, or one that
+  // gives no reason, has only a technical one.
+  const isUnexplained =
+    !(error instanceof CartRequestError) || (error.status !== undefined && !error.refusal);
+  if (isUnexplained) payload.message = CHANGE_NOT_SAVED;
   failedLines.set(lineId, { error: payload, holdsCheckout });
   setState({ error: payload });
 }
