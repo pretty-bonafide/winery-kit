@@ -13,7 +13,7 @@ import type {
   CartTicketCopy,
   SavedCart,
 } from '../cart/cart-types.js';
-import { toCartErrorPayload } from '../cart/cart-types.js';
+import { CHANGE_NOT_SAVED, toCartErrorPayload } from '../cart/cart-types.js';
 import { formatUsdCents } from '../money.js';
 import { useCartSidebar } from './use-cart-sidebar.js';
 import { useSavedCart } from './use-saved-cart.js';
@@ -92,6 +92,12 @@ export interface CartSidebarProps {
    * `ticketCartCopy` from `@bonafide/store-kit/events`; without it a ticket line
    * has no caption and a refused one shows the platform's message. */
   ticketCopy?: CartTicketCopy;
+  /** On a line whose price didn't load. Defaults to `The price didn't load.` */
+  priceFailedMessage?: string;
+  /** When the cart itself didn't load. Defaults to `Your cart didn't load.` */
+  cartFailedMessage?: string;
+  /** The button beside either message. Defaults to `Try again`. */
+  retryLabel?: string;
   /** Map a raw cart line into the presentation view-model. Defaults to a plain
    * purchase line (no wishlist / discount / stock) that carries the bundle's
    * `components`; a custom mapper sets `components` itself to caption a bundle,
@@ -120,6 +126,18 @@ export interface CartSidebarViewProps {
   /** See `CartSidebarProps.savedCartLabel`. */
   savedCartLabel?: string;
   loading?: boolean;
+  /** The cart didn't load, so nothing is known of what is in it. */
+  failed?: boolean;
+  /** The amounts aren't known: the cart couldn't be read after a change. */
+  subtotalFailed?: boolean;
+  /** See `CartSidebarProps.priceFailedMessage`. */
+  priceFailedMessage?: string;
+  /** See `CartSidebarProps.cartFailedMessage`. */
+  cartFailedMessage?: string;
+  /** See `CartSidebarProps.retryLabel`. */
+  retryLabel?: string;
+  /** Reads the cart again, after it or a line's price didn't load. */
+  onRetry?: () => void;
   mutating?: boolean;
   /** Turns the lines' controls off. */
   linesDisabled?: boolean;
@@ -286,6 +304,10 @@ const STYLES = `
 .pgc-remove:disabled{opacity:.4;cursor:default;}
 .pgc-price-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;}
 .pgc-price{font-family:var(--pgc-font-display);font-size:20px;color:var(--pgc-text-primary);}
+.pgc-price-waiting::before{content:'\\00a0';}
+.pgc-price-failed{margin:0;font-size:14px;line-height:1.4;color:var(--pgc-text-secondary);}
+.pgc-retry{padding:0;border:0;background:none;font:inherit;color:var(--pgc-text-primary);text-decoration:underline;text-underline-offset:3px;cursor:pointer;}
+.pgc-unknown{visibility:hidden;}
 .pgc-price-list{font-family:var(--pgc-font-display);font-size:15px;color:var(--pgc-text-faint);text-decoration:line-through;}
 .pgc-tag{padding:3px 7px;font-size:9.5px;font-weight:600;letter-spacing:.5px;text-transform:uppercase;}
 .pgc-tag-member{color:var(--pgc-wishlist);background:var(--pgc-wishlist-tint);}
@@ -347,6 +369,9 @@ interface LineItemProps {
   includesCaption: (components: readonly CartLineComponent[]) => string;
   recipientCaption: (giftCard: CartLineGiftCard) => string;
   ticketCopy?: CartTicketCopy;
+  priceFailedMessage: string;
+  retryLabel: string;
+  onRetry?: () => void;
   onRemove: () => void;
   onUpdateQuantity: (quantity: number) => void;
   onWishlistAdd?: () => void;
@@ -359,6 +384,9 @@ function LineItem({
   includesCaption,
   recipientCaption,
   ticketCopy,
+  priceFailedMessage,
+  retryLabel,
+  onRetry,
   onRemove,
   onUpdateQuantity,
   onWishlistAdd,
@@ -407,16 +435,34 @@ function LineItem({
           <p className="pgc-includes">{ticketCopy.caption(view.event)}</p>
         ) : null}
 
-        <div className="pgc-price-row">
-          <span className="pgc-price">{formatUsdCents(view.unitPrice)}</span>
-          {hasDiscount ? (
-            <span className="pgc-price-list">{formatUsdCents(view.listPrice as number)}</span>
-          ) : null}
-          {view.discount ? (
-            <span className={`pgc-tag pgc-tag-${view.discount.kind}`}>{view.discount.label}</span>
-          ) : null}
-        </div>
-        {view.discount?.note ? <p className="pgc-savings">{view.discount.note}</p> : null}
+        {view.priceStatus === 'failed' ? (
+          <p className="pgc-price-failed" role="alert">
+            {priceFailedMessage}{' '}
+            {/* A line that isn't saved has no price to read yet. */}
+            {onRetry && view.syncStatus !== 'failed' ? (
+              <button type="button" className="pgc-retry" onClick={onRetry}>
+                {retryLabel}
+              </button>
+            ) : null}
+          </p>
+        ) : view.priceStatus === 'loading' ? (
+          <div className="pgc-price-row">
+            <span className="pgc-price pgc-price-waiting">
+              <span className="pgc-status">Loading price</span>
+            </span>
+          </div>
+        ) : (
+          <div className="pgc-price-row">
+            <span className="pgc-price">{formatUsdCents(view.unitPrice)}</span>
+            {hasDiscount ? (
+              <span className="pgc-price-list">{formatUsdCents(view.listPrice as number)}</span>
+            ) : null}
+            {view.discount ? (
+              <span className={`pgc-tag pgc-tag-${view.discount.kind}`}>{view.discount.label}</span>
+            ) : null}
+          </div>
+        )}
+        {view.discount?.note && !view.priceStatus ? <p className="pgc-savings">{view.discount.note}</p> : null}
 
         <div className="pgc-bottom">
           <div className="pgc-control">
@@ -475,9 +521,7 @@ function LineItem({
               >
                 {view.syncMessage ??
                   (view.syncStatus === 'failed'
-                    ? removeOnly
-                      ? 'Could not save this change. Remove the item and add it again.'
-                      : 'Could not save this change. Adjust the quantity or remove the item.'
+                    ? CHANGE_NOT_SAVED
                     : 'Saving...')}
               </span>
             ) : null}
@@ -485,14 +529,16 @@ function LineItem({
 
           {view.mode === 'wishlist-only' ? null : wishlistQty > 0 ? (
             <div className="pgc-split">
-              <span className="pgc-split-purchase">{formatUsdCents(purchaseTotal)}</span>
+              {view.priceStatus ? null : (
+                <span className="pgc-split-purchase">{formatUsdCents(purchaseTotal)}</span>
+              )}
               <span className="pgc-split-wishlist">
                 <HeartIcon size={12} />
                 {bottlesLabel(wishlistQty)}
               </span>
               <span className="pgc-split-note">requested — not yet charged</span>
             </div>
-          ) : (
+          ) : view.priceStatus ? null : (
             <div className="pgc-total-side">
               <span className="pgc-total-label">Line total</span>
               {hasDiscount ? <span className="pgc-total-was">{formatUsdCents(wasTotal)}</span> : null}
@@ -526,6 +572,12 @@ export function CartSidebarView({
   savedCartMessage = savedCartText,
   savedCartLabel = 'View saved cart',
   loading = false,
+  failed = false,
+  subtotalFailed = false,
+  priceFailedMessage = "The price didn't load.",
+  cartFailedMessage = "Your cart didn't load.",
+  retryLabel = 'Try again',
+  onRetry,
   mutating = false,
   linesDisabled = false,
   errorMessage = null,
@@ -544,20 +596,29 @@ export function CartSidebarView({
   const panelRef = useRef<HTMLElement>(null);
   const titleId = useId();
 
-  const purchaseCount = lines.reduce((sum, v) => sum + v.purchaseQty, 0);
+  // A line whose add failed is not in the cart.
+  const added = lines.filter((line) => !line.notAdded);
+  const purchaseCount = added.reduce((sum, v) => sum + v.purchaseQty, 0);
   const purchaseSubtotal =
-    quote?.subtotal ?? lines.reduce((sum, v) => sum + v.unitPrice * v.purchaseQty, 0);
+    quote?.subtotal ?? added.reduce((sum, v) => sum + v.unitPrice * v.purchaseQty, 0);
+  // An amount that isn't known is left out, never $0.
+  const isPriceMissing = added.some((line) => line.priceStatus);
+  const isSubtotalUnknown = failed || loading || subtotalFailed || isPriceMissing;
+  // One Try again: beside a price that is missing, or else in the subtotal's place.
+  const hasPriceRetry = lines.some((line) => line.priceStatus && line.syncStatus !== 'failed');
+  const showsSubtotalRetry = subtotalFailed && !hasPriceRetry && onRetry !== undefined;
   const wishlistCount = lines.reduce((sum, v) => sum + (v.wishlistQty ?? 0), 0);
   const wishlistSubtotal = lines.reduce((sum, v) => sum + v.unitPrice * (v.wishlistQty ?? 0), 0);
 
   const appliedPromos = promotions.filter((promo) => promo.applied);
   const nudgePromos = promotions.filter((promo) => !promo.applied && promo.nudge);
-  const promoSavings =
-    quote?.savings ?? appliedPromos.reduce((sum, promo) => sum + (promo.savings ?? 0), 0);
+  const promoSavings = isSubtotalUnknown
+    ? 0
+    : (quote?.savings ?? appliedPromos.reduce((sum, promo) => sum + (promo.savings ?? 0), 0));
 
   const isEmpty = lines.length === 0;
   const isWishlistOnly = purchaseCount === 0 && wishlistCount > 0;
-  const hasFailedLines = lines.some((line) => line.syncStatus === 'failed');
+  const hasFailedLines = lines.some((line) => line.syncStatus === 'failed' && !line.canCheckout);
   const primaryLabel = mutating
     ? 'Saving...'
     : hasFailedLines
@@ -644,6 +705,15 @@ export function CartSidebarView({
         <div className="pgc-body">
           {loading ? (
             <p className="pgc-note">Loading cart…</p>
+          ) : failed ? (
+            <div className="pgc-empty" role="alert">
+              <p className="pgc-empty-title">{cartFailedMessage}</p>
+              {onRetry ? (
+                <button type="button" className="pgc-retry" onClick={onRetry}>
+                  {retryLabel}
+                </button>
+              ) : null}
+            </div>
           ) : isEmpty ? (
             <div className="pgc-empty">
               <p className="pgc-empty-title">{emptyMessage}</p>
@@ -686,6 +756,9 @@ export function CartSidebarView({
                     includesCaption={includesCaption}
                     recipientCaption={recipientCaption}
                     ticketCopy={ticketCopy}
+                    priceFailedMessage={priceFailedMessage}
+                    retryLabel={retryLabel}
+                    onRetry={onRetry}
                     onRemove={() => onRemove(view.id)}
                     onUpdateQuantity={(quantity) => onUpdateQuantity(view.id, quantity)}
                     onWishlistAdd={onWishlistAdd ? () => onWishlistAdd(view) : undefined}
@@ -697,23 +770,29 @@ export function CartSidebarView({
           )}
         </div>
 
-        {errorMessage ? <p className="pgc-error">{errorMessage}</p> : null}
+        {errorMessage && !failed ? <p className="pgc-error">{errorMessage}</p> : null}
 
         <footer className="pgc-footer">
           <div className="pgc-totals">
-            <div className="pgc-total-purchase">
+            <div className={`pgc-total-purchase${isSubtotalUnknown && !showsSubtotalRetry ? ' pgc-unknown' : ''}`}>
               {/* No count: a bundle or a gift card is one line but not one bottle, and the
                   lines above already show what's in the cart. */}
               <span className={`pgc-total-sub-label${isEmpty ? ' is-empty' : ''}`}>Subtotal</span>
-              <span className={`pgc-total-sub${isEmpty ? ' is-empty' : ''}`}>
-                {formatUsdCents(purchaseSubtotal)}
-              </span>
+              {showsSubtotalRetry ? (
+                <button type="button" className="pgc-retry" onClick={onRetry}>
+                  {retryLabel}
+                </button>
+              ) : (
+                <span className={`pgc-total-sub${isEmpty ? ' is-empty' : ''}`}>
+                  {isSubtotalUnknown ? '\u00a0' : formatUsdCents(purchaseSubtotal)}
+                </span>
+              )}
             </div>
             {wishlistCount > 0 ? (
               <div className="pgc-total-wishlist">
                 <HeartIcon size={13} />
                 <span>{wishlistCount} wishlisted</span>
-                <span>({formatUsdCents(wishlistSubtotal)})</span>
+                {isPriceMissing ? null : <span>({formatUsdCents(wishlistSubtotal)})</span>}
               </div>
             ) : null}
             {appliedPromos.map((promo) => (
@@ -722,7 +801,7 @@ export function CartSidebarView({
                   <CheckIcon />
                   <span>{promo.title}</span>
                 </span>
-                {promo.savings ? (
+                {promo.savings && !isSubtotalUnknown ? (
                   <span className="pgc-total-promo-amt">−{formatUsdCents(promo.savings)}</span>
                 ) : null}
               </div>
@@ -782,6 +861,9 @@ export function CartSidebar({
   includesCaption,
   recipientCaption,
   ticketCopy,
+  priceFailedMessage,
+  cartFailedMessage,
+  retryLabel,
   mapLine,
   onWishlistAdd,
 }: CartSidebarProps) {
@@ -797,6 +879,7 @@ export function CartSidebar({
     lineSync,
     lines,
     removeItem,
+    retryRead,
     updateQuantity,
   } = useCartSidebar();
   const savedCart = useSavedCart(isSidebarOpen);
@@ -805,13 +888,16 @@ export function CartSidebar({
   const views = useMemo(
     () =>
       lines.map((line) => {
-        const view = mapLine ? mapLine(line, currency) : defaultMapLine(line);
+        const mapped = mapLine ? mapLine(line, currency) : defaultMapLine(line);
+        const view = line.priceStatus ? { ...mapped, priceStatus: line.priceStatus } : mapped;
         const sync = lineSync[line.id];
         if (!sync) return view;
 
         return {
           ...view,
           syncStatus: sync.status,
+          canCheckout: sync.canCheckout,
+          notAdded: sync.notAdded,
           syncMessage: sync.error && errorText(sync.error, ticketCopy),
         };
       }),
@@ -832,6 +918,12 @@ export function CartSidebar({
       savedCartMessage={savedCartMessage}
       savedCartLabel={savedCartLabel}
       loading={isLoading}
+      failed={!cart && error !== null && !isLoading}
+      subtotalFailed={cart?.subtotalFailed}
+      priceFailedMessage={priceFailedMessage}
+      cartFailedMessage={cartFailedMessage}
+      retryLabel={retryLabel}
+      onRetry={retryRead}
       mutating={isMutating || isSigningOut}
       linesDisabled={isSigningOut}
       errorMessage={error && errorText(error, ticketCopy)}

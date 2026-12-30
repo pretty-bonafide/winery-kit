@@ -38,8 +38,8 @@ Sites install the kit from npm:
 ```jsonc
 // package.json
 "dependencies": {
-  "@bonafide/store-kit": "^0.21.0",
-  "@bonafide/store-ui": "^0.21.0"
+  "@bonafide/store-kit": "^0.22.0",
+  "@bonafide/store-ui": "^0.22.0"
 }
 ```
 
@@ -148,8 +148,10 @@ winery). Purchases and orders are out of scope.
 | `store_link_clicked` | `trackStoreLinkClicks()`, when the visitor clicks a link to the store (see [Store link clicks](#store-link-clicks-trackstorelinkclicks)) | `destination` (`club_join`, `shop`, `account`, `reservation`, `gift_card` or `other`), `link_path` (the store URL's path), `path` (the current page's path) |
 
 Money is always integer cents. `price_cents` and `cart_subtotal_cents` are
-catalog prices, before promotions, also for a member. A gift card's
-`price_cents` is its amount.
+before promotions, also for a member. On `product_added_to_cart` and
+`checkout_started` they are this customer's own price where they have one. A gift card's
+`price_cents` is its amount. `cart_subtotal_cents` is left out while an amount in the
+cart isn't known.
 
 Every event also carries the visitor's stored last-touch acquisition from
 `captureUtmFromLocation` (see [UTM attribution and referrer](#utm-attribution-and-referrer-utm)),
@@ -524,9 +526,8 @@ const pair = planCartAdd({
   bundle does not offer, a group's units outside its range: each is refused with
   a typed `problem`, never swapped. Prices are the exception: when the CMS price
   sent as `expectedUnitPriceCents` differs from the store's, the platform adds the
-  bundle at its own price. Its answer names both prices, which the kit does not
-  show. The line has the CMS price until a reload, and the drawer's subtotal and
-  total have the store's.
+  bundle at its own price. The line has the CMS price until the cart answers the
+  add, then the store's.
 - **`problem.kind`** is one of: `product-unread` (with the seed's `slug`),
   `not-sold-here` (`cause`), `needs-order` (a gift card or configured bundle
   planned without an order), `order-mismatch` (the order is for another kind
@@ -574,6 +575,62 @@ const action = usePurchaseAction({
   viewedProduct: plan.viewedProduct,
 });
 ```
+
+**A card's price** comes from `useCustomerPrice`, so that a customer with a price of
+their own sees it in the list too:
+
+```tsx
+const variationIds = product?.variations.map((variation) => variation.id);
+const price = useCustomerPrice({ storefrontApi, variationIds });
+const action = usePurchaseAction({
+  input: plan.kind === 'add' ? plan.input : null,
+  viewedProduct: plan.viewedProduct,
+  customerPrice: price, // the drawer opens with the price the card shows
+});
+
+<CustomerPrice price={price} classes={classes}>
+  {/* the site's own price, for visitors and for wineries without custom prices */}
+  $48
+</CustomerPrice>
+```
+
+`price.shown` is `undefined` where the site's own price stands. Otherwise its `kind` is
+`loading`, `failed`, `retail` or `own`, and `price` ("$40") and `retailNote` ("Retail
+price $48") are the texts, each with "from" where the sizes differ in it. No card shows an
+amount before the page's one session read has answered. For a visitor, or a winery
+without custom prices, nothing more is asked. For a customer the sizes named within 50 ms
+go out together, in requests of up to 500 sizes; cards that arrive later (Load more) make
+a request of their own. A page that was left or hidden asks again when it comes back. The
+whole wait is six seconds at most.
+
+Name every size the card stands for: with one of them unknown, the lowest price is too, and
+the card says "The price didn't load." Leave `variationIds` undefined while the product
+isn't read. When the product read itself failed, Try again has to read the product too:
+wrap `price.retry` for that. A price in the page's built HTML shows before any script
+runs: leave it out.
+
+`price.retry()` asks again for every price on the page that didn't load. For one message
+above the list instead of one on each card, give each `CustomerPrice` `hideFailed`, so
+that a card without a price says nothing, and put this above the list:
+
+```tsx
+const { somePricesFailed, retry } = useFailedPrices(storefrontApi);
+const tryAgain = () => {
+  readFailedProductsAgain(); // your own product reads: the kit doesn't repeat them
+  retry();
+};
+
+<div role="status">
+  {somePricesFailed && (
+    <p>
+      Prices didn't load. <button onClick={tryAgain}>Try again</button> to see what each
+      item costs.
+    </p>
+  )}
+</div>
+```
+
+Keep `CustomerPrice` outside the card's link: it can hold a button.
 
 **`buildStorefrontCartProduct` and `resolveCartProduct`** return the same add as
 before for a product, the captioned add for a fixed bundle, and no `cartProduct`
@@ -680,6 +737,16 @@ if (card?.purchase?.kind === 'gift-card') {
   panel or `useCustomerSession()`. A visitor, a count of 0, a failed read and a store that
   doesn't have the read yet show no line. `savedCartMessage` (a function of the count) and
   `savedCartLabel` reword it.
+
+- **Prices in the drawer** come from the store's cart, before promotions, a
+  customer's own price included. The drawer reads the cart and its quote again each
+  time it opens. A line whose price isn't known says "The price didn't load." with
+  Try again, and a cart that can't be read "Your cart didn't load.":
+  `priceFailedMessage`, `cartFailedMessage` and `retryLabel` reword them. A drawer of
+  your own reads `line.priceStatus` before it shows `line.unitPrice`, and calls
+  `cartStore.retryRead()`. Where a customer may have prices of their own, a page that is
+  left or hidden drops the cart's amounts (`priceStatus` is `loading`) and reads the cart
+  again once it is back and the same customer is known.
 
 ## Standard cross-site conventions
 

@@ -121,6 +121,30 @@ describe('applyAddItem', () => {
     expect(twice.subtotal).toBe(13500);
   });
 
+  it('a re-add takes the price the page just showed, also for a ticket', () => {
+    const event = {
+      id: 'event-1',
+      startsAt: '2026-05-01T18:00:00.000Z',
+      timezone: 'America/Los_Angeles',
+      ticketClassName: 'General',
+    };
+    for (const input of [cab, { ...cab, event }]) {
+      const once = applyAddItem(emptyCart(), input, opts);
+      const now = { ...input, display: { title: 'Cab', unitPrice: 4000 } };
+      expect(applyAddItem(once, now, opts)).toMatchObject({ itemCount: 2, subtotal: 8000 });
+      // A price the page doesn't know changes nothing.
+      const unknown = { ...input, display: { title: 'Cab' } };
+      expect(applyAddItem(once, unknown, opts)).toMatchObject({ itemCount: 2, subtotal: 9000 });
+    }
+  });
+
+  it('a re-add gives a line whose price was missing the price the page showed', () => {
+    const once = applyAddItem(emptyCart(), { ...cab, display: { title: 'Cab' } }, opts);
+    expect(once.lines[0]?.priceStatus).toBe('loading');
+    const [line] = applyAddItem(once, cab, opts).lines;
+    expect(line).toMatchObject({ unitPrice: 4500, priceStatus: undefined });
+  });
+
   it('adds a second variation of the same product as its own line', () => {
     const bottle: AddToCartInput = {
       productId: '2022-estate-reserve',

@@ -37,6 +37,11 @@ export interface StoryScenario {
   unpriced?: boolean;
   /** The visitor's member price applies (20% off). */
   memberPrice?: boolean;
+  /** The customer has a price of their own: $40 a bottle, where retail is $48
+   * (`withPromotion`: and the harvest sale takes $8 off). Other formats are retail. */
+  ownPrice?: 'plain' | 'withPromotion';
+  /** The store's answer about the price: it never comes, or fails. */
+  priceRead?: 'waits' | 'fails';
   /** Bottles of the selected format already in the cart. */
   inCart?: number;
   /** Root-only options: the composed tier passes them, the pre-assembled
@@ -94,7 +99,8 @@ const MAGNUM: WireVariation = {
 };
 
 function variationsFor(scenario: StoryScenario): WireVariation[] {
-  const all = scenario.formats === 'multi' ? [DEMI, BOTTLE, MAGNUM] : [BOTTLE];
+  const bottle = scenario.ownPrice ? { ...BOTTLE, price: 4800 } : BOTTLE;
+  const all = scenario.formats === 'multi' ? [DEMI, bottle, MAGNUM] : [bottle];
   return scenario.unpriced ? all.map((variation) => ({ ...variation, price: null })) : all;
 }
 
@@ -160,6 +166,22 @@ function availabilityRow(availability: StoryAvailability) {
   }
 }
 
+function ownPriceRow({ id, price }: WireVariation, withPromotion: boolean) {
+  const retailPrice = price ?? 0;
+  const isOwn = id === BOTTLE.id;
+  const basePrice = isOwn ? 4000 : retailPrice;
+  const off = isOwn && withPromotion ? 800 : 0;
+  return {
+    variationId: id,
+    retailPrice,
+    basePrice,
+    basePriceKind: isOwn ? 'custom' : 'retail',
+    customerPrice: basePrice - off,
+    savings: off ? { amount: off, basisPoints: 2000 } : null,
+    appliedPromotions: off ? [{ id: 'promo-harvest', name: 'Harvest sale' }] : [],
+  };
+}
+
 /** POST /purchase-context. An anonymous visitor's read carries no prices or
  * memberships, as the store answers a request without its sign-in cookies. */
 export function purchaseContextBody(scenario: StoryScenario, variationIds: readonly string[]) {
@@ -168,8 +190,9 @@ export function purchaseContextBody(scenario: StoryScenario, variationIds: reado
   );
   const signedIn = scenario.visitor !== 'anonymous';
   return {
-    pricing:
-      signedIn && scenario.memberPrice
+    pricing: scenario.ownPrice
+      ? variations.map((variation) => ownPriceRow(variation, scenario.ownPrice === 'withPromotion'))
+      : signedIn && scenario.memberPrice
         ? variations
             .filter((variation) => variation.price != null)
             .map((variation) => {
@@ -195,11 +218,66 @@ export function purchaseContextBody(scenario: StoryScenario, variationIds: reado
   };
 }
 
+export interface ListWine {
+  slug: string;
+  title: string;
+  sizes: { id: string; retail: number; own?: number }[];
+}
+
+/** The wines of the list stories: two with a price of the customer's own. */
+export const LIST_WINES: ListWine[] = [
+  {
+    slug: 'estate-cabernet',
+    title: '2022 Estate Cabernet',
+    sizes: [{ id: 'cab', retail: 4800, own: 4000 }],
+  },
+  { slug: 'hillside-syrah', title: '2021 Hillside Syrah', sizes: [{ id: 'syrah', retail: 3600 }] },
+  {
+    slug: 'reserve-cabernet',
+    title: '2019 Reserve Cabernet',
+    sizes: [
+      { id: 'reserve', retail: 7200, own: 6400 },
+      { id: 'reserve-magnum', retail: 15000, own: 14000 },
+    ],
+  },
+  { slug: 'estate-rose', title: '2024 Estate Rosé', sizes: [{ id: 'rose', retail: 2800 }] },
+];
+
+/** One price of the customer's own for both sizes, at $48 and $96 retail. */
+export const SAME_PRICE_WINE: ListWine = {
+  slug: 'library-zinfandel',
+  title: '2018 Library Zinfandel',
+  sizes: [
+    { id: 'zin', retail: 4800, own: 4000 },
+    { id: 'zin-magnum', retail: 9600, own: 4000 },
+  ],
+};
+
+/** POST /pricing/base. A size is named `<story>:<size>`: the page asks about
+ * each one once, and every story is a page of its own. */
+function basePricesBody(variationIds: readonly string[]) {
+  const sizes = [...LIST_WINES, SAME_PRICE_WINE].flatMap((wine) => wine.sizes);
+  return {
+    signedIn: true,
+    prices: variationIds.flatMap((variationId) => {
+      const size = sizes.find((each) => each.id === variationId.split(':').pop());
+      if (!size) return [];
+      const { retail, own = retail } = size;
+      const basePriceKind = own === retail ? 'retail' : 'custom';
+      return [{ variationId, retailPrice: retail, basePrice: own, basePriceKind }];
+    }),
+  };
+}
+
 /** GET /auth/session. */
 export function sessionBody(scenario: StoryScenario) {
   return scenario.visitor === 'anonymous'
     ? { status: 'anonymous' }
-    : { status: 'authenticated', customer: { id: 'customer-1', firstName: 'Alex' } };
+    : {
+        status: 'authenticated',
+        customer: { id: 'customer-1', firstName: 'Alex' },
+        customPricesEnabled: scenario.ownPrice !== undefined,
+      };
 }
 
 export interface StoryRequest {
@@ -228,8 +306,14 @@ export function respond(scenario: StoryScenario, request: StoryRequest): StoryRe
     return { status: 200, body: sessionBody(scenario) };
   }
   if (request.method === 'POST' && resource === 'purchase-context') {
+    if (scenario.priceRead === 'fails') return { status: 503, body: { error: 'unavailable' } };
     const variationIds = (request.body as { variationIds?: string[] } | null)?.variationIds ?? [];
     return { status: 200, body: purchaseContextBody(scenario, variationIds) };
+  }
+  if (request.method === 'POST' && resource === 'pricing' && id === 'base') {
+    if (scenario.priceRead === 'fails') return { status: 503, body: { error: 'unavailable' } };
+    const variationIds = (request.body as { variationIds?: string[] } | null)?.variationIds ?? [];
+    return { status: 200, body: basePricesBody(variationIds) };
   }
   return { status: 404, body: { error: 'not_found' } };
 }

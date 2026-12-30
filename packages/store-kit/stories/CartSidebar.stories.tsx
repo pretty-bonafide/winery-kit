@@ -180,6 +180,8 @@ interface DemoArgs {
   browseLabel?: string;
   savedCart?: SavedCart;
   loading?: boolean;
+  failed?: boolean;
+  subtotalFailed?: boolean;
   mutating?: boolean;
   errorMessage?: string | null;
   initialLines: CartLineView[];
@@ -205,6 +207,7 @@ function Demo({ themeName, initialLines, ...rest }: DemoArgs) {
         lines={lines}
         onClose={() => setOpen(false)}
         onCheckout={() => undefined}
+        onRetry={() => undefined}
         onRemove={(id) => setLines((ls) => ls.filter((l) => l.id !== id))}
         onUpdateQuantity={(id, quantity) =>
           setLines((ls) => ls.map((l) => (l.id === id ? { ...l, purchaseQty: Math.max(0, quantity) } : l)))
@@ -260,6 +263,20 @@ export const WishlistOnly: Story = {
 export const BundleLine: Story = { args: { initialLines: [bundle, chardonnay] } };
 export const GiftCardAndPickAPair: Story = { args: { initialLines: [giftCard, pickAPair, chardonnay] } };
 export const Processing: Story = { args: { mutating: true } };
+// --- A price or a cart that isn't known (WINE-8684; the words are a proposal) ---
+const unpriced = { ...chardonnay, unitPrice: 0 };
+const waitingLine: CartLineView = { ...unpriced, priceStatus: 'loading' };
+const failedLine: CartLineView = { ...unpriced, priceStatus: 'failed' };
+// Just added, on a page that doesn't know the price: until the cart answers.
+export const PriceWaiting: Story = { args: { initialLines: [cabernet, waitingLine] } };
+export const PriceFailed: Story = { args: { initialLines: [cabernet, failedLine] } };
+// The cart couldn't be read after a change: the lines keep their prices.
+export const SubtotalFailed: Story = { args: { subtotalFailed: true } };
+// The store refused a change of quantity, and the line shows what the store has.
+export const ChangeFailed: Story = {
+  args: { initialLines: [{ ...cabernet, syncStatus: 'failed', canCheckout: true }, chardonnay] },
+};
+export const CartFailed: Story = { args: { initialLines: [], failed: true } };
 export const ErrorState: Story = { args: { errorMessage: 'We couldn’t update your cart. Please try again.' } };
 
 // --- Automatic order promotions (cart-level) ---

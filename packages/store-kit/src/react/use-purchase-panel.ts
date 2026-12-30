@@ -14,8 +14,12 @@
 // (storefront-api/customer-session-store.ts): the store holds the sign-in in
 // HttpOnly cookies and the panel's requests carry them. A panel given neither
 // `session` nor `customerContextApi` follows that read exactly as it would a
-// site-supplied `session` (a failed read, `unknown`, counts as signed out). A
-// 0.7.x site that passes either prop still holds its own session: the panel
+// site-supplied `session` (a failed read, `unknown`, counts as signed out). It
+// shows no amount before that read has answered. Then a visitor, and a customer
+// of a winery without custom prices, see what they always did; where the winery
+// has them the price waits for this customer's own, and a read that failed says
+// so (`priceReadOf`). One time limit covers the whole wait.
+// A 0.7.x site that passes either prop still holds its own session: the panel
 // then behaves exactly as 0.7.2 did and never reads the store's session.
 //
 // 0.7.1's lens behavior, kept for a 0.7.x site that passes
@@ -45,6 +49,8 @@ import {
   resolveCartProduct,
   resolveVariationForOptionValue,
 } from '../pdp/purchase-panel-state.js';
+import { shownPrice } from '../pdp/shown-price.js';
+import { answerForCustomer } from '../storefront-api/answer-for-customer.js';
 import { createStorefrontAuthClient } from '../storefront-api/auth.js';
 import type { StorefrontApiConfig } from '../storefront-api/config.js';
 import type {
@@ -60,6 +66,7 @@ import { hasPageSignedOut, onPageSignedOut } from '../storefront-api/page-sign-o
 import type { StorefrontProductVariation, StorefrontPurchase } from '../storefront-api/products.js';
 import { fetchStorefrontProductBySlug } from '../storefront-api/products.js';
 import { notePanelHasSiteSession } from './legacy-session-warning.js';
+import { priceReadOf } from './price-read.js';
 import { panelProductView } from './product-view.js';
 import { useCartStore } from './use-cart-store.js';
 import { useCustomerSession } from './use-customer-session.js';
@@ -205,6 +212,8 @@ export interface UsePurchasePanelResult {
    * pure resolver lands on, and is a no-op when no variation carries it. */
   selectOptionValue: (optionId: string, optionValueId: string) => void;
   setCartQuantity: (quantity: number) => Promise<void>;
+  /** Try again, after a price that didn't load (`view.summary.shown`). */
+  retryPrice: () => void;
   submitAddToCart: () => void;
   openSidebar: () => void;
   /** Attach to the element that shows this wine (the panel or its card).
@@ -215,7 +224,8 @@ export interface UsePurchasePanelResult {
 }
 
 /** How long a panel given a site session waits for its purchase-context read
- * before failing open. Bounds the time the buy button can stay pending. */
+ * before failing open. Bounds the time the buy button can stay pending. Where a
+ * customer may have prices of their own it covers the session read too. */
 export const PURCHASE_CONTEXT_DEADLINE_MS = 6000;
 
 // One purchase-context read: the failure policy lives here, the state setting
@@ -259,6 +269,13 @@ function sharedSignInHref(): string | undefined {
   }
 }
 
+interface ContextRead {
+  /** Undefined where the panel has no session to tell. */
+  visitor: PurchasePanelSession['status'] | undefined;
+  /** Null when the read failed. */
+  pricing: VariationPricing[] | null;
+}
+
 // Stable identity for the pending/empty case so the view useMemo doesn't churn
 // on every render before the product resolves.
 const NO_VARIATIONS: StorefrontProductVariation[] = [];
@@ -298,10 +315,11 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
       ? { status: sharedSession.status === 'unknown' ? 'anonymous' : sharedSession.status }
       : undefined);
   const hasSiteSession = effectiveSession !== undefined;
-  // The session settles ONCE per mounted panel: the first settled status is
-  // frozen, so nothing below can see the visitor change, except to signed out
-  // when the page signs out (a site whose visitor changes remounts the panel). A later change is a contract violation
-  // that is logged once, never recovered from.
+  // A site's session settles ONCE per mounted panel: the first settled status is
+  // frozen, so nothing below can see the visitor change (a site whose visitor
+  // changes remounts the panel). A later change is a contract violation that is
+  // logged once, never recovered from. The shared read is followed as it is: it
+  // changes only when the page signs out, or when Try again finds out who it is.
   const suppliedStatus = effectiveSession?.status;
   const [settledStatus, setSettledStatus] = useState<'anonymous' | 'authenticated' | undefined>(
     undefined,
@@ -313,17 +331,13 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
     if (hasSuppliedSession) notePanelHasSiteSession();
   }, [hasSuppliedSession]);
   useEffect(() => {
-    if (!hasSiteSession) return;
+    if (!hasSiteSession || followsSharedSession) return;
     if (settledStatus === undefined) {
       if (suppliedStatus !== undefined && suppliedStatus !== 'pending') {
         setSettledStatus(suppliedStatus);
       }
       return;
     }
-    // The shared read changes after it settled only when the page signed out:
-    // the kit's own doing, not a site breaking the contract (the effect that
-    // forgets the customer, below, handles it).
-    if (followsSharedSession) return;
     if (suppliedStatus !== settledStatus && !hasLoggedViolation.current) {
       hasLoggedViolation.current = true;
       console.error(
@@ -340,10 +354,13 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
   const [isHydrated, setIsHydrated] = useState(false);
   const [selectedId, setSelectedId] = useState<string | undefined>(undefined);
   const [isDirectlyAuthenticated, setIsAuthenticated] = useState(false);
-  // With a site session: the variations the context read waits to ask about, and
-  // whether that read has settled (success, failure or rejection).
+  // With a site session: the variations the context read waits to ask about.
   const [contextVariationIds, setContextVariationIds] = useState<string[] | null>(null);
-  const [isContextSettled, setIsContextSettled] = useState(false);
+  // The context read, once it has settled (success, failure or rejection): its
+  // prices, and whom it was read for. One for somebody else is not used.
+  const [contextRead, setContextRead] = useState<ContextRead | null>(null);
+  const isContextSettled = contextRead !== null && contextRead.visitor === sessionStatus;
+  const pricing = isContextSettled ? contextRead.pricing : null;
   const isAuthenticated = hasSiteSession
     ? sessionStatus === 'authenticated'
     : isDirectlyAuthenticated;
@@ -355,7 +372,14 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
       : sessionStatus === 'authenticated'
         ? 'signed-in'
         : undefined;
-  const [pricing, setPricing] = useState<VariationPricing[] | null>(null);
+  // The wait for the customer's own price. A new one starts it again.
+  const [priceWait, setPriceWait] = useState({ failed: false });
+  const priceRead = followsSharedSession
+    ? priceReadOf(sharedSession, pricing, priceWait.failed)
+    : undefined;
+  const customPrices = isAuthenticated ? sharedSession.customPrices : undefined;
+  const ownPriceWait = customPrices ? priceWait : null;
+  const [productRead, setProductRead] = useState(0);
   const [availability, setAvailability] = useState<VariationAvailability[] | null>(null);
   const [memberships, setMemberships] = useState<CustomerMembership[] | null>(null);
   const [errorLimit, setErrorLimit] = useState<QuantityLimit | null>(null);
@@ -374,15 +398,34 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
   useEffect(
     () =>
       onPageSignedOut(() => {
-        setPricing(null);
+        setContextRead(
+          (read) =>
+            read && {
+              visitor: followsSharedSession ? 'anonymous' : read.visitor,
+              pricing: null,
+            },
+        );
         setAvailability(null);
         setMemberships(null);
         setErrorLimit(null);
         setIsAuthenticated(false);
-        if (followsSharedSession) setSettledStatus('anonymous');
       }),
     [followsSharedSession],
   );
+
+  // One time limit from the first moment to the price: the session read, the
+  // product and the price together. A late price is not used.
+  const isWaitingForPrice = priceRead === 'loading' && sharedSession.customPrices !== 'away';
+  useEffect(() => {
+    if (!isWaitingForPrice) return;
+    const deadline = setTimeout(() => {
+      console.error(
+        `usePurchasePanel: the price did not load within ${PURCHASE_CONTEXT_DEADLINE_MS} ms.`,
+      );
+      setPriceWait({ failed: true });
+    }, PURCHASE_CONTEXT_DEADLINE_MS);
+    return () => clearTimeout(deadline);
+  }, [isWaitingForPrice]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: slug/cartSeed/storefrontApi/customerContextApi/lens/hasSiteSession are page-render constants.
   useEffect(() => {
@@ -402,7 +445,7 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
         lens,
         (context) => {
           if (cancelled) return;
-          setPricing(context?.pricing ?? null);
+          setContextRead({ visitor: undefined, pricing: context?.pricing ?? null });
           setAvailability(context?.availability ?? null);
           setMemberships(context?.memberships ?? null);
         },
@@ -451,7 +494,7 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [productRead]);
 
   // With a site session: the purchase-context read, once the product has given
   // its variations AND the session is known, so an answer is never read before
@@ -467,6 +510,26 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
     if (contextBaseUrl === undefined || contextPublishableKey === undefined) return;
     if (sessionStatus === 'pending') return;
     if (lens === 'allocation' && sessionStatus !== 'authenticated') return;
+    // The page went away: what was read is dropped, and what was asked is not
+    // used (the cleanup below), as on the list cards. Somebody else may have
+    // been signed in when it was answered. It is read again once the customer
+    // is known again.
+    if (customPrices === 'away') {
+      setContextRead(null);
+      setAvailability(null);
+      setMemberships(null);
+      setPriceWait((wait) => (wait.failed ? { failed: false } : wait));
+      return;
+    }
+    if (customPrices === 'checking') return;
+    // The wait for the customer's price is over, or it isn't known who is
+    // signed in: fail open, as below.
+    if (ownPriceWait?.failed || customPrices === 'failed') {
+      setContextRead({ visitor: sessionStatus, pricing: null });
+      setAvailability(null);
+      setMemberships(null);
+      return;
+    }
 
     // The read settles exactly once: by its answer, its rejection or its
     // deadline, whichever comes first. Each of the last two, and an answer with
@@ -478,14 +541,15 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
     let cancelled = false;
     let settled = false;
     const isWanted = () => !cancelled && !settled && !hasPageSignedOut();
-    const settle = (context: CustomerPurchaseContext | null) => {
+    const settle = (answer: CustomerPurchaseContext | null) => {
       if (!isWanted()) return;
       settled = true;
+      const context = ownPriceWait ? answerForCustomer(answer) : answer;
       clearTimeout(deadline);
-      setPricing(context?.pricing ?? null);
+      setContextRead({ visitor: sessionStatus, pricing: context?.pricing ?? null });
       setAvailability(context?.availability ?? null);
       setMemberships(context?.memberships ?? null);
-      setIsContextSettled(true);
+      if (context === null && ownPriceWait) setPriceWait({ failed: true });
     };
     const deadline = setTimeout(() => {
       if (!isWanted()) return;
@@ -526,6 +590,8 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
     contextPublishableKey,
     contextVariationIds,
     sessionStatus,
+    customPrices,
+    ownPriceWait,
     lens,
   ]);
 
@@ -611,6 +677,7 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
         waitingListHref,
         signInHref: effectiveSignInHref,
         pricing,
+        priceRead,
         availability,
         memberships,
         cartLines: cart?.lines ?? [],
@@ -634,6 +701,7 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
       isAuthenticated,
       lens,
       memberships,
+      priceRead,
       pricing,
       productOptions,
       publicQuantityLimit,
@@ -652,11 +720,6 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
   const selectedVariation = variations.find(
     (variation) => variation.id === view.selectedVariationId,
   );
-  const selectedPricing = pricing?.find((entry) => entry.variationId === view.selectedVariationId);
-  const addInput =
-    cartProduct && selectedVariation
-      ? buildSelectedCartInput(cartProduct, selectedVariation, selectedPricing, cartSeed.title)
-      : cartProduct;
   // With a site session the buy button is not enabled before the permission
   // answer: pending until the session has settled and, when a read is due, its
   // first answer has landed (success or failure; a failed read fails open).
@@ -667,6 +730,17 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
     (lens === 'retail' || sessionStatus === 'authenticated');
   const isPermissionPending =
     hasSiteSession && (sessionStatus === 'pending' || (isReadDue && !isContextSettled));
+  // The cart line's price is the one the panel shows, and none when it shows
+  // none. A 0.7.x site's cart is an anonymous one (`CartRuntime`), so its lines
+  // start at retail.
+  const entry = pricing?.find((each) => each.variationId === selectedVariation?.id);
+  const linePrice =
+    view.summary.shown ??
+    (followsSharedSession && entry ? shownPrice(entry.variationId, [entry]) : entry);
+  const addInput =
+    cartProduct && selectedVariation
+      ? buildSelectedCartInput(cartProduct, selectedVariation, linePrice, cartSeed.title)
+      : cartProduct;
   // The action's own (card) viewRef is never attached here: the panel reports
   // the page view above.
   const addAction = usePurchaseAction({
@@ -703,6 +777,23 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
     if (variation) selectFormat(variation.id);
   }
 
+  function retryPrice() {
+    if (view.summary.shown?.kind !== 'failed') return;
+    const { status, customPrices } = sharedSession;
+    if (status === 'unknown' || customPrices === 'failed') {
+      setPriceWait((wait) => (wait.failed ? { failed: false } : wait));
+      customerSessionStore.retryRead();
+      return;
+    }
+    setPriceWait({ failed: false });
+    setContextRead((read) => read && { ...read, pricing: null });
+    // The product didn't load, so there was no size to ask a price for.
+    if (variations.length === 0) {
+      setResolution(null);
+      setProductRead((read) => read + 1);
+    }
+  }
+
   async function setCartQuantity(quantity: number) {
     if (!view.cartLine) return;
     try {
@@ -729,6 +820,7 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
     selectFormat,
     selectOptionValue,
     setCartQuantity,
+    retryPrice,
     submitAddToCart: addAction.submit,
     openSidebar: () => cartStore.openSidebar(),
     viewRef,

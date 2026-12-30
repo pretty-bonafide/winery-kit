@@ -421,7 +421,10 @@ class (or, where noted, falls back to another slot).
 | `priceAmount` | The visitor's price. |
 | `priceUnit` | "/ bottle" beside the price (single format, in cart, no member price). |
 | `priceCaption` | Caption of the selected format, e.g. "BOTTLE · 750 ML" (several formats). |
-| `priceLabel` | "YOUR PRICE" eyebrow, shown with a member price. |
+| `priceLabel` | "YOUR PRICE" eyebrow, shown with a member price or a price of the customer's own. |
+| `retailBeside` | "Retail price $48" beside a customer's own price. Never strike it. Default `priceUnit`. |
+| `promotionLine` | "Harvest sale: $8 off. You pay $32." under a customer's own price. Default `savingsNote`. |
+| `priceFailed`, `priceRetry` | "The price didn't load." and its Try again button. |
 | `retailPrice` | Struck-through retail price, shown with a member price. |
 | `savingsNote` | "You save $6.50 (12.5%)". |
 | `unavailablePrice` | The price in `unavailable` and `not-allocated`. |
@@ -513,12 +516,14 @@ Text parts take `className` and `as` (the element to render).
 |------|---------|--------------|-------|
 | `PurchasePanel.Root` | `<section>` with the panel's context | always | [`Root` options](#purchasepanelroot-options), `className`, `children` |
 | `PurchasePanel.States` | the renderer for the current state | always | [renderers](#purchasepanelstates), `lens` |
-| `PurchasePanel.Summary` | price row, caption, savings note, laid out for the price type | always | `classes?: SummaryClasses` (`root`, `caption`, `row`, `label`, `price`, `unit`, `retailPrice`, `savingsNote`) |
+| `PurchasePanel.Summary` | price row, caption, savings note, laid out for the price type | always | `classes?: SummaryClasses` (`root`, `caption`, `row`, `label`, `price`, `unit`, `retailPrice`, `savingsNote`, `retailBeside`, `promotionLine`, `priceFailed`, `priceRetry`) |
 | `PurchasePanel.Price` | the visitor's price | always | `className`, `as` (`span`) |
 | `PurchasePanel.RetailPrice` | struck retail price | a promotion lowered the price | `className`, `as` (`span`) |
 | `PurchasePanel.PriceUnit` | "/ bottle" | single format, in cart, no member price | `className`, `as` (`span`) |
 | `PurchasePanel.PriceCaption` | "BOTTLE · 750 ML" | several formats or options | `className`, `as` (`p`) |
-| `PurchasePanel.PriceLabel` | "YOUR PRICE" | a member price applies | `className`, `as` (`span`), `children` (label) |
+| `PurchasePanel.RetailBeside` | "Retail price $48", not struck | the customer has a price of their own | `className`, `as` (`span`) |
+| `PurchasePanel.PromotionLine` | "Harvest sale: $8 off. You pay $32." | a promotion is on that price | `className`, `as` (`p`) |
+| `PurchasePanel.PriceLabel` | "YOUR PRICE" | a member price, or a price of their own, applies | `className`, `as` (`span`), `children` (label) |
 | `PurchasePanel.SavingsNote` | "You save $6.50 (12.5%)" | a promotion saved money | `className`, `as` (`p`) |
 | `PurchasePanel.MemberBadge` | "SIGNED IN · CELLAR CLUB" | the visitor has an active membership | `className`, `as` (`p`) |
 | `PurchasePanel.EntitlementStatus` | "2 OF 6 BOTTLES REMAINING" | the store reports a limit (allocation: `purchasable`, `not-allocated`; retail: `unavailable`) | `className`, `as` (`p`) |
@@ -601,8 +606,9 @@ Everything `<PurchasePanel>` takes except `classes`, `viewCartLabel` and
 | Export | What |
 |--------|------|
 | `usePurchasePanelContext()` | The panel inside the nearest `Root`: everything `usePurchasePanel` returns, plus `unitNoun`. For a custom part. |
+| `CustomerPrice` | The price on a list card, from store-kit's `useCustomerPrice`: `price`, `classes` (`root`, `label`, `amount`, `retail`, `failed`, `retry`), `hideFailed`, and the site's own price as `children`. The store-kit README has the whole card. |
 | `CheckIcon` | The 16 px check `CartNote` uses (`className` prop). |
-| Types | `PurchasePanelProps`, `PurchasePanelClasses`, `PurchasePanelRootProps`, `PurchasePanelContextValue`, `PurchasePanelStatesProps`, `PurchaseStateRenderer`, `RetailStateRenderers`, `AllocationStateRenderers`, `SummaryClasses`, `StepperClasses`, `FormatSelectorClasses`, `FormatCardContext`, `OptionSelectorClasses`, `OptionValueContext`. |
+| Types | `CustomerPriceProps`, `CustomerPriceClasses`, `PurchasePanelProps`, `PurchasePanelClasses`, `PurchasePanelRootProps`, `PurchasePanelContextValue`, `PurchasePanelStatesProps`, `PurchaseStateRenderer`, `RetailStateRenderers`, `AllocationStateRenderers`, `SummaryClasses`, `StepperClasses`, `FormatSelectorClasses`, `FormatCardContext`, `OptionSelectorClasses`, `OptionValueContext`. |
 
 ## More
 

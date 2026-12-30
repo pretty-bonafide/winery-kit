@@ -298,6 +298,15 @@ describe('buildAnalyticsEvent', () => {
       });
     });
 
+    it('leaves the subtotal out while it isn’t known', () => {
+      const event = buildAnalyticsEvent({ type: 'checkout_started', cartItemCount: 3 }, CONTEXT);
+      expect(event?.eventProperties).toEqual({
+        site: 'paco',
+        channel: 'direct',
+        cart_item_count: 3,
+      });
+    });
+
     it('rejects counts that are not whole non-negative numbers', () => {
       expect(
         buildAnalyticsEvent(

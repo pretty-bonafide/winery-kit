@@ -30,6 +30,8 @@ const pricingEntrySchema = z
   .object({
     variationId: z.string().min(1),
     retailPrice: z.number(),
+    basePrice: z.number().optional(),
+    basePriceKind: z.string().optional(),
     customerPrice: z.number(),
     savings: savingsSchema.nullable(),
     appliedPromotions: z.array(appliedPromotionSchema),
@@ -38,6 +40,18 @@ const pricingEntrySchema = z
 
 const pricingPreviewResponseSchema = z.object({
   pricing: z.array(pricingEntrySchema),
+});
+
+const basePricesResponseSchema = z.object({
+  signedIn: z.boolean(),
+  prices: z.array(
+    pricingEntrySchema.pick({
+      variationId: true,
+      retailPrice: true,
+      basePrice: true,
+      basePriceKind: true,
+    }),
+  ),
 });
 
 const quantityLimitSchema = z.object({
@@ -88,6 +102,7 @@ const membershipsResponseSchema = z.object({
 });
 
 const purchaseContextResponseSchema = z.object({
+  signedIn: z.boolean().optional(),
   pricing: z.array(pricingEntrySchema),
   availability: z.array(availabilityEntrySchema),
   memberships: z.array(z.unknown()),
@@ -96,9 +111,26 @@ const purchaseContextResponseSchema = z.object({
 export interface VariationPricing {
   variationId: string;
   retailPrice: number;
+  /** The price before promotions: this customer's own when `basePriceKind` is
+   * `custom`. Both are absent when no size in the answer has a price of its own. */
+  basePrice?: number;
+  basePriceKind?: string;
   customerPrice: number;
   savings: { amount: number; basisPoints: number } | null;
   appliedPromotions: { id: string; name: string; description?: string }[];
+}
+
+/** A size's price before promotions (`POST /pricing/base`). */
+export type BasePrice = Pick<
+  VariationPricing,
+  'variationId' | 'retailPrice' | 'basePrice' | 'basePriceKind'
+>;
+
+export interface BasePrices {
+  /** False when the shopper is not signed in: the prices are then retail. */
+  signedIn: boolean;
+  /** One for each size the winery has. */
+  prices: BasePrice[];
 }
 
 export interface QuantityLimit {
@@ -135,6 +167,8 @@ export interface CustomerMembership {
 }
 
 export interface CustomerPurchaseContext {
+  /** False when the store answered as to a visitor. Absent from an older store. */
+  signedIn?: boolean;
   availability: VariationAvailability[];
   memberships: CustomerMembership[];
   pricing: VariationPricing[];
@@ -142,6 +176,8 @@ export interface CustomerPurchaseContext {
 
 export interface CustomerContextClient {
   fetchPricingPreview(variationIds: string[]): Promise<VariationPricing[] | null>;
+  /** Prices before promotions, for a list: up to 500 sizes in one request. */
+  fetchBasePrices(variationIds: string[]): Promise<BasePrices | null>;
   fetchEntitlementAvailability(variationIds: string[]): Promise<VariationAvailability[] | null>;
   fetchMemberships(): Promise<CustomerMembership[] | null>;
   fetchPurchaseContext(variationIds: string[]): Promise<CustomerPurchaseContext | null>;
@@ -195,6 +231,11 @@ export function createCustomerContextClient(
       return parsePricingPreviewResponse(await request('/pricing/preview', { variationIds }));
     },
 
+    async fetchBasePrices(variationIds) {
+      const answer = await request('/pricing/base', { variationIds });
+      return basePricesResponseSchema.safeParse(answer).data ?? null;
+    },
+
     async fetchEntitlementAvailability(variationIds) {
       if (variationIds.length === 0) return [];
       return parseAvailabilityResponse(await request('/availability/customer', { variationIds }));
@@ -224,6 +265,8 @@ function normalizePricingEntries(
   return entries.map((entry) => ({
     variationId: entry.variationId,
     retailPrice: entry.retailPrice,
+    ...(entry.basePrice === undefined ? {} : { basePrice: entry.basePrice }),
+    ...(entry.basePriceKind === undefined ? {} : { basePriceKind: entry.basePriceKind }),
     customerPrice: entry.customerPrice,
     savings: entry.savings,
     appliedPromotions: entry.appliedPromotions.map((promotion) => ({
@@ -297,6 +340,7 @@ export function parsePurchaseContextResponse(body: unknown): CustomerPurchaseCon
   if (!parsed.success) return null;
 
   return {
+    signedIn: parsed.data.signedIn,
     availability: normalizeAvailabilityEntries(parsed.data.availability),
     memberships: normalizeMembershipEntries(parsed.data.memberships),
     pricing: normalizePricingEntries(parsed.data.pricing),

@@ -5,6 +5,8 @@ import {
   type VariationAvailability,
   type VariationPricing,
 } from './customer-context.js';
+import { customerSessionStore } from './customer-session-store.js';
+import { customerWait } from './customer-wait.js';
 import { hasPageSignedOut, onPageSignedOut } from './page-sign-out.js';
 
 export interface CustomerCommerceState {
@@ -20,6 +22,8 @@ export interface CustomerCommerceState {
 export interface ConfigureCustomerCommerceOptions {
   storefrontApi?: StorefrontApiConfig;
   variationIds?: string[];
+  /** The site holds its own session, so the store's says nothing here. */
+  siteHoldsSession?: boolean;
 }
 
 type CustomerCommerceListener = () => void;
@@ -39,6 +43,11 @@ let config: StorefrontApiConfig | null = null;
 let configKey = '';
 let loadVersion = 0;
 let loadPromise: Promise<CustomerCommerceState> | null = null;
+let siteHoldsSession = false;
+/** Dropped, and read again once the page knows who is signed in. */
+let isVoid = false;
+
+const FAILED = 'Customer commerce request failed.';
 
 const listeners = new Set<CustomerCommerceListener>();
 
@@ -66,6 +75,27 @@ onPageSignedOut(() => {
   setState({ availability: null, error: null, isLoading: false, memberships: null, pricing: null });
 });
 
+// A page that is left drops what was read of the customer (`customerWait`).
+customerSessionStore.subscribe(() => {
+  if (siteHoldsSession || !config || state.variationIds.length === 0) return;
+  const wait = customerWait();
+  if (wait) {
+    isVoid = true;
+    loadPromise = null;
+    loadVersion += 1;
+    setState({
+      availability: null,
+      error: wait === 'failed' ? FAILED : null,
+      isLoading: wait === 'loading',
+      memberships: null,
+      pricing: null,
+    });
+  } else if (isVoid) {
+    isVoid = false;
+    void customerCommerceStore.refresh();
+  }
+});
+
 export const customerCommerceStore = {
   configure(options: ConfigureCustomerCommerceOptions) {
     if (hasPageSignedOut()) return;
@@ -74,6 +104,7 @@ export const customerCommerceStore = {
     if (state.isConfigured && nextKey === configKey) return;
 
     config = options.storefrontApi ?? null;
+    siteHoldsSession = options.siteHoldsSession ?? false;
     configKey = nextKey;
     loadPromise = null;
     loadVersion += 1;
@@ -117,6 +148,11 @@ export const customerCommerceStore = {
     if (!config || hasPageSignedOut()) return state;
     if (state.variationIds.length === 0) return state;
     if (loadPromise) return loadPromise;
+    if (!siteHoldsSession && customerWait()) {
+      isVoid = true;
+      customerSessionStore.retryRead();
+      return state;
+    }
 
     const version = loadVersion;
     const client = createCustomerContextClient(config);
@@ -139,8 +175,7 @@ export const customerCommerceStore = {
       })
       .catch((error) => {
         if (hasPageSignedOut()) return state;
-        const message =
-          error instanceof Error ? error.message : 'Customer commerce request failed.';
+        const message = error instanceof Error ? error.message : FAILED;
         if (version === loadVersion) setState({ error: message, isLoading: false });
         return state;
       })

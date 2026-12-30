@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { CartAddInput } from './cart-types';
-import { CartRequestError } from './cart-types';
+import type { CartAdapter, CartAddInput } from './cart-types';
+import { CartRequestError, CartUnreadError } from './cart-types';
 import type { CartTokenStorage } from './storefront-api-cart-adapter';
 import { cartAddRequestBody, createStorefrontApiCartAdapter } from './storefront-api-cart-adapter';
 
@@ -153,7 +153,7 @@ describe('addItem: gift cards and configured bundles', () => {
     });
   });
 
-  it('does not put an added line id on a product add', async () => {
+  it('answers the line a product add wrote', async () => {
     const fetcher = routedFetcher({
       'POST /carts/current/items': () => added(),
       'GET /carts/current': () => new Response(EMPTY_CART),
@@ -162,7 +162,24 @@ describe('addItem: gift cards and configured bundles', () => {
 
     const result = await adapter.addItem({ productId: 'cab', purchaseOptionId: 'v-cab' });
 
-    expect(result).not.toHaveProperty('addedLineId');
+    expect(result.addedLineId).toBe('item-1');
+  });
+
+  it.each([
+    ['an add', (cart: CartAdapter) => cart.addItem({ productId: 'cab', variantId: 'v' }), 'item-1'],
+    ['a change', (cart: CartAdapter) => cart.updateItem('item-1', 2), undefined],
+    ['a removal', (cart: CartAdapter) => cart.removeItem('item-1'), undefined],
+  ])('%s that is stored while the cart can’t be read is not a failed write', async (_name, write, lineId) => {
+    const fetcher = routedFetcher({
+      'POST /carts/current/items': () => added(),
+      'PATCH /carts/current/items/item-1': () => new Response('{}'),
+      'DELETE /carts/current/items/item-1': () => new Response('{}'),
+      'GET /carts/current': () => new Response('{}', { status: 500 }),
+    });
+    const { adapter } = adapterWith(fetcher);
+    const failure = await write(adapter).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(CartUnreadError);
+    expect((failure as CartUnreadError).lineId).toBe(lineId);
   });
 
   it('reuses the gift card key when the add is retried on a fresh cart', async () => {

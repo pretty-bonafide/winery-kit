@@ -433,10 +433,14 @@ describe('a sign-out this page did not make', () => {
       lines: [{ id: 'L1', productId: 'p1', title: 'Cab', quantity, unitPrice: 4800 }],
       updatedAt: '',
     });
+    let written = 1;
     const adapter = {
-      getCart: vi.fn(async () => cartOf(1)),
+      getCart: vi.fn(async () => cartOf(written)),
       addItem: vi.fn(async () => cartOf(1)),
-      updateItem: vi.fn(async (_id: string, quantity: number) => cartOf(quantity)),
+      updateItem: vi.fn(async (_id: string, quantity: number) => {
+        written = quantity;
+        return cartOf(quantity);
+      }),
       removeItem: vi.fn(async () => cartOf(1)),
       createCheckout: vi.fn(async () => ({ url: '' })),
     } satisfies CartAdapter;
@@ -448,13 +452,14 @@ describe('a sign-out this page did not make', () => {
     // Still queued: the signal does not send it early.
     expect(adapter.updateItem).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(adapter.updateItem).toHaveBeenCalled(), { timeout: 2000 });
-    // Long enough for a second write or a late read to show.
+    // Long enough for a second write or another read to show.
     await new Promise((resolve) => setTimeout(resolve, 600));
 
     expect(adapter.updateItem.mock.calls.map(([id, quantity]) => [id, quantity])).toEqual([
       ['L1', 2],
     ]);
-    expect(adapter.getCart).toHaveBeenCalledOnce();
+    // The first read, and the one after the change.
+    expect(adapter.getCart).toHaveBeenCalledTimes(2);
     expect(page.sessionReads).toBe(1);
     expect(cartStore.getSnapshot().cart?.lines).toMatchObject([{ id: 'L1', quantity: 2 }]);
     expect(hasPageSignedOut()).toBe(false);

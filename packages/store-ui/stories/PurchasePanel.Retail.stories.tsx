@@ -28,6 +28,32 @@ export const PurchasableMemberPrice: Story = {
   args: { scenario: { lens: 'retail', visitor: 'member', availability: 'open', memberPrice: true } },
 };
 
+const OWN_PRICE = { lens: 'retail', visitor: 'customer', availability: 'open' } as const;
+
+/** A customer with a price of their own: retail stands beside it, and nothing is
+ * crossed out. */
+export const OwnPrice: Story = { args: { scenario: { ...OWN_PRICE, ownPrice: 'plain' } } };
+
+/** The same, with a promotion on it: a line of its own. */
+export const OwnPricePromotion: Story = {
+  args: { scenario: { ...OWN_PRICE, ownPrice: 'withPromotion' } },
+};
+
+/** The size buttons show the customer's own price only. */
+export const OwnPriceFormats: Story = {
+  args: { scenario: { ...OWN_PRICE, ownPrice: 'withPromotion', formats: 'multi' } },
+};
+
+/** While the customer's price loads: no amount, for at most six seconds. */
+export const OwnPriceWaiting: Story = {
+  args: { scenario: { ...OWN_PRICE, ownPrice: 'plain', priceRead: 'waits' } },
+};
+
+/** The price didn't load. The wine can still be added. */
+export const OwnPriceFailed: Story = {
+  args: { scenario: { ...OWN_PRICE, ownPrice: 'plain', priceRead: 'fails' } },
+};
+
 /** `purchasable` with three formats: the format picker, and a caption under
  * the price for the selected one. */
 export const PurchasableFormats: Story = {

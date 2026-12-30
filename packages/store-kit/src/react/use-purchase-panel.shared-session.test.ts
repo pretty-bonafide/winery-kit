@@ -626,9 +626,11 @@ describe('a site passing 0.7.2’s props keeps 0.7.2’s behaviour', () => {
     firstRead.open();
     await settle();
 
-    // The held first read lands after the add seeded the cart and is not shown.
+    // The held first read predates the add, so the cart is read once more: what
+    // was in it before shows beside the new line.
     expect(cartStore.getSnapshot().cart?.lines.map((line) => line.purchaseOptionId)).toEqual([
       'var_1',
+      'var_other',
     ]);
     expect(api.count('GET /auth/session')).toBe(0);
   });

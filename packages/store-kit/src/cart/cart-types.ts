@@ -163,6 +163,8 @@ export interface CartLineEvent {
   ticketClassName: string;
 }
 
+export type CartPriceStatus = 'loading' | 'failed';
+
 export interface CartLine {
   id: string;
   productId: string;
@@ -172,8 +174,13 @@ export interface CartLine {
   title: string;
   quantity: number;
   /** The catalog price for each unit, in cents, before promotions. A member's
-   * price is a promotion too: what it takes off is in the snapshot's `promotions`. */
+   * price is a promotion too: what it takes off is in the snapshot's `promotions`.
+   * A customer with a price of their own has that one here. Means nothing (0)
+   * while `priceStatus` is set. */
   unitPrice: number;
+  /** Set only when the price isn't known: `loading` until the cart answers,
+   * `failed` when it didn't load. Such a line is never $0. */
+  priceStatus?: CartPriceStatus;
   imageUrl?: string;
   /** What a bundle line holds; absent on every other line. The bundle is ONE
    * line at the bundle's own price — its wines never appear as lines. */
@@ -194,7 +201,8 @@ export interface CartSnapshot {
   id: string;
   currency: CartCurrency;
   itemCount: number;
-  /** The lines at their catalog prices, in cents, before promotions. */
+  /** The lines added up, in cents, before promotions. A line with a
+   * `priceStatus` is not in it. */
   subtotal: number;
   checkoutUrl: string;
   lines: CartLine[];
@@ -204,12 +212,14 @@ export interface CartSnapshot {
   /** The checkout quote's own amounts for these contents. Absent until quoted,
    * after a failed quote, and from the moment the cart changes. */
   quote?: CartQuoteTotals;
+  /** The cart couldn't be read after a change: `subtotal` isn't known until
+   * `cartStore.retryRead()` or another read brings it. */
+  subtotalFailed?: boolean;
   updatedAt: string;
 }
 
 /** What the store charges for the cart, in cents, before shipping and tax: the
- * total is `subtotal - savings`. The lines carry the page's prices, so they can
- * add up to another subtotal when a price changed since the page read it. */
+ * total is `subtotal - savings`. */
 export interface CartQuoteTotals {
   /** Before promotions. */
   subtotal: number;
@@ -257,6 +267,9 @@ export interface CartLineView {
   /** Unit price before the cart's promotions, in cents: the footer adds these up
    * and takes off what `promotions` save. */
   unitPrice: number;
+  /** The price isn't known (`CartLine.priceStatus`): the line waits, or says that
+   * its price didn't load. The connected sidebar sets it after `mapLine`. */
+  priceStatus?: CartPriceStatus;
   /** List price in cents; struck through when greater than `unitPrice`. */
   listPrice?: number;
   discount?: CartLineDiscount;
@@ -281,6 +294,10 @@ export interface CartLineView {
    * failed states for actionable recovery; host apps may pass pending when they
    * intentionally want to surface background persistence. */
   syncStatus?: 'pending' | 'failed';
+  /** With `failed`: the line shows what the store has, so checkout stays open. */
+  canCheckout?: boolean;
+  /** The add failed (`CartLineSyncState.notAdded`): the subtotal leaves it out. */
+  notAdded?: boolean;
   syncMessage?: string;
 }
 
@@ -319,7 +336,9 @@ export interface AddToCartInput {
   event?: CartLineEvent;
   display?: {
     title?: string;
-    /** The catalog price in cents, before promotions, also for a member. */
+    /** The price in cents before promotions, also for a member: the one the page
+     * shows this customer. The cart's answer replaces it. Leave it out when it
+     * isn't known; the line then waits for that answer. */
     unitPrice?: number;
     imageUrl?: string;
     /** A fixed bundle's wines, captioned on the line at once (before the
@@ -385,7 +404,7 @@ export interface ConfiguredBundleAddInput {
 export type CartAddInput = AddToCartInput | GiftCardAddInput | ConfiguredBundleAddInput;
 
 /** An add's answer: the cart after it, and the platform's id for the line the
- * add wrote (gift-card and configured-bundle adds). */
+ * add wrote. */
 export interface CartAddResult extends CartSnapshot {
   addedLineId?: string;
 }
@@ -415,16 +434,20 @@ export interface CartAdapter {
   getCart(signal?: AbortSignal): Promise<CartSnapshot>;
   /** Order-level promotions for the current cart, fetched on demand (only
    * while the cart sheet is open and the cart has lines). Optional: an adapter
-   * without it may still carry `promotions` on the snapshots it returns; the
-   * store shows those from a write response by name and nudge, with no
-   * `savings`, since only a quote is priced for the displayed contents. */
+   * without it may still carry `promotions` on the cart `getCart` returns. */
   getPromotions?(signal?: AbortSignal): Promise<CartPromotionView[]>;
   /** The same quote with its amounts. The store reads this one when an adapter
    * has both. */
   getQuote?(signal?: AbortSignal): Promise<CartQuote>;
+  /** A write that was stored while the cart could not be read after it rejects
+   * with `CartUnreadError` (`updateItem` and `removeItem` too). */
   addItem(input: CartAddInput): Promise<CartAddResult>;
   updateItem(lineId: string, quantity: number): Promise<CartSnapshot>;
   removeItem(lineId: string): Promise<CartSnapshot>;
+  /** Writes a quantity (0 removes the line) without reading the cart. The store
+   * uses it instead of `updateItem` and `removeItem`, and reads the cart once
+   * after the last change. */
+  writeQuantity?(lineId: string, quantity: number): Promise<void>;
   createCheckout(input?: CreateCheckoutInput): Promise<{ url: string }>;
   /** The customer's saved cart; `null` when there is nothing to show. */
   getSavedCart?(): Promise<SavedCart | null>;
@@ -449,6 +472,22 @@ export class CartRequestError extends Error {
     this.refusal = payload.refusal;
   }
 }
+
+/** The write was stored, but the cart could not be read after it. The cart store
+ * keeps the change and never sends it again. */
+export class CartUnreadError extends CartRequestError {
+  /** The platform's id for the line an add wrote. */
+  readonly lineId?: string;
+
+  constructor(lineId?: string) {
+    super({ code: 'cart_unavailable', message: 'The cart could not be read.' });
+    this.name = 'CartUnreadError';
+    this.lineId = lineId;
+  }
+}
+
+/** A change that failed without a reason from the store. */
+export const CHANGE_NOT_SAVED = "This change wasn't saved. Try again.";
 
 export function toCartErrorPayload(error: unknown): CartErrorPayload {
   if (error instanceof CartRequestError) {

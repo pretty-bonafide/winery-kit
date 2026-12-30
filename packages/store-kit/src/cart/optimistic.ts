@@ -126,6 +126,13 @@ function normalizeQuantity(quantity: number, fallback: number): number {
   return Number.isFinite(quantity) ? Math.max(0, Math.floor(quantity)) : fallback;
 }
 
+export function totalsOf(lines: readonly CartLine[]) {
+  return {
+    itemCount: lines.reduce((total, line) => total + line.quantity, 0),
+    subtotal: lines.reduce((total, line) => total + line.quantity * line.unitPrice, 0),
+  };
+}
+
 /** Active lines (quantity > 0) and the totals derived from them. Wishlist /
  * discount enrichment is presentation-only and lives in the view-model, so the
  * snapshot subtotal stays a plain charged sum here. */
@@ -134,8 +141,7 @@ function withTotals(cart: CartSnapshot, lines: CartLine[], now: () => string): C
   return {
     ...cart,
     lines: active,
-    itemCount: active.reduce((total, line) => total + line.quantity, 0),
-    subtotal: active.reduce((total, line) => total + line.quantity * line.unitPrice, 0),
+    ...totalsOf(active),
     updatedAt: now(),
   };
 }
@@ -173,9 +179,9 @@ export function applyAddItem(
 
   if (existing) {
     existing.quantity += quantity;
-    // A ticket's price is the one the page just read, for the whole line.
-    if (existing.event && input.display?.unitPrice !== undefined)
-      existing.unitPrice = input.display.unitPrice;
+    // The price the page just showed is newer than the line's.
+    const unitPrice = shownPrice(input);
+    if (unitPrice !== undefined) Object.assign(existing, { unitPrice, priceStatus: undefined });
   } else if (input.kind === 'configured-bundle') {
     lines.push(configuredBundleLine(input, lineId, quantity));
   } else {
@@ -187,7 +193,7 @@ export function applyAddItem(
       sku: input.sku,
       title: input.display?.title ?? 'Item',
       quantity,
-      unitPrice: input.display?.unitPrice ?? 0,
+      ...linePrice(shownPrice(input)),
       imageUrl: input.display?.imageUrl,
       ...(input.display?.components ? { components: input.display.components } : {}),
       ...(input.event ? { event: input.event } : {}),
@@ -195,6 +201,17 @@ export function applyAddItem(
   }
 
   return withTotals(cart, lines, now);
+}
+
+/** A price the page doesn't know waits for the cart's answer. */
+function linePrice(cents: number | undefined): Pick<CartLine, 'unitPrice' | 'priceStatus'> {
+  return cents === undefined ? { unitPrice: 0, priceStatus: 'loading' } : { unitPrice: cents };
+}
+
+/** The price the page showed for an add, if it knew it. */
+function shownPrice(input: Exclude<CartAddInput, { kind: 'gift-card' }>) {
+  const expected = input.kind === 'configured-bundle' ? input.expectedUnitPriceCents : undefined;
+  return input.display?.unitPrice ?? expected;
 }
 
 function giftCardLine(input: Extract<CartAddInput, { kind: 'gift-card' }>, id: string): CartLine {
@@ -233,7 +250,7 @@ function configuredBundleLine(
     variantId: input.productVariationId,
     title: input.display?.title ?? 'Item',
     quantity,
-    unitPrice: input.display?.unitPrice ?? input.expectedUnitPriceCents ?? 0,
+    ...linePrice(shownPrice(input)),
     imageUrl: input.display?.imageUrl,
     ...(input.display?.components ? { components: input.display.components } : {}),
     configuration,
@@ -253,6 +270,29 @@ export function applyUpdateItem(
     line.id === lineId ? { ...line, quantity: normalizeQuantity(quantity, line.quantity) } : line,
   );
   return withTotals(cart, lines, now);
+}
+
+/** The platform's line for a displayed one, if the answer has it. */
+type ServerLineOf = (line: CartLine) => CartLine | undefined;
+
+/** The cart as the platform has it: its lines, quantities and prices. A line
+ * already shown keeps its place, id, title, picture and caption. */
+export function takeServerCart(
+  cart: CartSnapshot,
+  serverCart: CartSnapshot,
+  serverLineOf: ServerLineOf,
+  options: ApplyOptions = {},
+): CartSnapshot {
+  const shown = new Set<CartLine>();
+  const kept = cart.lines.flatMap((line) => {
+    const serverLine = serverLineOf(line);
+    if (!serverLine) return [];
+    shown.add(serverLine);
+    const { quantity, unitPrice, priceStatus } = serverLine;
+    return [{ ...line, quantity, unitPrice, priceStatus }];
+  });
+  const added = serverCart.lines.filter((line) => !shown.has(line));
+  return withTotals({ ...cart, ...serverCart }, [...kept, ...added], options.now ?? defaultNow);
 }
 
 /** Optimistically drop a line. */

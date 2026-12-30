@@ -60,15 +60,17 @@ export default function CartRuntime({
         : restCartAdapter,
     });
     if (storefrontApi && !siteHoldsSession) noteCartSendsCookies();
-    void cartStore.refresh();
+    // The store's state says when it failed.
+    cartStore.refresh().catch(() => {});
   }, [storefrontApi, siteHoldsSession]);
 
   useEffect(() => {
     customerCommerceStore.configure({
       storefrontApi: customerContextConfig,
       variationIds,
+      siteHoldsSession,
     });
-  }, [customerContextConfig, variationIds]);
+  }, [customerContextConfig, siteHoldsSession, variationIds]);
 
   return null;
 }

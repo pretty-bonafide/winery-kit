@@ -6,6 +6,7 @@
 //   handlers, disabled logic, aria, and state gating stay in the parts.
 // The raw usePurchasePanel hook (@bonafide/store-kit/react) remains
 // the final escape hatch.
+import { CustomerPrice } from './customer-price.js';
 import { PurchasePanel as PurchasePanelBase } from './purchase-panel.js';
 import { PurchasePanelRoot, usePurchasePanelContext } from './purchase-panel-context.js';
 import {
@@ -25,7 +26,9 @@ import {
   PriceCaption,
   PriceLabel,
   PriceUnit,
+  PromotionLine,
   RequestCta,
+  RetailBeside,
   RetailPrice,
   SavingsNote,
   ScarcityCap,
@@ -45,8 +48,10 @@ export const PurchasePanel = Object.assign(PurchasePanelBase, {
   States: PurchasePanelStates,
   Summary,
   Price,
+  RetailBeside,
   RetailPrice,
   PriceUnit,
+  PromotionLine,
   PriceCaption,
   PriceLabel,
   SavingsNote,
@@ -72,6 +77,7 @@ export const PurchasePanel = Object.assign(PurchasePanelBase, {
   SignInCta,
 });
 
+export type { CustomerPriceClasses, CustomerPriceProps } from './customer-price.js';
 export type { PurchasePanelClasses, PurchasePanelProps } from './purchase-panel.js';
 export type {
   PurchasePanelContextValue,
@@ -91,4 +97,4 @@ export type {
   PurchaseStateRenderer,
   RetailStateRenderers,
 } from './purchase-panel-states.js';
-export { CheckIcon, usePurchasePanelContext };
+export { CheckIcon, CustomerPrice, usePurchasePanelContext };

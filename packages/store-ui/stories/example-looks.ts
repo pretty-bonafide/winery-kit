@@ -18,6 +18,10 @@ export const exampleClasses: PurchasePanelClasses = {
   priceLabel: 'sx-eyebrow',
   retailPrice: 'sx-struck',
   savingsNote: 'sx-note',
+  retailBeside: 'sx-muted',
+  promotionLine: 'sx-promotion',
+  priceFailed: 'sx-note',
+  priceRetry: 'sx-retry',
   memberBadge: 'sx-eyebrow sx-accent',
   cartNote: 'sx-note sx-cart-note',
   cartNoteIcon: 'sx-icon',
@@ -78,6 +82,8 @@ export const EXAMPLE_STYLES = `
 .sx-accent { color: var(--sx-accent); }
 .sx-eyebrow { font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; margin: 0; }
 .sx-note { font-size: 14px; color: var(--sx-muted); margin: 0; }
+.sx-promotion { font-size: 14px; color: var(--sx-accent); margin: 0; }
+.sx-retry { font: inherit; color: var(--sx-ink); background: none; border: 0; padding: 0; text-decoration: underline; cursor: pointer; }
 .sx-cart-note { display: flex; gap: 6px; align-items: center; color: var(--sx-ink); }
 .sx-icon { color: var(--sx-accent); }
 .sx-controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
@@ -99,6 +105,14 @@ export const EXAMPLE_STYLES = `
 .sx-format--selected { border-color: var(--sx-accent); box-shadow: inset 0 0 0 1px var(--sx-accent); }
 .sx-format-name { font-family: var(--sx-display); }
 .sx-format-price { font-size: 13px; }
+.sx-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 24px 16px; padding: 0; margin: 0; list-style: none; }
+.sx-card { display: grid; gap: 8px; align-content: start; }
+.sx-card-art { aspect-ratio: 1; background: var(--sx-line); border: 1px solid var(--sx-line); border-radius: var(--sx-radius); }
+.sx-card-name { font-family: var(--sx-display); font-size: 16px; margin: 0; }
+.sx-card-price { display: flex; flex-wrap: wrap; gap: 2px 8px; align-content: start; align-items: baseline; min-height: 64px; font-size: 14px; }
+.sx-card-price .sx-eyebrow { flex-basis: 100%; }
+.sx-card-amount { font-family: var(--sx-display); font-size: 18px; }
+.sx-list-message { font-size: 14px; margin: 0 0 20px; }
 .sx-cart-status { margin-top: 20px; font-size: 12px; color: var(--sx-muted); display: flex; gap: 12px; align-items: center; }
 .sx-cart-status button { font: inherit; font-size: 12px; cursor: pointer; }
 `;
