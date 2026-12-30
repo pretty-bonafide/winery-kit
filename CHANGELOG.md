@@ -14,6 +14,22 @@ breaks), **notice** (it behaves differently with no code change) and **may**
 A customer with a price of their own sees that price in the cart drawer, on the wine page
 and on the site's list cards (WINE-8684).
 
+**Changes on every site**, with or without the setting below. They are all in the cart
+drawer:
+
+- **notice, more reads:** an add, and opening the drawer, each read the cart once more
+  than before.
+- **notice, a change that fails:** the line goes back to the quantity the store has and
+  says why, or "This change wasn't saved. Try again.", and checkout stays open. Before, it
+  kept the shopper's quantity, showed the technical message and held checkout back.
+- **notice, the store's price:** a line takes the store's price after an add or a change.
+  Before, a line added on the page kept the page's price until a reload.
+- **notice, what isn't known:** a price or a cart that didn't load says so, with Try again,
+  and is never $0 or an empty cart. A wine whose add failed no longer counts in the
+  subtotal or the number of items.
+
+"The cart drawer" below has the details.
+
 **What a site's developer does for 0.22.0.** Do it before the winery switches custom prices
 on.
 
@@ -21,7 +37,7 @@ on.
   island and `CartRuntime` get says that the site shows customers their own prices.
   Without it the wine page and the list cards wait for nothing, ask for nothing more and
   show the prices they show now, whatever the winery has switched on and also when the
-  sign-in can't be read. The changes under "The cart drawer" below come to every site. Set
+  sign-in can't be read. Set
   it last, after the changes below: from then on every price waits for the page's one session
   read.
 
