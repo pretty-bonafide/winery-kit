@@ -3,7 +3,7 @@ import { appendUtmToUrl } from '../utm/core.js';
 import { readStoredAcquisition } from '../utm/storage.js';
 import {
   noteCartAdapterInUse,
-  noteCartClosing,
+  noteCartLock,
   refuseCartAfterSignOut,
   signedOutCartAction,
   signedOutCartError,
@@ -125,6 +125,8 @@ let adapterVersion = 0;
 // outbox and refuses to continue while any visible line failed to persist.
 let seeded = false;
 let checkoutWrites = 0;
+let signOutsPressed = 0;
+let signOutsAnswered = 0;
 const serverLineIds = new Map<string, string>();
 const optimisticInputs = new Map<string, CartAddInput>();
 // --- Gift-card and configured-bundle adds -------------------------------------
@@ -170,8 +172,18 @@ let inFlightQuoteGeneration: number | null = null;
 
 const listeners = new Set<CartStoreListener>();
 
+// One that throws is reported to the page's error handling and stops neither the
+// others nor the caller, as in the session store.
 function emit() {
-  for (const listener of listeners) listener();
+  for (const listener of listeners) {
+    try {
+      listener();
+    } catch (error) {
+      queueMicrotask(() => {
+        throw error;
+      });
+    }
+  }
 }
 
 function buildLineSync(): Record<string, CartLineSyncState> {
@@ -873,14 +885,19 @@ export const cartStore = {
     if (!takesChanges()) throw cartNotReadyError();
     beginCheckout();
     let asked: readonly CartLine[] = [];
+    // Sign out ends a checkout under way: it is not sent, or not gone to.
+    const pressedBefore = signOutsPressed;
+    const refuseAfterPress = () => {
+      refuseCartAfterSignOut();
+      if (signOutsPressed !== pressedBefore) throw cartNotReadyError();
+    };
     try {
       await waitForWritableCart();
-      refuseCartAfterSignOut();
+      refuseAfterPress();
       asked = currentCart().lines;
       const acquisition = readStoredAcquisition();
       const { url } = await adapter.createCheckout(checkoutInputOf(acquisition));
-      // A checkout answered after this page signed out is not gone to.
-      refuseCartAfterSignOut();
+      refuseAfterPress();
       window.location.href = appendUtmToUrl(url, acquisition.utm);
     } catch (error) {
       if (hasPageSignedOut()) throw error;
@@ -910,12 +927,16 @@ export const cartStore = {
   },
 };
 
-noteCartClosing(() => {
-  setState({ isSigningOut: true });
-  return {
-    saved: isOutboxIdle() ? undefined : finishChanges(),
-    reopen: () => setState({ isSigningOut: false }),
-  };
+noteCartLock({
+  close() {
+    signOutsPressed += 1;
+    setState({ isSigningOut: true });
+    return isOutboxIdle() ? undefined : finishChanges();
+  },
+  reopen() {
+    signOutsAnswered += 1;
+    setState({ isSigningOut: signOutsPressed > signOutsAnswered });
+  },
 });
 
 // A page that has signed out holds nothing of that customer's cart. (A cart the

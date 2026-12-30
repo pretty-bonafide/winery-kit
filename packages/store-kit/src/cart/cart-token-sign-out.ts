@@ -40,24 +40,25 @@ let storageInUse: CartTokenStorage | undefined;
 /** How long a sign-out waits for the cart changes under way. */
 const CART_CHANGES_DEADLINE_MS = 3000;
 
-interface ClosedCart {
-  /** Settles once nothing is under way; undefined when nothing is. */
-  saved?: Promise<unknown>;
+interface CartLock {
+  /** Takes no new change from now on, and writes what waits. The promise settles
+   * once nothing is under way; undefined when nothing is. */
+  close: () => Promise<unknown> | undefined;
   reopen: () => void;
 }
-let closeCart = (): ClosedCart => ({ reopen: () => {} });
+let cartLock: CartLock = { close: () => undefined, reopen: () => {} };
 
-/** The cart store's: takes no new change until `reopen`, and writes what waits. */
-export function noteCartClosing(close: typeof closeCart): void {
-  closeCart = close;
+/** The cart store's. */
+export function noteCartLock(lock: CartLock): void {
+  cartLock = lock;
 }
 
 /** Runs `signOut`, which reads the cart token first of all, with the cart
  * closed, once the changes under way are through or their time is up. */
 export async function signOutWithCartClosed<T>(signOut: () => Promise<T>): Promise<T> {
-  const { saved, reopen } = closeCart();
   let deadline: ReturnType<typeof setTimeout> | undefined;
   try {
+    const saved = cartLock.close();
     if (saved) {
       const timeUp = new Promise((resolve) => {
         deadline = setTimeout(resolve, CART_CHANGES_DEADLINE_MS);
@@ -67,7 +68,7 @@ export async function signOutWithCartClosed<T>(signOut: () => Promise<T>): Promi
     return await signOut();
   } finally {
     clearTimeout(deadline);
-    reopen();
+    cartLock.reopen();
   }
 }
 

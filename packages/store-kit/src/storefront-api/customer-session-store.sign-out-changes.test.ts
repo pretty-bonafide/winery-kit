@@ -9,6 +9,7 @@ const CART = 'wine_turbo_public_cart_token';
 const CREATE = 'POST /carts';
 const ADD = 'POST /carts/current/items';
 const LOGOUT = 'POST /auth/logout';
+const CHECKOUT = 'POST /checkout/session';
 
 class Store {
   isSignedIn = true;
@@ -57,6 +58,8 @@ class Store {
       return Response.json({ status: 'anonymous', cart: 'moved' });
     }
     if (!cart) return Response.json({ error: 'not_found' }, { status: 404 });
+    if (key === CHECKOUT)
+      return Response.json({ checkoutUrl: 'https://store.example.com/pay', sessionId: 's' });
     if (key === ADD) {
       const id = body.productVariationId;
       cart.set(id, (cart.get(id) ?? 0) + body.quantity);
@@ -119,7 +122,7 @@ async function openWindow() {
         line.quantity,
       ]),
     );
-  return { cartStore, add, press, shown, reload };
+  return { cartStore, createCustomerSessionStore, add, press, shown, reload };
 }
 
 beforeEach(() => {
@@ -254,6 +257,61 @@ describe('a Sign out that fails', () => {
     expect(page.shown()).toEqual({ syrah: 1, merlot: 1 });
     expect(store.bottles('cart-1')).toEqual({ syrah: 1, merlot: 1 });
     expect(page.reload).not.toHaveBeenCalled();
+  });
+});
+
+describe('the closed cart', () => {
+  it('opens again although a listener of the site throws', async () => {
+    store.logoutFails = true;
+    const page = await openWindow();
+    const thrown = vi.spyOn(globalThis, 'queueMicrotask').mockImplementation(() => {});
+    page.cartStore.subscribe(() => {
+      throw new Error('the site’s drawer');
+    });
+    const sign = page.press();
+    await pass(100);
+
+    expect([sign.end, store.calls]).toEqual(['failed', [LOGOUT]]);
+    expect(page.cartStore.getSnapshot().isSigningOut).toBe(false);
+    expect(thrown).toHaveBeenCalled();
+  });
+
+  it.each([
+    ['still waiting for a change', 0, false],
+    ['already sent', 1500, true],
+  ])('ends a checkout that is %s: the page stays', async (_when, ms, isSent) => {
+    store.logoutFails = true;
+    const page = await openWindow();
+    void page.add('syrah');
+    await pass(1000);
+    const leave = vi.spyOn(window.location, 'href', 'set').mockImplementation(() => {});
+    store.slow = { [ADD]: 1000, [CHECKOUT]: 2000, [LOGOUT]: 500 };
+    void page.add('merlot');
+    const checkout = page.cartStore.checkout().catch((error) => error.code);
+    await pass(ms);
+    page.press();
+    await pass(5000);
+
+    expect(await checkout).toBe('cart_unavailable');
+    expect(store.calls.includes(CHECKOUT)).toBe(isSent);
+    expect(leave).not.toHaveBeenCalled();
+    expect(page.cartStore.getSnapshot()).toMatchObject({ isMutating: false, isSigningOut: false });
+  });
+
+  it('opens when the last of two sign-outs is through', async () => {
+    store.logoutFails = true;
+    store.slow = { [LOGOUT]: 1000 };
+    const page = await openWindow();
+    const other = page.createCustomerSessionStore();
+    other.configure({
+      storefrontApi: STORE,
+      fetcher: async () => Response.json({}, { status: 503 }),
+    });
+    page.press();
+    await expect(other.signOut()).rejects.toThrow();
+    expect(page.cartStore.getSnapshot().isSigningOut).toBe(true);
+    await pass(1100);
+    expect(page.cartStore.getSnapshot().isSigningOut).toBe(false);
   });
 });
 
