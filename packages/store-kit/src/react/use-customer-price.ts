@@ -5,7 +5,7 @@ import type { StorefrontApiConfig } from '../storefront-api/config.js';
 import type { BasePrice } from '../storefront-api/customer-context.js';
 import { customerPriceStore, type PriceKey } from '../storefront-api/customer-price-store.js';
 import { CUSTOMER_SESSION_DEADLINE_MS } from '../storefront-api/customer-session-store.js';
-import { priceReadOf, showsCustomerPrices, usePriceSession } from './price-read.js';
+import { priceReadOf, usePriceSession } from './price-read.js';
 
 export interface UseCustomerPriceOptions {
   /** The same value the cart uses. Without it, or on a page without
@@ -38,7 +38,7 @@ export interface CustomerPriceResult {
  */
 export function useCustomerPrice(options: UseCustomerPriceOptions): CustomerPriceResult {
   const { storefrontApi, variationIds } = options;
-  const session = usePriceSession(storefrontApi);
+  const { shows, session } = usePriceSession(storefrontApi);
   const { prices } = useSyncExternalStore(
     customerPriceStore.subscribe,
     customerPriceStore.getSnapshot,
@@ -56,14 +56,14 @@ export function useCustomerPrice(options: UseCustomerPriceOptions): CustomerPric
   const held = keys.map((key) => prices.get(key));
   const isRead = held.every((price) => typeof price === 'object');
   const read = priceReadOf(
-    storefrontApi,
+    shows,
     session,
     isRead ? (held as BasePrice[]) : null,
     held.includes('failed'),
   );
   const shown = storefrontApi && read && cardPrice(variationIds ?? [], read);
 
-  const isFollowing = storefrontApi !== undefined && showsCustomerPrices(storefrontApi, session);
+  const isFollowing = storefrontApi !== undefined && shows;
   useEffect(
     () => (isFollowing ? customerPriceStore.addCard(keys) : undefined),
     [isFollowing, keys],
@@ -118,14 +118,14 @@ export interface FailedPricesResult {
 
 /** For one message above a list, in place of one on each card. */
 export function useFailedPrices(storefrontApi?: StorefrontApiConfig): FailedPricesResult {
-  const session = usePriceSession(storefrontApi);
+  const { shows, session } = usePriceSession(storefrontApi);
   const someFailed = useSyncExternalStore(
     customerPriceStore.subscribe,
     () => customerPriceStore.getSnapshot().someFailed,
     () => false,
   );
   return {
-    somePricesFailed: priceReadOf(storefrontApi, session, null, someFailed) === 'failed',
+    somePricesFailed: priceReadOf(shows, session, null, someFailed) === 'failed',
     retry: customerPriceStore.retry,
   };
 }

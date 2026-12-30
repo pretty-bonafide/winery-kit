@@ -41,8 +41,9 @@ drawer:
 on.
 
 - **may, the setting:** `showCustomerPrices: true` in the one `storefrontApi` value that all
-  islands share says that the site shows customers their own prices. One panel, card or
-  `useCustomerSession()` that has it turns it on for the whole page.
+  islands share says that the site shows customers their own prices. The first panel, card
+  or `useCustomerSession()` that starts the page's session read settles it for the whole
+  page, on or off. An island that says otherwise follows, and the console warns.
   Without it the wine page and the list cards wait for nothing, ask for nothing more and
   show the prices they show now, whatever the winery has switched on and also when the
   sign-in can't be read. Set it last, after the changes below: from then on every price
