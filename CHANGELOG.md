@@ -11,8 +11,40 @@ breaks), **notice** (it behaves differently with no code change) and **may**
 
 ## Unreleased
 
-A customer with a price of their own sees that price in the cart drawer (WINE-8684,
-first part).
+A customer with a price of their own sees that price in the cart drawer and on the wine
+page (WINE-8684, first two parts).
+
+The wine page:
+
+- **must**, for a site whose built page already contains a price: take it out before the
+  winery switches custom prices on. It shows before any script runs.
+- **notice:** a purchase panel on the store's sign-in names no amount until the page's one
+  session read has answered, so the built page has none either. When that read fails, every
+  visitor reads "The price didn't load." with Try again. Before, the panel showed retail.
+- **notice:** where the winery has custom prices switched on (`customPricesEnabled` in the
+  store's session answer), a signed-in customer never sees retail first: the price waits for
+  their own, six seconds at most with the session read, and then says that it didn't load.
+  The wine can be added all the same. For every other signed-in customer nothing changes.
+- **notice:** an own price reads "YOUR PRICE $40" with "Retail price $48" beside it, and a
+  promotion on it has its own line: "Harvest sale: $8 off. You pay $32." Nothing is crossed
+  out. `PurchasePanel` and `PurchasePanel.Summary` do this without a change.
+- **notice:** on those pages the customer's prices, the drawer's too, are hidden when the
+  page is left or its tab is hidden, and come back once one session read says that the same
+  customer is signed in. For another customer, or none, the page reloads, and also
+  when the winery has turned the switch on or off meanwhile.
+- **notice:** prices answered as to a visitor (`signedIn: false`), while the page shows a
+  customer, are not shown as theirs: they didn't load, and the session is read again.
+- **must**, for a panel that arranges `PriceLabel`, `Price` and `RetailPrice` itself: add
+  `PurchasePanel.RetailBeside` and `PurchasePanel.PromotionLine`, or retail and the
+  promotion are missing. Nothing is wrong without them.
+- **must**, for a panel that prints `view.summary.price` itself: it is empty while the price
+  loads or didn't. Read `view.summary.shown` (`loading`, `failed`, `retail` or `own`) and
+  offer `retryPrice()`. `summary.retailNote` and `summary.promotionNote` are the two texts.
+- **may:** style the new lines with the classes `retailBeside`, `promotionLine`,
+  `priceFailed` and `priceRetry`. Without them the first two take `priceUnit` and
+  `savingsNote`.
+
+The cart drawer:
 
 - **notice:** a purchase panel on the store's sign-in hands the cart the price it read for
   this customer, before promotions. Before, it handed over retail, and the drawer said $48

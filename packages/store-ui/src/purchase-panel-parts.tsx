@@ -4,12 +4,13 @@
 // placement, element type (`as`), and styling (`className`) — never the
 // wiring: every string a part renders was pre-formatted by the kit's view
 // model, so pricing and entitlement policy cannot be re-derived in brand code.
-import type { AnchorHTMLAttributes, ElementType, ReactNode } from 'react';
+import type { AnchorHTMLAttributes, CSSProperties, ElementType, ReactNode } from 'react';
 import type {
   PurchaseFormatView,
   PurchaseOptionValueView,
   PurchaseOptionView,
 } from '@bonafide/store-kit/pdp';
+import { PRICE_FAILED_NOTE, PRICE_RETRY_LABEL } from '@bonafide/store-kit/pdp';
 import { usePurchasePanelContext } from './purchase-panel-context.js';
 
 interface TextPartProps {
@@ -18,11 +19,77 @@ interface TextPartProps {
   as?: ElementType;
 }
 
-/** The customer's price for the selected variation (member price when the
- * pricing preview applied a promotion, retail otherwise). */
-export function Price({ className, as: Tag = 'span' }: TextPartProps) {
-  const { view } = usePurchasePanelContext();
+/** The customer's price for the selected variation (their own, a member price
+ * when the pricing preview applied a promotion, retail otherwise). While it loads
+ * the line is empty and keeps its height; when it didn't load, this part says so
+ * with a Try again button, without `className`. */
+export function Price({
+  className,
+  as: Tag = 'span',
+  failedClassName,
+  retryClassName,
+}: TextPartProps & { failedClassName?: string; retryClassName?: string }) {
+  const { view, retryPrice } = usePurchasePanelContext();
+  const kind = view.summary.shown?.kind;
+  if (kind === 'failed') {
+    return (
+      <Tag className={failedClassName} role="status">
+        {PRICE_FAILED_NOTE}{' '}
+        <button
+          type="button"
+          className={retryClassName}
+          style={retryClassName === undefined ? RETRY_STYLE : undefined}
+          onClick={retryPrice}
+        >
+          {PRICE_RETRY_LABEL}
+        </button>
+      </Tag>
+    );
+  }
+  if (kind === 'loading') {
+    return (
+      <Tag className={className}>
+        <span style={UNSEEN_STYLE}>Loading price</span>&nbsp;
+      </Tag>
+    );
+  }
   return <Tag className={className}>{view.summary.price}</Tag>;
+}
+
+// The package ships no stylesheet: a site that styles neither still gets a line
+// of text with a link, and an empty line for the eye.
+const RETRY_STYLE: CSSProperties = {
+  font: 'inherit',
+  color: 'inherit',
+  background: 'none',
+  border: 0,
+  padding: 0,
+  textDecoration: 'underline',
+  cursor: 'pointer',
+};
+const UNSEEN_STYLE: CSSProperties = {
+  position: 'absolute',
+  width: 1,
+  height: 1,
+  overflow: 'hidden',
+  clipPath: 'inset(50%)',
+  whiteSpace: 'nowrap',
+};
+
+/** "Retail price $48" beside a customer's own price. Not crossed out: never give
+ * it the struck style of `RetailPrice`. */
+export function RetailBeside({ className, as: Tag = 'span' }: TextPartProps) {
+  const { view } = usePurchasePanelContext();
+  if (!view.summary.retailNote) return null;
+  return <Tag className={className}>{view.summary.retailNote}</Tag>;
+}
+
+/** What a promotion takes off a customer's own price: "Harvest sale: $8 off. You
+ * pay $32." */
+export function PromotionLine({ className, as: Tag = 'p' }: TextPartProps) {
+  const { view } = usePurchasePanelContext();
+  if (!view.summary.promotionNote) return null;
+  return <Tag className={className}>{view.summary.promotionNote}</Tag>;
 }
 
 /** Struck-through retail price — present only when a promotion discounted
@@ -47,7 +114,8 @@ export function PriceCaption({ className, as: Tag = 'p' }: TextPartProps) {
   return <Tag className={className}>{view.summary.caption}</Tag>;
 }
 
-/** "YOUR PRICE" eyebrow — renders only when member pricing applied. */
+/** "YOUR PRICE" eyebrow — renders only for a price of the customer's own, or
+ * when member pricing applied. */
 export function PriceLabel({
   className,
   as: Tag = 'span',
@@ -497,6 +565,13 @@ export interface SummaryClasses {
   unit?: string;
   retailPrice?: string;
   savingsNote?: string;
+  /** "Retail price $48" beside a customer's own price. Never struck. */
+  retailBeside?: string;
+  /** "Harvest sale: $8 off. You pay $32." under a customer's own price. */
+  promotionLine?: string;
+  /** "The price didn't load." and its Try again button. */
+  priceFailed?: string;
+  priceRetry?: string;
 }
 
 /** The four price-summary layouts (simple / unit / member-inline /
@@ -512,10 +587,16 @@ export function Summary({ classes: c = {} }: { classes?: SummaryClasses }) {
       {layout === 'member-stacked' && caption && <p className={c.caption}>{caption}</p>}
       <div className={c.row}>
         {isMember && <PriceLabel className={c.label} />}
-        <Price className={c.price} />
+        <Price
+          className={c.price}
+          failedClassName={c.priceFailed}
+          retryClassName={c.priceRetry}
+        />
         <PriceUnit className={c.unit} />
         {isMember && <RetailPrice className={c.retailPrice} />}
+        <RetailBeside className={c.retailBeside} />
       </div>
+      <PromotionLine className={c.promotionLine} />
       {layout === 'simple' && caption && <p className={c.caption}>{caption}</p>}
       {savingsNote && <p className={c.savingsNote}>{savingsNote}</p>}
     </div>

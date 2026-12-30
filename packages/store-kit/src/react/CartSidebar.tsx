@@ -800,7 +800,7 @@ export function CartSidebarView({
                   <CheckIcon />
                   <span>{promo.title}</span>
                 </span>
-                {promo.savings ? (
+                {promo.savings && !isSubtotalUnknown ? (
                   <span className="pgc-total-promo-amt">−{formatUsdCents(promo.savings)}</span>
                 ) : null}
               </div>

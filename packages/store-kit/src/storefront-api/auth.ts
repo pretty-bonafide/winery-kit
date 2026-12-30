@@ -12,6 +12,8 @@ export interface AuthenticatedCustomerSession {
     firstName?: string;
     email?: string;
   };
+  /** The winery has custom prices switched on. Says nothing about this customer. */
+  customPricesEnabled?: true;
 }
 
 export type CustomerSessionView = AnonymousCustomerSession | AuthenticatedCustomerSession;
@@ -194,6 +196,7 @@ function parseCustomerSessionView(value: unknown): CustomerSessionView {
         ...(firstName ? { firstName } : {}),
         ...(email ? { email } : {}),
       },
+      ...(record.customPricesEnabled === true ? { customPricesEnabled: true } : {}),
     };
   }
 

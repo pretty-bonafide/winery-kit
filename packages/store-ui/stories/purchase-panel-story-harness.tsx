@@ -58,7 +58,8 @@ function installStoryFetch() {
 
     const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
     const body = typeof init?.body === 'string' ? JSON.parse(init.body) : null;
-    await delay(entry.latencyMs, init?.signal ?? undefined);
+    const waits = entry.scenario.priceRead === 'waits' && rest.includes('purchase-context');
+    await delay(waits ? 3_600_000 : entry.latencyMs, init?.signal ?? undefined);
     const answer = respond(entry.scenario, { method, path: `/${rest.join('/')}`, body });
     return jsonResponse(answer.body, answer.status);
   }) as typeof fetch;
@@ -189,6 +190,10 @@ function ComposedPanel({ scenario, storefrontApi, withAlternative }: PanelProps)
     unit: c.priceUnit,
     retailPrice: c.retailPrice,
     savingsNote: c.savingsNote,
+    retailBeside: c.retailBeside,
+    promotionLine: c.promotionLine,
+    priceFailed: c.priceFailed,
+    priceRetry: c.priceRetry,
     caption: c.priceCaption,
   };
   const scarcity = (

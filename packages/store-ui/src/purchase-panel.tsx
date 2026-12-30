@@ -23,6 +23,7 @@ import {
   MemberBadge,
   MembersOnlyNote,
   OptionSelector,
+  Price,
   RequestCta,
   ScarcityCap,
   ScarcityNote,
@@ -57,6 +58,14 @@ export interface PurchasePanelClasses {
   priceLabel?: string;
   retailPrice?: string;
   savingsNote?: string;
+  /** A customer's own price: "Retail price $48" beside it (never struck; default
+   * `priceUnit`) and a promotion's line under it (default `savingsNote`). */
+  retailBeside?: string;
+  promotionLine?: string;
+  /** "The price didn't load." and its Try again button (default: a plain
+   * underlined word). */
+  priceFailed?: string;
+  priceRetry?: string;
   memberBadge?: string;
   /** "✓ N bottles in your cart" row. */
   cartNote?: string;
@@ -220,6 +229,10 @@ function PanelBody({
     unit: c.priceUnit,
     retailPrice: c.retailPrice,
     savingsNote: c.savingsNote,
+    retailBeside: c.retailBeside ?? c.priceUnit,
+    promotionLine: c.promotionLine ?? c.savingsNote,
+    priceFailed: c.priceFailed,
+    priceRetry: c.priceRetry,
   };
 
   return (
@@ -308,7 +321,12 @@ function PanelBody({
       {(view.state === 'unavailable' || view.state === 'not-allocated') && (
         <div className={c.band}>
           <div className={c.priceBlock}>
-            <p className={c.unavailablePrice}>{view.summary.price}</p>
+            <Price
+              as="p"
+              className={c.unavailablePrice}
+              failedClassName={c.priceFailed}
+              retryClassName={c.priceRetry}
+            />
             <UnavailableNote className={c.unavailableNote} />
           </div>
           {(alternative || view.waitingListCta) && (

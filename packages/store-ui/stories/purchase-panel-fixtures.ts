@@ -37,6 +37,11 @@ export interface StoryScenario {
   unpriced?: boolean;
   /** The visitor's member price applies (20% off). */
   memberPrice?: boolean;
+  /** The customer has a price of their own: $40 a bottle, where retail is $48
+   * (`withPromotion`: and the harvest sale takes $8 off). Other formats are retail. */
+  ownPrice?: 'plain' | 'withPromotion';
+  /** The store's answer about the price: it never comes, or fails. */
+  priceRead?: 'waits' | 'fails';
   /** Bottles of the selected format already in the cart. */
   inCart?: number;
   /** Root-only options: the composed tier passes them, the pre-assembled
@@ -94,7 +99,8 @@ const MAGNUM: WireVariation = {
 };
 
 function variationsFor(scenario: StoryScenario): WireVariation[] {
-  const all = scenario.formats === 'multi' ? [DEMI, BOTTLE, MAGNUM] : [BOTTLE];
+  const bottle = scenario.ownPrice ? { ...BOTTLE, price: 4800 } : BOTTLE;
+  const all = scenario.formats === 'multi' ? [DEMI, bottle, MAGNUM] : [bottle];
   return scenario.unpriced ? all.map((variation) => ({ ...variation, price: null })) : all;
 }
 
@@ -160,6 +166,22 @@ function availabilityRow(availability: StoryAvailability) {
   }
 }
 
+function ownPriceRow({ id, price }: WireVariation, withPromotion: boolean) {
+  const retailPrice = price ?? 0;
+  const isOwn = id === BOTTLE.id;
+  const basePrice = isOwn ? 4000 : retailPrice;
+  const off = isOwn && withPromotion ? 800 : 0;
+  return {
+    variationId: id,
+    retailPrice,
+    basePrice,
+    basePriceKind: isOwn ? 'custom' : 'retail',
+    customerPrice: basePrice - off,
+    savings: off ? { amount: off, basisPoints: 2000 } : null,
+    appliedPromotions: off ? [{ id: 'promo-harvest', name: 'Harvest sale' }] : [],
+  };
+}
+
 /** POST /purchase-context. An anonymous visitor's read carries no prices or
  * memberships, as the store answers a request without its sign-in cookies. */
 export function purchaseContextBody(scenario: StoryScenario, variationIds: readonly string[]) {
@@ -168,8 +190,9 @@ export function purchaseContextBody(scenario: StoryScenario, variationIds: reado
   );
   const signedIn = scenario.visitor !== 'anonymous';
   return {
-    pricing:
-      signedIn && scenario.memberPrice
+    pricing: scenario.ownPrice
+      ? variations.map((variation) => ownPriceRow(variation, scenario.ownPrice === 'withPromotion'))
+      : signedIn && scenario.memberPrice
         ? variations
             .filter((variation) => variation.price != null)
             .map((variation) => {
@@ -199,7 +222,11 @@ export function purchaseContextBody(scenario: StoryScenario, variationIds: reado
 export function sessionBody(scenario: StoryScenario) {
   return scenario.visitor === 'anonymous'
     ? { status: 'anonymous' }
-    : { status: 'authenticated', customer: { id: 'customer-1', firstName: 'Alex' } };
+    : {
+        status: 'authenticated',
+        customer: { id: 'customer-1', firstName: 'Alex' },
+        customPricesEnabled: scenario.ownPrice !== undefined,
+      };
 }
 
 export interface StoryRequest {
@@ -228,6 +255,7 @@ export function respond(scenario: StoryScenario, request: StoryRequest): StoryRe
     return { status: 200, body: sessionBody(scenario) };
   }
   if (request.method === 'POST' && resource === 'purchase-context') {
+    if (scenario.priceRead === 'fails') return { status: 503, body: { error: 'unavailable' } };
     const variationIds = (request.body as { variationIds?: string[] } | null)?.variationIds ?? [];
     return { status: 200, body: purchaseContextBody(scenario, variationIds) };
   }

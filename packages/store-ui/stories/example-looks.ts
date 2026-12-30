@@ -18,6 +18,10 @@ export const exampleClasses: PurchasePanelClasses = {
   priceLabel: 'sx-eyebrow',
   retailPrice: 'sx-struck',
   savingsNote: 'sx-note',
+  retailBeside: 'sx-muted',
+  promotionLine: 'sx-promotion',
+  priceFailed: 'sx-note',
+  priceRetry: 'sx-retry',
   memberBadge: 'sx-eyebrow sx-accent',
   cartNote: 'sx-note sx-cart-note',
   cartNoteIcon: 'sx-icon',
@@ -78,6 +82,8 @@ export const EXAMPLE_STYLES = `
 .sx-accent { color: var(--sx-accent); }
 .sx-eyebrow { font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; margin: 0; }
 .sx-note { font-size: 14px; color: var(--sx-muted); margin: 0; }
+.sx-promotion { font-size: 14px; color: var(--sx-accent); margin: 0; }
+.sx-retry { font: inherit; color: var(--sx-ink); background: none; border: 0; padding: 0; text-decoration: underline; cursor: pointer; }
 .sx-cart-note { display: flex; gap: 6px; align-items: center; color: var(--sx-ink); }
 .sx-icon { color: var(--sx-accent); }
 .sx-controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
