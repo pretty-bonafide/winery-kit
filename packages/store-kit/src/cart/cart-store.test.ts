@@ -771,12 +771,13 @@ describe('cartStore — local-first', () => {
       "This change wasn't saved. Try again.",
     ],
     [
-      'a refusal with its reason',
-      new CartRequestError({
-        ...status(400),
-        message: 'Only two left.',
-        refusal: { reason: 'insufficient_stock', available: 2 },
-      }),
+      'a message the kit made up',
+      new CartRequestError({ ...status(400), message: 'Status 400.', isTechnical: true }),
+      "This change wasn't saved. Try again.",
+    ],
+    [
+      'the text of an adapter of the site',
+      new CartRequestError({ ...status(422), message: 'Only two left.' }),
       'Only two left.',
     ],
   ])('says why a change failed: %s', async (_what, error, message) => {

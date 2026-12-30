@@ -9,7 +9,8 @@ import { priceReadOf } from './price-read.js';
 import { useCustomerSession } from './use-customer-session.js';
 
 export interface UseCustomerPriceOptions {
-  /** The same value the cart uses. Without it the card shows the site's own price. */
+  /** The same value the cart uses. Without it, or without its
+   * `showCustomerPrices`, the card shows the site's own price. */
   storefrontApi?: StorefrontApiConfig;
   /** The ids of every size the card stands for. `undefined` while the card
    * doesn't know them (its product is still being read, or that read failed):
@@ -31,10 +32,10 @@ export interface CustomerPriceResult {
 }
 
 /**
- * The price on a list card: the customer's own where the winery has custom
- * prices, by the wine page's rules. Until the page's one session read has
- * answered no card shows an amount; then a visitor sees the site's own price
- * and nothing is asked. `CustomerPrice` (store-ui) draws the result.
+ * The price on a list card, on a site with `showCustomerPrices`: the customer's
+ * own where the winery has custom prices, by the wine page's rules. Until the
+ * page's one session read has answered no card shows an amount; then a visitor
+ * sees the site's own price and nothing is asked. `CustomerPrice` (store-ui) draws the result.
  */
 export function useCustomerPrice(options: UseCustomerPriceOptions): CustomerPriceResult {
   const { storefrontApi, variationIds } = options;
@@ -55,8 +56,13 @@ export function useCustomerPrice(options: UseCustomerPriceOptions): CustomerPric
 
   const held = keys.map((key) => prices.get(key));
   const isRead = held.every((price) => typeof price === 'object');
-  const read = priceReadOf(session, isRead ? (held as BasePrice[]) : null, held.includes('failed'));
-  const shown = storefrontApi && read && cardPrice(variationIds ?? [], read);
+  const read = priceReadOf(
+    storefrontApi,
+    session,
+    isRead ? (held as BasePrice[]) : null,
+    held.includes('failed'),
+  );
+  const shown = read && cardPrice(variationIds ?? [], read);
 
   useEffect(() => customerPriceStore.addCard(keys), [keys]);
 
@@ -86,7 +92,7 @@ export function useCustomerPrice(options: UseCustomerPriceOptions): CustomerPric
   }, [isWaiting]);
 
   return {
-    shown: shown || undefined,
+    shown,
     retry: customerPriceStore.retry,
     priceAdd(input) {
       if (!shown || input.kind === 'gift-card' || input.kind === 'configured-bundle') return input;
@@ -116,7 +122,7 @@ export function useFailedPrices(storefrontApi?: StorefrontApiConfig): FailedPric
     () => false,
   );
   return {
-    somePricesFailed: priceReadOf(session, null, someFailed) === 'failed',
+    somePricesFailed: priceReadOf(storefrontApi, session, null, someFailed) === 'failed',
     retry: customerPriceStore.retry,
   };
 }

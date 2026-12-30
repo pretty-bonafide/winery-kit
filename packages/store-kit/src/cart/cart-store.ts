@@ -384,17 +384,21 @@ function endCheckout() {
   setState({ isMutating: checkoutWrites > 0 });
 }
 
+/** What the shopper reads of a failed change: the text the store wrote for them,
+ * or, for a server failure, no answer, or one without a text, the kit's sentence. */
+function failedChange(error: unknown): CartErrorPayload {
+  const payload = toCartErrorPayload(error);
+  const isStoreText =
+    error instanceof CartRequestError && !error.isTechnical && (error.status ?? 0) < 500;
+  return isStoreText ? payload : { ...payload, message: CHANGE_NOT_SAVED };
+}
+
 function markLineFailed(
   lineId: string,
   error: unknown,
   holdsCheckout: LineFailure['holdsCheckout'] = 'until-read',
 ) {
-  const payload = toCartErrorPayload(error);
-  // A refusal's message is the store's, for the shopper. No answer, or one that
-  // gives no reason, has only a technical one.
-  const isUnexplained =
-    !(error instanceof CartRequestError) || (error.status !== undefined && !error.refusal);
-  if (isUnexplained) payload.message = CHANGE_NOT_SAVED;
+  const payload = failedChange(error);
   failedLines.set(lineId, { error: payload, holdsCheckout });
   setState({ error: payload });
 }
@@ -508,6 +512,7 @@ function rollBackRefusedAdd(localId: string, error: unknown) {
   if (!waiting || waiting.length === 0) return false;
   const quantityBefore = waiting[0]?.quantityBefore ?? 0;
   const cart = currentCart();
+  const payload = failedChange(error);
   bumpCartGeneration();
   if (quantityBefore <= 0) {
     optimisticInputs.delete(localId);
@@ -515,16 +520,16 @@ function rollBackRefusedAdd(localId: string, error: unknown) {
     failedLines.delete(localId);
     setState({
       cart: editedCart(applyRemoveItem(cart, localId)),
-      error: toCartErrorPayload(error),
+      error: payload,
     });
   } else {
     failedLines.delete(localId);
     setState({
       cart: editedCart(applyUpdateItem(cart, localId, quantityBefore)),
-      error: toCartErrorPayload(error),
+      error: payload,
     });
   }
-  rejectPendingAdds(localId, error);
+  rejectPendingAdds(localId, new CartRequestError(payload));
   return true;
 }
 

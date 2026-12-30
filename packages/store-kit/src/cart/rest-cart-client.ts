@@ -12,6 +12,7 @@ async function parseCartResponse(response: Response): Promise<CartSnapshot> {
       code: response.status === 401 ? 'authentication_required' : 'cart_request_failed',
       message: `Cart request failed with status ${response.status}`,
       status: response.status,
+      isTechnical: true,
     });
   }
 
@@ -88,6 +89,7 @@ export async function createCheckout(input?: CreateCheckoutInput) {
       code: 'checkout_unavailable',
       message: `Checkout request failed with status ${response.status}`,
       status: response.status,
+      isTechnical: true,
     });
   }
 

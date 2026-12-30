@@ -483,8 +483,9 @@ nowhere else: a page on a preview host on another domain, a `*.workers.dev` fall
   restored from the back-forward cache that shows a customer reads the session again, and
   reloads when that customer is no longer the one signed in. A tab left open while the
   customer signs out on the store's own pages is not told.
-- **The customer's own prices** (`customPricesEnabled: true` in the session answer, which is
-  the winery's switch; without it none of this applies). The page hides them, in the
+- **The customer's own prices** (`showCustomerPrices: true` in the site's `storefrontApi`, and
+  `customPricesEnabled: true` in the session answer, which is the winery's switch; without
+  either none of this applies, and without the first no price waits for the session). The page hides them, in the
   purchase panel, the list cards and the kit's drawer, the moment it is left or its tab is hidden, so the
   browser keeps a page without them. When it comes back, one session read decides within
   6 s: the same customer, and they return; another or none, or a
