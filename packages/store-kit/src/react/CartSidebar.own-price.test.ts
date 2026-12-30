@@ -749,6 +749,13 @@ describe('a change', () => {
   for (const [what, status, body, words] of [
     ['400 without a text', 400, {}, NOT_SAVED],
     ['400 with a reason but no text', 400, { data: { reason: 'out_of_stock' } }, NOT_SAVED],
+    ['400 with only spaces', 400, { message: ' \n ' }, NOT_SAVED],
+    [
+      '400 with spaces before a text',
+      400,
+      { error: { message: ' ' }, message: 'Two left.' },
+      'Two left.',
+    ],
     ['409 with only a code', 409, { error: 'cart_locked' }, NOT_SAVED],
     ['422 with a text', 422, { message: 'Only two left.' }, 'Only two left.'],
     ['400 with a text', 400, { error: { message: 'Only two left.' } }, 'Only two left.'],

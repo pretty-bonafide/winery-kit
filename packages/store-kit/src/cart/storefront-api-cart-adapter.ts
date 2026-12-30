@@ -696,12 +696,13 @@ function mapErrorCode(
   return fallbackCode;
 }
 
-/** The text the store wrote for the shopper. */
+/** The text the store wrote for the shopper. One of only spaces is none. */
 function getErrorMessage(value: unknown): string | null {
   const record = asRecord(value);
   const error = asRecord(record?.error);
 
-  return getString(error, 'message') ?? getString(record, 'message') ?? null;
+  const texts = [getString(error, 'message'), getString(record, 'message')];
+  return texts.find((text) => text?.trim()) ?? null;
 }
 
 function getErrorReason(value: unknown): string | null {

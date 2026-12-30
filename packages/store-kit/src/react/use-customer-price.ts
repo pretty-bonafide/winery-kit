@@ -5,11 +5,10 @@ import type { StorefrontApiConfig } from '../storefront-api/config.js';
 import type { BasePrice } from '../storefront-api/customer-context.js';
 import { customerPriceStore, type PriceKey } from '../storefront-api/customer-price-store.js';
 import { CUSTOMER_SESSION_DEADLINE_MS } from '../storefront-api/customer-session-store.js';
-import { priceReadOf } from './price-read.js';
-import { useCustomerSession } from './use-customer-session.js';
+import { priceReadOf, showsCustomerPrices, usePriceSession } from './price-read.js';
 
 export interface UseCustomerPriceOptions {
-  /** The same value the cart uses. Without it, or without its
+  /** The same value the cart uses. Without it, or on a page without
    * `showCustomerPrices`, the card shows the site's own price. */
   storefrontApi?: StorefrontApiConfig;
   /** The ids of every size the card stands for. `undefined` while the card
@@ -39,7 +38,7 @@ export interface CustomerPriceResult {
  */
 export function useCustomerPrice(options: UseCustomerPriceOptions): CustomerPriceResult {
   const { storefrontApi, variationIds } = options;
-  const session = useCustomerSession(storefrontApi);
+  const session = usePriceSession(storefrontApi);
   const { prices } = useSyncExternalStore(
     customerPriceStore.subscribe,
     customerPriceStore.getSnapshot,
@@ -62,9 +61,13 @@ export function useCustomerPrice(options: UseCustomerPriceOptions): CustomerPric
     isRead ? (held as BasePrice[]) : null,
     held.includes('failed'),
   );
-  const shown = read && cardPrice(variationIds ?? [], read);
+  const shown = storefrontApi && read && cardPrice(variationIds ?? [], read);
 
-  useEffect(() => customerPriceStore.addCard(keys), [keys]);
+  const isFollowing = storefrontApi !== undefined && showsCustomerPrices(storefrontApi, session);
+  useEffect(
+    () => (isFollowing ? customerPriceStore.addCard(keys) : undefined),
+    [isFollowing, keys],
+  );
 
   const isKnown = session.customPrices === 'on';
   const baseUrl = storefrontApi?.baseUrl;
@@ -115,7 +118,7 @@ export interface FailedPricesResult {
 
 /** For one message above a list, in place of one on each card. */
 export function useFailedPrices(storefrontApi?: StorefrontApiConfig): FailedPricesResult {
-  const session = useCustomerSession(storefrontApi);
+  const session = usePriceSession(storefrontApi);
   const someFailed = useSyncExternalStore(
     customerPriceStore.subscribe,
     () => customerPriceStore.getSnapshot().someFailed,
