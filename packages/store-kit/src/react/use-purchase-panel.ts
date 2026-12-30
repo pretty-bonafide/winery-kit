@@ -15,10 +15,11 @@
 // HttpOnly cookies and the panel's requests carry them. A panel given neither
 // `session` nor `customerContextApi` follows that read exactly as it would a
 // site-supplied `session` (a failed read, `unknown`, counts as signed out). It
-// shows no amount before that read has answered. Then a visitor, and a customer
-// of a winery without custom prices, see what they always did; where the winery
-// has them the price waits for this customer's own, and a read that failed says
-// so (`priceReadOf`). One time limit covers the whole wait.
+// shows the public price at once, unless the site shows customers their own prices
+// (`showCustomerPrices`): then no amount before that read has answered. After it a
+// visitor, and a customer of a winery without custom prices, see what they always
+// did; where the winery has them the price waits for this customer's own, and a
+// read that failed says so (`priceReadOf`). One time limit covers the whole wait.
 // A 0.7.x site that passes either prop still holds its own session: the panel
 // then behaves exactly as 0.7.2 did and never reads the store's session.
 //
@@ -49,7 +50,6 @@ import {
   resolveCartProduct,
   resolveVariationForOptionValue,
 } from '../pdp/purchase-panel-state.js';
-import { type PriceRead, shownPrice } from '../pdp/shown-price.js';
 import { answerForCustomer } from '../storefront-api/answer-for-customer.js';
 import { createStorefrontAuthClient } from '../storefront-api/auth.js';
 import type { StorefrontApiConfig } from '../storefront-api/config.js';
@@ -61,14 +61,12 @@ import type {
   VariationPricing,
 } from '../storefront-api/customer-context.js';
 import { createCustomerContextClient } from '../storefront-api/customer-context.js';
-import {
-  type CustomerSessionState,
-  customerSessionStore,
-} from '../storefront-api/customer-session-store.js';
+import { customerSessionStore } from '../storefront-api/customer-session-store.js';
 import { hasPageSignedOut, onPageSignedOut } from '../storefront-api/page-sign-out.js';
 import type { StorefrontProductVariation, StorefrontPurchase } from '../storefront-api/products.js';
 import { fetchStorefrontProductBySlug } from '../storefront-api/products.js';
 import { notePanelHasSiteSession } from './legacy-session-warning.js';
+import { priceReadOf, useShowsCustomerPrices } from './price-read.js';
 import { panelProductView } from './product-view.js';
 import { useCartStore } from './use-cart-store.js';
 import { useCustomerSession } from './use-customer-session.js';
@@ -257,20 +255,6 @@ function readCustomerContext(
     });
 }
 
-/** What a panel on the shared session knows of the price. `undefined`: this
- * visitor has no price of their own to wait for, and sees what they always did. */
-function priceReadOf(
-  { status, customPrices }: CustomerSessionState,
-  pricing: VariationPricing[] | null,
-  hasFailed: boolean,
-): PriceRead | undefined {
-  if (status === 'pending' || customPrices === 'away' || customPrices === 'checking')
-    return 'loading';
-  if (status === 'unknown' || customPrices === 'failed') return 'failed';
-  if (!customPrices) return undefined;
-  return pricing ?? (hasFailed ? 'failed' : 'loading');
-}
-
 // The store's sign-in returning to the current page, or nothing when it cannot
 // be built (it runs during render, so it never throws; the panel then offers
 // no sign-in action, as it would without `signInHref`).
@@ -388,10 +372,12 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
         : undefined;
   // The wait for the customer's own price. A new one starts it again.
   const [priceWait, setPriceWait] = useState({ failed: false });
+  const showsOwnPrices = useShowsCustomerPrices(storefrontApi);
   const priceRead = followsSharedSession
-    ? priceReadOf(sharedSession, pricing, priceWait.failed)
+    ? priceReadOf(showsOwnPrices, sharedSession, pricing, priceWait.failed)
     : undefined;
-  const ownPriceWait = isAuthenticated && sharedSession.customPrices ? priceWait : null;
+  const customPrices = isAuthenticated ? sharedSession.customPrices : undefined;
+  const ownPriceWait = customPrices ? priceWait : null;
   const [productRead, setProductRead] = useState(0);
   const [availability, setAvailability] = useState<VariationAvailability[] | null>(null);
   const [memberships, setMemberships] = useState<CustomerMembership[] | null>(null);
@@ -428,9 +414,7 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
 
   // One time limit from the first moment to the price: the session read, the
   // product and the price together. A late price is not used.
-  const hasOwnPricing = isAuthenticated && pricing !== null;
-  const isWaitingForPrice =
-    priceRead === 'loading' && !hasOwnPricing && sharedSession.customPrices !== 'away';
+  const isWaitingForPrice = priceRead === 'loading' && sharedSession.customPrices !== 'away';
   useEffect(() => {
     if (!isWaitingForPrice) return;
     const deadline = setTimeout(() => {
@@ -525,8 +509,21 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
     if (contextBaseUrl === undefined || contextPublishableKey === undefined) return;
     if (sessionStatus === 'pending') return;
     if (lens === 'allocation' && sessionStatus !== 'authenticated') return;
-    // The wait for the customer's price is over: fail open, as below.
-    if (ownPriceWait?.failed) {
+    // The page went away: what was read is dropped, and what was asked is not
+    // used (the cleanup below), as on the list cards. Somebody else may have
+    // been signed in when it was answered. It is read again once the customer
+    // is known again.
+    if (customPrices === 'away') {
+      setContextRead(null);
+      setAvailability(null);
+      setMemberships(null);
+      setPriceWait((wait) => (wait.failed ? { failed: false } : wait));
+      return;
+    }
+    if (customPrices === 'checking') return;
+    // The wait for the customer's price is over, or it isn't known who is
+    // signed in: fail open, as below.
+    if (ownPriceWait?.failed || customPrices === 'failed') {
       setContextRead({ visitor: sessionStatus, pricing: null });
       setAvailability(null);
       setMemberships(null);
@@ -592,6 +589,7 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
     contextPublishableKey,
     contextVariationIds,
     sessionStatus,
+    customPrices,
     ownPriceWait,
     lens,
   ]);
@@ -732,12 +730,9 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
   const isPermissionPending =
     hasSiteSession && (sessionStatus === 'pending' || (isReadDue && !isContextSettled));
   // The cart line's price is the one the panel shows, and none when it shows
-  // none. A 0.7.x site's cart is an anonymous one (`CartRuntime`), so its lines
-  // start at retail.
+  // none. Elsewhere it starts at retail, as it always has.
   const entry = pricing?.find((each) => each.variationId === selectedVariation?.id);
-  const linePrice =
-    view.summary.shown ??
-    (followsSharedSession && entry ? shownPrice(entry.variationId, [entry]) : entry);
+  const linePrice = view.summary.shown ?? entry;
   const addInput =
     cartProduct && selectedVariation
       ? buildSelectedCartInput(cartProduct, selectedVariation, linePrice, cartSeed.title)

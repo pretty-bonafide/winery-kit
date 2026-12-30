@@ -11,13 +11,94 @@ breaks), **notice** (it behaves differently with no code change) and **may**
 
 ## Unreleased
 
-A customer with a price of their own sees that price in the cart drawer and on the wine
-page (WINE-8684, first two parts).
+A customer with a price of their own sees that price in the cart drawer, on the wine page
+and on the site's list cards (WINE-8684).
+
+**Changes on every site**, with or without the setting below. They are all in the cart
+drawer:
+
+- **notice, more reads:** an add, and opening the drawer, each read the cart once more
+  than before. So does every `cartStore.refresh()` and `pg:cart-refresh`. Before, those
+  read it only until the cart had loaded once.
+- **notice, a change of quantity or a removal that fails:** the line says why, or "This
+  change wasn't saved. Try again.", and the cart is read again. Once that read succeeds
+  the line has the store's quantity and checkout is open; until then checkout is held
+  back. Before, the line kept the shopper's quantity, showed the technical message and
+  held checkout back.
+- **notice, the store's price:** a line takes the store's price after an add or a change.
+  Before, a line added on the page kept the page's price until a reload.
+- **notice, what isn't known:** a price or a cart that didn't load says so, with Try again,
+  and is never $0 or an empty cart. A wine whose add failed no longer counts in the
+  subtotal or the number of items.
+- **must, a drawer of your own:** check `line.priceStatus` before showing
+  `line.unitPrice`, and any total beside it, and offer the cart's `retryRead()`. The
+  same goes for `cart.subtotalFailed` and `cart.subtotal`. `CartSidebar` does all of this
+  for any `mapLine`.
+
+"The cart drawer" below has the details.
+
+**What a site's developer does for 0.22.0.** Do it before the winery switches custom prices
+on.
+
+- **may, the setting:** `showCustomerPrices: true` in the one `storefrontApi` value that all
+  islands share says that the site shows customers their own prices. The first panel, card
+  or `useCustomerSession()` that starts the page's session read settles it for the whole
+  page, on or off. An island that says otherwise follows, and the console warns.
+  Without it the wine page and the list cards wait for nothing, ask for nothing more and
+  show the prices they show now, whatever the winery has switched on and also when the
+  sign-in can't be read. Set it last, after the changes below: from then on every price
+  waits for the page's one session read.
+
+With the setting, this comes by itself for a site on the store's sign-in:
+
+- the wine page, in `PurchasePanel` and `PurchasePanel.Summary`;
+- the drawer, in `CartSidebar`.
+
+What must change, where the site has it:
+
+- **must, own list cards:** they show retail to everyone until they use `useCustomerPrice`
+  for the price, `CustomerPrice` (store-ui) or your own markup to show it, and pass
+  `customerPrice` to `usePurchaseAction` for the add. The README has the card in full.
+- **must, prices in the built pages** (a wine page or a list): take them out of the HTML.
+  They show before any script runs, so a customer would see retail first.
+- **must, a panel that arranges `PriceLabel`, `Price` and `RetailPrice` itself:** add
+  `PurchasePanel.RetailBeside` and `PurchasePanel.PromotionLine`, or retail and the
+  promotion are missing.
+- **must, a panel that prints `view.summary.price` itself:** it is empty while the price
+  loads or didn't. Read `view.summary.shown` (`loading`, `failed`, `retail` or `own`) and
+  offer `retryPrice()`. `summary.retailNote` and `summary.promotionNote` are the two texts.
+
+A site that still holds its own sign-in (`session` or `customerContextApi`) moves to the
+store's sign-in first; its wine page is as it was.
+
+What breaks in TypeScript, with or without the setting:
+
+- **must, a `CustomerContextClient` of your own** (a mock, for one): add
+  `fetchBasePrices(variationIds)`. It may answer null.
+- **must, code that reads `cartSubtotalCents` of a `checkout_started` event**
+  (`CheckoutStartedInput`): it can be missing, while an amount in the cart isn't known.
+
+The rest of this entry says what is different. What it says of the list cards and the wine
+page is for a site with the setting.
+
+The list cards:
+
+- **may:** `useCustomerPrice({ storefrontApi, variationIds })` gives a card what to show, by
+  the wine page's rules. Cards that appear together share a request (`POST /pricing/base`,
+  up to 500 sizes in each); cards that come later, as with Load more, make another, and a
+  page that was left or hidden asks again. Only for a signed-in customer of a winery with
+  custom prices.
+- **may:** `CustomerPrice` shows it: "Your price $40" with "Retail price $48" beside it, or
+  the lowest price with "from". A promotion is not named on a card.
+- **may:** a price that didn't load says so on its card, and one Try again asks for all of
+  them, in requests of up to 500 sizes. For one message above the list instead, use
+  `useFailedPrices` there and `hideFailed` on the cards. Products that didn't load are the
+  site's to read again on that Try again; the README shows it.
+- **notice:** a list page that used no sign-in before now makes the page's one session read,
+  and its cards name no amount until it has answered.
 
 The wine page:
 
-- **must**, for a site whose built page already contains a price: take it out before the
-  winery switches custom prices on. It shows before any script runs.
 - **notice:** a purchase panel on the store's sign-in names no amount until the page's one
   session read has answered, so the built page has none either. When that read fails, every
   visitor reads "The price didn't load." with Try again. Before, the panel showed retail.
@@ -30,16 +111,12 @@ The wine page:
   out. `PurchasePanel` and `PurchasePanel.Summary` do this without a change.
 - **notice:** on those pages the customer's prices, the drawer's too, are hidden when the
   page is left or its tab is hidden, and come back once one session read says that the same
-  customer is signed in. For another customer, or none, the page reloads, and also
-  when the winery has turned the switch on or off meanwhile.
+  customer is signed in and each has been read once more: the wine page's price, the
+  cards', the cart (with its quote while the drawer is open), and what
+  `useCustomerCommerce` and `useVariationCommerce` give. For another customer, or none, the
+  page reloads, and also when the winery has turned the switch on or off meanwhile.
 - **notice:** prices answered as to a visitor (`signedIn: false`), while the page shows a
   customer, are not shown as theirs: they didn't load, and the session is read again.
-- **must**, for a panel that arranges `PriceLabel`, `Price` and `RetailPrice` itself: add
-  `PurchasePanel.RetailBeside` and `PurchasePanel.PromotionLine`, or retail and the
-  promotion are missing. Nothing is wrong without them.
-- **must**, for a panel that prints `view.summary.price` itself: it is empty while the price
-  loads or didn't. Read `view.summary.shown` (`loading`, `failed`, `retail` or `own`) and
-  offer `retryPrice()`. `summary.retailNote` and `summary.promotionNote` are the two texts.
 - **may:** style the new lines with the classes `retailBeside`, `promotionLine`,
   `priceFailed` and `priceRetry`. Without them the first two take `priceUnit` and
   `savingsNote`.
@@ -51,7 +128,8 @@ The cart drawer:
   where the page said $40. When that read fails it hands over no price.
 - **notice:** analytics: `price_cents` on `product_added_to_cart` and
   `cart_subtotal_cents` on `checkout_started` follow the price this customer sees, before
-  promotions. Before, a wine added on the page counted as retail.
+  promotions. Before, a wine added on the page counted as retail. While an amount in the
+  cart isn't known, `checkout_started` leaves `cart_subtotal_cents` out.
 - **notice:** adding a size that is already in the cart gives its line the price the page
   shows. Before, only tickets did.
 - **notice:** the drawer shows the store's cart whole (lines, quantities, prices and the
@@ -69,14 +147,15 @@ The cart drawer:
   the line said "Could not save this change", and changing it could add the wine twice.
   An add counts as stored also when its answer breaks off.
 - **notice:** a change of quantity or a removal that failed shows what the store has, with
-  its message, and checkout is open again. Before, the line kept the refused quantity and
+  its message, and checkout is open again, once the cart was read again. Before, the line kept the refused quantity and
   held checkout back. A failed add and a refused ticket still do.
+- **notice:** a change that failed without a text from the store, or because the store
+  itself failed, says "This change wasn't saved. Try again." Before, the drawer showed the
+  technical message. A text the store writes for the shopper, such as a limit, is shown as
+  before.
 - **notice:** a wine whose add failed stays in the drawer with its message, but counts in
   neither the subtotal nor the number of items. Before, it did.
 - **notice:** a cart or a quote that doesn't answer within 10 seconds didn't load.
-- **must**, for a drawer of your own: check `line.priceStatus` before showing
-  `line.unitPrice`, and offer `cartStore.retryRead()`. `CartSidebar` does this for any
-  `mapLine`. The same goes for `cart.subtotalFailed` and `cart.subtotal`.
 - **may**, for a drawer of your own: leave checkout open for a line whose
   `lineSync[id].canCheckout` is set, and leave a line with `lineSync[id].notAdded` out of
   a total you add up yourself (`cart.subtotal` and `cart.itemCount` already do).

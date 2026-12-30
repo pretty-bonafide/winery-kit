@@ -483,17 +483,29 @@ nowhere else: a page on a preview host on another domain, a `*.workers.dev` fall
   restored from the back-forward cache that shows a customer reads the session again, and
   reloads when that customer is no longer the one signed in. A tab left open while the
   customer signs out on the store's own pages is not told.
-- **The customer's own prices** (`customPricesEnabled: true` in the session answer, which is
-  the winery's switch; without it none of this applies). The page hides them, in the
-  purchase panel and the kit's drawer, the moment it is left or its tab is hidden, so the
+- **The customer's own prices** (`showCustomerPrices: true` in the `storefrontApi`
+  value all islands share; the first island that starts the session read settles it for the page, and
+  `customPricesEnabled: true` in the session answer, which is the winery's switch; without
+  either none of this applies, and without the first no price waits for the session). The page hides them, in the
+  purchase panel, the list cards and the kit's drawer, the moment it is left or its tab is hidden, so the
   browser keeps a page without them. When it comes back, one session read decides within
   6 s: the same customer, and they return; another or none, or a
   changed switch, and the page reloads; no answer,
   and they say "The price didn't load." with Try again. `customPrices` on the shared session
   is `on`, `away`, `checking` or `failed` meanwhile. A page that stays visible while the
   customer signs out in another tab, on the store's own pages, learns nothing until it is
-  hidden and shown again. A drawer of the site's own over `useCartStore` hides nothing;
-  `useCartSidebar` does.
+  hidden and shown again.
+- **Prices on list cards.** `useCustomerPrice` reads them with `POST /pricing/base`
+  (credentialed, at most 500 sizes in a request), only for a signed-in customer of a winery
+  with custom prices. An answer with `signedIn: false` is not used. A size that is missing
+  from a good answer didn't load; it is never shown at retail.
+- **Left or hidden, the page drops the prices it read**, and doesn't use an answer still
+  under way: somebody else may have been signed in when it was given. This goes for the list
+  cards, the purchase panel and `useCustomerCommerce` (with their availability and
+  memberships), and the cart. The cart keeps its items, quantities and unsaved changes; its
+  lines have a `priceStatus`, and its subtotal, quote and promotion amounts are gone. Each
+  is read once more when the same customer is known, the cart after a change still under
+  way. A site that passes `customerContextApi` keeps what `useCustomerCommerce` read.
 - **A page that has signed out sends nothing further and holds nothing of the customer until
   it reloads.** The displayed cart is empty, the purchase panels and the product cards' read
   drop the customer's prices, availability and memberships, and a panel shows a signed-out
@@ -671,6 +683,7 @@ GET    /carts/saved                  items in the signed-in customer's own cart 
                                      (credentialed; `X-Cart-Token` when there is one) → { itemCount }
 POST   /checkout/session             start checkout { attribution? } → { checkoutUrl, sessionId }
 GET    /products/:slug               product + variations + prices
+POST   /pricing/base                 prices before promotions, for list cards (credentialed)
 POST   /purchase-context             pricing + customer availability + memberships (credentialed PDP read)
 POST   /pricing/preview              promotion-evaluated customer pricing (credentialed)
 POST   /availability/customer        per-variation availability status + limits (credentialed)

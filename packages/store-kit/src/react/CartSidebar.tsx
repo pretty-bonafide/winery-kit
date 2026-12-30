@@ -13,7 +13,7 @@ import type {
   CartTicketCopy,
   SavedCart,
 } from '../cart/cart-types.js';
-import { toCartErrorPayload } from '../cart/cart-types.js';
+import { CHANGE_NOT_SAVED, toCartErrorPayload } from '../cart/cart-types.js';
 import { formatUsdCents } from '../money.js';
 import { useCartSidebar } from './use-cart-sidebar.js';
 import { useSavedCart } from './use-saved-cart.js';
@@ -519,9 +519,7 @@ function LineItem({
               >
                 {view.syncMessage ??
                   (view.syncStatus === 'failed'
-                    ? removeOnly
-                      ? 'Could not save this change. Remove the item and add it again.'
-                      : 'Could not save this change. Adjust the quantity or remove the item.'
+                    ? CHANGE_NOT_SAVED
                     : 'Saving...')}
               </span>
             ) : null}

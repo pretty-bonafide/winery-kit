@@ -8,6 +8,7 @@ import { useAddToCart } from './use-add-to-cart.js';
 import { useCartLineQuantity } from './use-cart-line-quantity.js';
 import { useCartStore } from './use-cart-store.js';
 import { useVariationCommerce } from './use-customer-commerce.js';
+import type { CustomerPriceResult } from './use-customer-price.js';
 import { useProductView } from './use-product-view.js';
 
 export interface PurchaseActionLabels {
@@ -80,6 +81,9 @@ export interface UsePurchaseActionOptions {
    * choice (`sameCartLineForAdd`), and a gift card is never in the cart (each
    * card is a line of its own). */
   identity?: PurchaseActionIdentity;
+  /** What `useCustomerPrice` gave this card: the add then hands the drawer the
+   * price the customer sees. `product_viewed` keeps the price of `input`. */
+  customerPrice?: Pick<CustomerPriceResult, 'priceAdd'>;
   /** Override the variation id used for customer-commerce checks. Defaults to a
    * product add's `input.purchaseOptionId ?? input.variantId` (none for other
    * kinds). */
@@ -195,7 +199,7 @@ export function usePurchaseAction(options: UsePurchaseActionOptions): PurchaseAc
 
   function submit() {
     if (isDisabled || !input) return;
-    void addToCart(input);
+    void addToCart(options.customerPrice?.priceAdd(input) ?? input);
   }
 
   useEffect(() => {

@@ -1,3 +1,5 @@
+import { customerSessionStore } from '../storefront-api/customer-session-store.js';
+import { customerWait } from '../storefront-api/customer-wait.js';
 import { hasPageSignedOut, onPageSignedOut } from '../storefront-api/page-sign-out.js';
 import { appendUtmToUrl } from '../utm/core.js';
 import { readStoredAcquisition } from '../utm/storage.js';
@@ -19,7 +21,12 @@ import type {
   CartSnapshot,
   SavedCart,
 } from './cart-types.js';
-import { CartRequestError, CartUnreadError, toCartErrorPayload } from './cart-types.js';
+import {
+  CartRequestError,
+  CartUnreadError,
+  CHANGE_NOT_SAVED,
+  toCartErrorPayload,
+} from './cart-types.js';
 import { checkoutInputOf } from './checkout-input.js';
 import {
   applyAddItem,
@@ -185,6 +192,15 @@ let quotedGeneration: number | null = null;
 /** The generation of the platform's cart taken over last. */
 let readGeneration = 0;
 
+// --- A page that is left and comes back ----------------------------------------
+// Where a customer may have prices of their own, the cart's amounts are dropped
+// when the page goes away (`customerWait`), and nothing read before supplies
+// them again. The items, the quantities and the writes stay. Once the customer
+// is known again the cart is read once: after the writes, when some wait.
+/** `void`: dropped, and not read until the customer is known. `awaited`: the
+ * next read brings them. */
+let amounts: 'known' | 'void' | 'awaited' = 'known';
+
 const listeners = new Set<CartStoreListener>();
 
 function emit() {
@@ -214,8 +230,21 @@ function withoutFailedAdds(cart: CartSnapshot | null, lineSync: CartStoreState['
   return { ...cart, ...totalsOf(cart.lines.filter((line) => !lineSync[line.id]?.notAdded)) };
 }
 
+/** The cart while its amounts are dropped. A promotion's nudge names one too. */
+function withoutAmounts(cart: CartSnapshot): CartSnapshot {
+  const wait = customerWait();
+  const lines = cart.lines.map((line) => ({
+    ...line,
+    unitPrice: 0,
+    priceStatus: wait ?? line.priceStatus ?? ('loading' as const),
+  }));
+  const promotions = cart.promotions?.filter((promotion) => promotion.applied);
+  return editedCart({ ...cart, lines, promotions, subtotal: 0 });
+}
+
 function setState(nextState: Partial<CartStoreState>) {
   state = { ...state, ...nextState };
+  if (nextState.cart && amounts !== 'known') state.cart = withoutAmounts(nextState.cart);
   const lineSync = buildLineSync();
   const cart = withoutFailedAdds(state.cart, lineSync);
   const isCartNew = 'cart' in nextState || cart !== state.cart;
@@ -355,12 +384,21 @@ function endCheckout() {
   setState({ isMutating: checkoutWrites > 0 });
 }
 
+/** What the shopper reads of a failed change: the text the store wrote for them,
+ * or, for a server failure, no answer, or one without a text, the kit's sentence. */
+function failedChange(error: unknown): CartErrorPayload {
+  const payload = toCartErrorPayload(error);
+  const isStoreText =
+    error instanceof CartRequestError && !error.isTechnical && (error.status ?? 0) < 500;
+  return isStoreText ? payload : { ...payload, message: CHANGE_NOT_SAVED };
+}
+
 function markLineFailed(
   lineId: string,
   error: unknown,
   holdsCheckout: LineFailure['holdsCheckout'] = 'until-read',
 ) {
-  const payload = toCartErrorPayload(error);
+  const payload = failedChange(error);
   failedLines.set(lineId, { error: payload, holdsCheckout });
   setState({ error: payload });
 }
@@ -474,6 +512,7 @@ function rollBackRefusedAdd(localId: string, error: unknown) {
   if (!waiting || waiting.length === 0) return false;
   const quantityBefore = waiting[0]?.quantityBefore ?? 0;
   const cart = currentCart();
+  const payload = failedChange(error);
   bumpCartGeneration();
   if (quantityBefore <= 0) {
     optimisticInputs.delete(localId);
@@ -481,16 +520,16 @@ function rollBackRefusedAdd(localId: string, error: unknown) {
     failedLines.delete(localId);
     setState({
       cart: editedCart(applyRemoveItem(cart, localId)),
-      error: toCartErrorPayload(error),
+      error: payload,
     });
   } else {
     failedLines.delete(localId);
     setState({
       cart: editedCart(applyUpdateItem(cart, localId, quantityBefore)),
-      error: toCartErrorPayload(error),
+      error: payload,
     });
   }
-  rejectPendingAdds(localId, error);
+  rejectPendingAdds(localId, new CartRequestError(payload));
   return true;
 }
 
@@ -728,6 +767,7 @@ async function readCart(version: number): Promise<CartSnapshot> {
 
   const { serverCart } = answer;
   bumpCartGeneration();
+  if (amounts === 'awaited') amounts = 'known';
   const before = currentCart();
   const cart = {
     ...takeServerCart(editedCart(before), serverCart, serverLineIn(serverCart)),
@@ -802,13 +842,15 @@ export const cartStore = {
 
   /** Reads the cart from the server and shows it, with its quote when the sheet
    * is open. While a change waits or is under way it reads nothing: the cart is
-   * read once the changes are through. Rejects only when there was no cart to
-   * show yet; a later read that fails changes nothing. */
+   * read once the changes are through. Nor does it while the page finds out who
+   * is signed in (`customerWait`), unless there is no cart yet. Rejects only when
+   * there was no cart to show yet; a later read that fails changes nothing. */
   async refresh() {
     if (!state.isConfigured) return currentCart();
     if (hasPageSignedOut()) return currentCart();
     if (refreshPromise) return refreshPromise;
     if (!isOutboxIdle()) return currentCart();
+    if (amounts === 'void' && state.cart) return currentCart();
 
     const read = readCart(adapterVersion).finally(() => {
       if (refreshPromise === read) refreshPromise = null;
@@ -819,6 +861,8 @@ export const cartStore = {
 
   /** Try again, after a cart or a line's price didn't load. */
   retryRead() {
+    // The cart is read once the store has said who is signed in.
+    if (amounts === 'void') return customerSessionStore.retryRead();
     setPriceStatus('failed', 'loading');
     readCartAgain();
   },
@@ -939,6 +983,19 @@ export const cartStore = {
 onPageSignedOut(() => {
   forgetPendingWork(signedOutCartError());
   setState({ cart: emptySnapshot(), error: null, isLoading: false, isMutating: false });
+});
+
+customerSessionStore.subscribe(() => {
+  if (customerWait()) {
+    amounts = 'void';
+    if (!state.cart) return;
+    bumpCartGeneration();
+    setState({ cart: state.cart });
+  } else if (amounts === 'void') {
+    amounts = 'awaited';
+    bumpCartGeneration();
+    readCartAgain();
+  }
 });
 
 // Standard cross-site event names (all kit-based sites share them); inline

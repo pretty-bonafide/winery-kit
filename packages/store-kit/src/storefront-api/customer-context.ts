@@ -42,6 +42,18 @@ const pricingPreviewResponseSchema = z.object({
   pricing: z.array(pricingEntrySchema),
 });
 
+const basePricesResponseSchema = z.object({
+  signedIn: z.boolean(),
+  prices: z.array(
+    pricingEntrySchema.pick({
+      variationId: true,
+      retailPrice: true,
+      basePrice: true,
+      basePriceKind: true,
+    }),
+  ),
+});
+
 const quantityLimitSchema = z.object({
   limit: z.number(),
   redeemed: z.number(),
@@ -108,6 +120,19 @@ export interface VariationPricing {
   appliedPromotions: { id: string; name: string; description?: string }[];
 }
 
+/** A size's price before promotions (`POST /pricing/base`). */
+export type BasePrice = Pick<
+  VariationPricing,
+  'variationId' | 'retailPrice' | 'basePrice' | 'basePriceKind'
+>;
+
+export interface BasePrices {
+  /** False when the shopper is not signed in: the prices are then retail. */
+  signedIn: boolean;
+  /** One for each size the winery has. */
+  prices: BasePrice[];
+}
+
 export interface QuantityLimit {
   limit: number;
   redeemed: number;
@@ -151,6 +176,8 @@ export interface CustomerPurchaseContext {
 
 export interface CustomerContextClient {
   fetchPricingPreview(variationIds: string[]): Promise<VariationPricing[] | null>;
+  /** Prices before promotions, for a list: up to 500 sizes in one request. */
+  fetchBasePrices(variationIds: string[]): Promise<BasePrices | null>;
   fetchEntitlementAvailability(variationIds: string[]): Promise<VariationAvailability[] | null>;
   fetchMemberships(): Promise<CustomerMembership[] | null>;
   fetchPurchaseContext(variationIds: string[]): Promise<CustomerPurchaseContext | null>;
@@ -202,6 +229,11 @@ export function createCustomerContextClient(
     async fetchPricingPreview(variationIds) {
       if (variationIds.length === 0) return [];
       return parsePricingPreviewResponse(await request('/pricing/preview', { variationIds }));
+    },
+
+    async fetchBasePrices(variationIds) {
+      const answer = await request('/pricing/base', { variationIds });
+      return basePricesResponseSchema.safeParse(answer).data ?? null;
     },
 
     async fetchEntitlementAvailability(variationIds) {

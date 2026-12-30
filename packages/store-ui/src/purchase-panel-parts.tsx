@@ -4,13 +4,13 @@
 // placement, element type (`as`), and styling (`className`) — never the
 // wiring: every string a part renders was pre-formatted by the kit's view
 // model, so pricing and entitlement policy cannot be re-derived in brand code.
-import type { AnchorHTMLAttributes, CSSProperties, ElementType, ReactNode } from 'react';
+import type { AnchorHTMLAttributes, ElementType, ReactNode } from 'react';
 import type {
   PurchaseFormatView,
   PurchaseOptionValueView,
   PurchaseOptionView,
 } from '@bonafide/store-kit/pdp';
-import { PRICE_FAILED_NOTE, PRICE_RETRY_LABEL } from '@bonafide/store-kit/pdp';
+import { FailedPrice, LoadingPrice } from './price-status.js';
 import { usePurchasePanelContext } from './purchase-panel-context.js';
 
 interface TextPartProps {
@@ -34,47 +34,19 @@ export function Price({
   if (kind === 'failed') {
     return (
       <Tag className={failedClassName} role="status">
-        {PRICE_FAILED_NOTE}{' '}
-        <button
-          type="button"
-          className={retryClassName}
-          style={retryClassName === undefined ? RETRY_STYLE : undefined}
-          onClick={retryPrice}
-        >
-          {PRICE_RETRY_LABEL}
-        </button>
+        <FailedPrice retryClassName={retryClassName} onRetry={retryPrice} />
       </Tag>
     );
   }
   if (kind === 'loading') {
     return (
       <Tag className={className}>
-        <span style={UNSEEN_STYLE}>Loading price</span>&nbsp;
+        <LoadingPrice />
       </Tag>
     );
   }
   return <Tag className={className}>{view.summary.price}</Tag>;
 }
-
-// The package ships no stylesheet: a site that styles neither still gets a line
-// of text with a link, and an empty line for the eye.
-const RETRY_STYLE: CSSProperties = {
-  font: 'inherit',
-  color: 'inherit',
-  background: 'none',
-  border: 0,
-  padding: 0,
-  textDecoration: 'underline',
-  cursor: 'pointer',
-};
-const UNSEEN_STYLE: CSSProperties = {
-  position: 'absolute',
-  width: 1,
-  height: 1,
-  overflow: 'hidden',
-  clipPath: 'inset(50%)',
-  whiteSpace: 'nowrap',
-};
 
 /** "Retail price $48" beside a customer's own price. Not crossed out: never give
  * it the struck style of `RetailPrice`. */

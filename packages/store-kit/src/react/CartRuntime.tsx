@@ -1,13 +1,12 @@
 import { useEffect } from 'react';
 import { cartStore } from '../cart/cart-store.js';
 import { restCartAdapter } from '../cart/rest-cart-client.js';
+import type { StorefrontApiConfig } from '../storefront-api/config.js';
 import { customerCommerceStore } from '../storefront-api/customer-commerce-store.js';
 import { createStorefrontApiCartAdapter } from '../cart/storefront-api-cart-adapter.js';
 import { configureUtmStorage } from '../utm/storage.js';
 import { noteCartSendsCookies } from './legacy-session-warning.js';
-interface StorefrontApiRuntimeConfig {
-  baseUrl: string;
-  publishableKey: string;
+interface StorefrontApiRuntimeConfig extends StorefrontApiConfig {
   checkoutOrigin?: string;
   tokenStorageKey?: string;
 }
@@ -68,8 +67,9 @@ export default function CartRuntime({
     customerCommerceStore.configure({
       storefrontApi: customerContextConfig,
       variationIds,
+      siteHoldsSession,
     });
-  }, [customerContextConfig, variationIds]);
+  }, [customerContextConfig, siteHoldsSession, variationIds]);
 
   return null;
 }

@@ -762,6 +762,36 @@ describe('cartStore — local-first', () => {
     expect(cartStore.getSnapshot().error).toBeNull();
   });
 
+  const status = (code: number) => ({ code: 'cart_request_failed', status: code }) as const;
+  it.each([
+    ['no connection', new TypeError('Failed to fetch'), "This change wasn't saved. Try again."],
+    [
+      'a server error',
+      new CartRequestError({ ...status(500), message: 'Internal server error' }),
+      "This change wasn't saved. Try again.",
+    ],
+    [
+      'a message the kit made up',
+      new CartRequestError({ ...status(400), message: 'Status 400.', isTechnical: true }),
+      "This change wasn't saved. Try again.",
+    ],
+    [
+      'the text of an adapter of the site',
+      new CartRequestError({ ...status(422), message: 'Only two left.' }),
+      'Only two left.',
+    ],
+  ])('says why a change failed: %s', async (_what, error, message) => {
+    const start = twoWines(1, 1);
+    const adapter = storedAdapter(start, { updateItem: () => Promise.reject(error) });
+    cartStore.configure({ adapter, initialCart: start });
+    void cartStore.updateItem('L1', 3);
+    await flushDebouncedCartWork();
+    expect(cartStore.getSnapshot()).toMatchObject({
+      error: { message },
+      lineSync: { L1: { error: { message } } },
+    });
+  });
+
   it('restores a removed line when the remote delete fails', async () => {
     const start = snapshot('cart', [
       { id: 'L1', productId: 'p1', title: 'Wine', quantity: 1, unitPrice: 1000 },

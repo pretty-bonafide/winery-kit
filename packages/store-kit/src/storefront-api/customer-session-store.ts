@@ -66,9 +66,10 @@ export interface CustomerSessionState {
    * authorization fact: the platform decides every request itself. */
   customer: AuthenticatedCustomerSession['customer'] | null;
   /** Whether the customer's own prices may show. Absent where nobody can have
-   * any: a visitor, or a winery without custom prices. `on` once the read said
-   * who is signed in; `away` while the page is hidden or left; `checking` while
-   * it is asked again; `failed` when that got no answer. Only `on` shows them. */
+   * any: a visitor, a winery without custom prices, or a site without
+   * `showCustomerPrices`. `on` once the read said who is signed in; `away` while
+   * the page is hidden or left; `checking` while it is asked again; `failed` when
+   * that got no answer. Only `on` shows them. */
   customPrices?: 'on' | 'away' | 'checking' | 'failed';
 }
 
@@ -118,7 +119,8 @@ export interface CreateCustomerSessionStoreOptions {
 
 export interface CustomerSessionStore {
   /** Starts the page's one session read. Every consumer may call it: a call
-   * after the first does nothing (one read per page load). */
+   * after the first does nothing (one read per page load), but warns when its
+   * `showCustomerPrices` is another than the first's, which the page keeps. */
   configure(options: ConfigureCustomerSessionOptions): void;
   /** Asks the store again who is signed in, after an answer that was not this
    * customer's: the page reloads when they are gone. Does nothing where nobody
@@ -127,6 +129,9 @@ export interface CustomerSessionStore {
   /** Try again, after the read (`unknown`) or the check of a page that came
    * back (`customPrices` `failed`) got no answer. Otherwise does nothing. */
   retryRead(): void;
+  /** Whether this page shows customers their own prices, as its first
+   * configuration said. `undefined` until there is one. */
+  getShowCustomerPrices(): boolean | undefined;
   getSnapshot(): CustomerSessionState;
   /** The pristine `pending` state, for SSR and the hydration render. */
   getServerSnapshot(): CustomerSessionState;
@@ -207,12 +212,6 @@ function resolveOnPageOrigin(url: string, pageUrl: string, what: string): URL {
   target.username = '';
   target.password = '';
   return target;
-}
-
-function stateOf(view: CustomerSessionView): CustomerSessionState {
-  if (view.status !== 'authenticated') return { status: 'anonymous', customer: null };
-  const { status, customer, customPricesEnabled } = view;
-  return { status, customer, ...(customPricesEnabled ? { customPrices: 'on' } : {}) };
 }
 
 /** The document a URL names: origin, path and query; the fragment, a bare
@@ -317,6 +316,10 @@ export function createCustomerSessionStore(
   // The sign-out under way: a second press joins it.
   let signingOut: Promise<void> | null = null;
   let isWatching = false;
+  // The setting, from the first configuration. Without it nobody hears of the
+  // winery's switch.
+  let showCustomerPrices: boolean | undefined;
+  let hasWarned = false;
   // How often the page was left or hidden.
   let absences = 0;
   const listeners = new Set<() => void>();
@@ -343,6 +346,21 @@ export function createCustomerSessionStore(
   onPageSignedOut(() => {
     if (state !== signedOutState) publish(signedOutState);
   });
+
+  function stateOf(view: CustomerSessionView): CustomerSessionState {
+    if (view.status !== 'authenticated') return { status: 'anonymous', customer: null };
+    const { status, customer, customPricesEnabled } = view;
+    const showsOwn = showCustomerPrices && customPricesEnabled;
+    return { status, customer, ...(showsOwn ? { customPrices: 'on' } : {}) };
+  }
+
+  function warnOfOtherSetting() {
+    if (hasWarned) return;
+    hasWarned = true;
+    console.warn(
+      `[storefront] showCustomerPrices is ${showCustomerPrices} for this page, as the first island said, but another island says otherwise and is not followed. Give all islands the same storefrontApi.`,
+    );
+  }
 
   function requireConfig(action: string) {
     if (!config) throw new Error(`customerSessionStore: configure() must run before ${action}.`);
@@ -487,8 +505,15 @@ export function createCustomerSessionStore(
 
   return {
     configure(next) {
-      if (config) return;
+      const setting = next.storefrontApi.showCustomerPrices ?? false;
+      if (config) {
+        if (setting !== showCustomerPrices) warnOfOtherSetting();
+        return;
+      }
       config = next;
+      showCustomerPrices = setting;
+      // Cards that started before hear of it. Without it nothing changes for them.
+      if (setting) publish(state);
       hearOtherTabs(pageSession);
       watchForReturn();
       read(next);
@@ -504,6 +529,8 @@ export function createCustomerSessionStore(
       publish({ ...state, customPrices: 'checking' });
       pageSession.readAgain();
     },
+
+    getShowCustomerPrices: () => showCustomerPrices,
 
     getSnapshot() {
       return state;
@@ -562,6 +589,8 @@ export function createCustomerSessionStore(
       stopHearingOtherTabs(pageSession);
       config = null;
       generation += 1;
+      showCustomerPrices = undefined;
+      hasWarned = false;
       publish(hasPageSignedOut() ? signedOutState : initialState);
     },
   };

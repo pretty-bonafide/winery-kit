@@ -40,6 +40,7 @@ const STORY_HOST = 'store.storybook.test';
 // Each mounted story gets its own API base, so an answer still in flight from
 // the previous story never lands in this one.
 const scenarios = new Map<string, { scenario: StoryScenario; latencyMs: number }>();
+const PRICE_READS = ['purchase-context', 'pricing/base'];
 let nextStoryId = 0;
 let fetchInstalled = false;
 
@@ -58,7 +59,7 @@ function installStoryFetch() {
 
     const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
     const body = typeof init?.body === 'string' ? JSON.parse(init.body) : null;
-    const waits = entry.scenario.priceRead === 'waits' && rest.includes('purchase-context');
+    const waits = entry.scenario.priceRead === 'waits' && PRICE_READS.includes(rest.join('/'));
     await delay(waits ? 3_600_000 : entry.latencyMs, init?.signal ?? undefined);
     const answer = respond(entry.scenario, { method, path: `/${rest.join('/')}`, body });
     return jsonResponse(answer.body, answer.status);
@@ -130,23 +131,37 @@ function createStoryCartAdapter(start: CartSnapshot): CartAdapter {
   };
 }
 
-export function StoryHarness(props: StoryHarnessProps) {
+/** The pretend store for one mounted story, or null until it is set up. */
+export function useStoryStore(
+  scenario: StoryScenario,
+  latencyMs: number,
+): StorefrontApiConfig | null {
   const [storefrontApi, setStorefrontApi] = useState<StorefrontApiConfig | null>(null);
 
   useEffect(() => {
     installStoryFetch();
     const storyId = `story-${++nextStoryId}`;
-    scenarios.set(storyId, { scenario: props.scenario, latencyMs: props.latencyMs });
-    const cart = initialCart(props.scenario);
+    scenarios.set(storyId, { scenario, latencyMs });
+    const cart = initialCart(scenario);
     cartStore.configure({ adapter: createStoryCartAdapter(cart), initialCart: cart });
     cartStore.closeSidebar();
     // The page's one session read, started over for this story's visitor.
     customerSessionStore.reset();
-    setStorefrontApi({ baseUrl: `https://${STORY_HOST}/${storyId}`, publishableKey: 'pg_pub_storybook' });
+    setStorefrontApi({
+      baseUrl: `https://${STORY_HOST}/${storyId}`,
+      publishableKey: 'pg_pub_storybook',
+      showCustomerPrices: scenario.ownPrice !== undefined,
+    });
     return () => {
       scenarios.delete(storyId);
     };
-  }, [props.scenario, props.latencyMs]);
+  }, [scenario, latencyMs]);
+
+  return storefrontApi;
+}
+
+export function StoryHarness(props: StoryHarnessProps) {
+  const storefrontApi = useStoryStore(props.scenario, props.latencyMs);
 
   return (
     <div className={`sx-stage sx-look-${props.look}`}>
