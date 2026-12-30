@@ -67,9 +67,12 @@ export interface CustomerSessionState {
   customer: AuthenticatedCustomerSession['customer'] | null;
   /** Whether the customer's own prices may show. Absent where nobody can have
    * any: a visitor, a winery without custom prices, or a site without
-   * `showCustomerPrices`. `on` once the read said who is signed in; `away` while the page is hidden or left; `checking` while
-   * it is asked again; `failed` when that got no answer. Only `on` shows them. */
+   * `showCustomerPrices`. `on` once the read said who is signed in; `away` while
+   * the page is hidden or left; `checking` while it is asked again; `failed` when
+   * that got no answer. Only `on` shows them. */
   customPrices?: 'on' | 'away' | 'checking' | 'failed';
+  /** This page shows customers their own prices: one configuration said so. */
+  showCustomerPrices?: true;
 }
 
 export interface ConfigureCustomerSessionOptions {
@@ -118,7 +121,8 @@ export interface CreateCustomerSessionStoreOptions {
 
 export interface CustomerSessionStore {
   /** Starts the page's one session read. Every consumer may call it: a call
-   * after the first does nothing (one read per page load). */
+   * after the first starts nothing (one read per page load), except that the
+   * first with `showCustomerPrices` turns that on for the whole page. */
   configure(options: ConfigureCustomerSessionOptions): void;
   /** Asks the store again who is signed in, after an answer that was not this
    * customer's: the page reloads when they are gone. Does nothing where nobody
@@ -207,20 +211,6 @@ function resolveOnPageOrigin(url: string, pageUrl: string, what: string): URL {
   target.username = '';
   target.password = '';
   return target;
-}
-
-/** A site that shows no customer's own prices never hears of the winery's switch. */
-function stateOf(
-  view: CustomerSessionView,
-  { showCustomerPrices }: StorefrontApiConfig,
-): CustomerSessionState {
-  if (view.status !== 'authenticated') return { status: 'anonymous', customer: null };
-  const { status, customer, customPricesEnabled } = view;
-  return {
-    status,
-    customer,
-    ...(showCustomerPrices && customPricesEnabled ? { customPrices: 'on' } : {}),
-  };
 }
 
 /** The document a URL names: origin, path and query; the fragment, a bare
@@ -325,6 +315,10 @@ export function createCustomerSessionStore(
   // The sign-out under way: a second press joins it.
   let signingOut: Promise<void> | null = null;
   let isWatching = false;
+  // The page shows customers their own prices, and the winery has them, as the
+  // last answer said. Without the first nobody hears of the second.
+  let showsCustomerPrices = false;
+  let isSwitchedOn = false;
   // How often the page was left or hidden.
   let absences = 0;
   const listeners = new Set<() => void>();
@@ -333,7 +327,7 @@ export function createCustomerSessionStore(
   // the page's error handling (rethrown in a microtask) and stops neither the
   // others nor the caller (a sign-out still reloads or navigates).
   function publish(next: CustomerSessionState) {
-    state = next;
+    state = showsCustomerPrices ? { ...next, showCustomerPrices: true } : next;
     for (const listener of listeners) {
       try {
         listener();
@@ -351,6 +345,24 @@ export function createCustomerSessionStore(
   onPageSignedOut(() => {
     if (state !== signedOutState) publish(signedOutState);
   });
+
+  function stateOf(view: CustomerSessionView): CustomerSessionState {
+    isSwitchedOn = view.status === 'authenticated' && view.customPricesEnabled === true;
+    if (view.status !== 'authenticated') return { status: 'anonymous', customer: null };
+    const { status, customer } = view;
+    const showsOwn = showsCustomerPrices && isSwitchedOn;
+    return { status, customer, ...(showsOwn ? { customPrices: 'on' } : {}) };
+  }
+
+  /** From here every price on the page follows, also those already shown. A
+   * customer who is known is asked for again first, as when a page comes back. */
+  function showCustomerPrices() {
+    showsCustomerPrices = true;
+    if (state.status !== 'authenticated' || !isSwitchedOn) return publish(state);
+    generation += 1;
+    publish({ ...state, customPrices: 'away' });
+    checkCustomer();
+  }
 
   function requireConfig(action: string) {
     if (!config) throw new Error(`customerSessionStore: configure() must run before ${action}.`);
@@ -401,7 +413,7 @@ export function createCustomerSessionStore(
     askStore(active).then(
       (view) => {
         if (isStale()) return;
-        const next = stateOf(view, active.storefrontApi);
+        const next = stateOf(view);
         if (!next.customPrices || wasSeen()) publish(next);
         else {
           publish({ ...next, customPrices: 'away' });
@@ -471,11 +483,10 @@ export function createCustomerSessionStore(
     const isStale = () =>
       checkGeneration !== generation || hasPageSignedOut() || Boolean(customPrices && !wasSeen());
     if (customPrices) publish({ ...state, customPrices: 'checking' });
-    const { storefrontApi } = config;
     askStore(config).then(
       (view) => {
         if (isStale()) return;
-        const next = stateOf(view, storefrontApi);
+        const next = stateOf(view);
         const isSame = next.customer?.id === customer?.id;
         const isSwitched = Boolean(next.customPrices) !== Boolean(customPrices);
         if (!isSame || isSwitched) getLocation().reload();
@@ -496,6 +507,7 @@ export function createCustomerSessionStore(
 
   return {
     configure(next) {
+      if (next.storefrontApi.showCustomerPrices && !showsCustomerPrices) showCustomerPrices();
       if (config) return;
       config = next;
       hearOtherTabs(pageSession);
@@ -571,6 +583,8 @@ export function createCustomerSessionStore(
       stopHearingOtherTabs(pageSession);
       config = null;
       generation += 1;
+      showsCustomerPrices = false;
+      isSwitchedOn = false;
       publish(hasPageSignedOut() ? signedOutState : initialState);
     },
   };

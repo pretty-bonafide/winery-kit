@@ -8,7 +8,9 @@ export interface StorefrontApiConfig {
   /** The site shows customers their own prices. Leave it out until it does: no
    * price then waits for the sign-in or is asked for, whatever the winery has
    * switched on. With it, the store's session answer decides
-   * (`customPricesEnabled`). Give every island and `CartRuntime` the same value. */
+   * (`customPricesEnabled`). It holds for the whole page as soon as one panel,
+   * card or `useCustomerSession()` on it has it, in whatever order they start: put
+   * it in the one value they all share. */
   showCustomerPrices?: boolean;
 }
 
