@@ -23,7 +23,8 @@ export interface UseEventTicketsOptions {
 
 export interface EventTicketsState {
   view: EventView;
-  /** False until `CartRuntime` has set the page's cart up: an add would fail. */
+  /** False until `CartRuntime` has set the page's cart up, and while a sign-out
+   * runs: an add would fail. */
   cartReady: boolean;
   setQuantity: (ticketClassId: string, quantity: number) => void;
   /** Adds every chosen ticket and opens the cart. */
@@ -66,7 +67,10 @@ export function useEventTickets({
   const [now, setNow] = useState<Date | null>(null);
   const cartReady = useSyncExternalStore(
     cartStore.subscribe,
-    () => cartStore.getSnapshot().isConfigured,
+    () => {
+      const { isConfigured, isSigningOut } = cartStore.getSnapshot();
+      return isConfigured && !isSigningOut;
+    },
     () => false,
   );
 

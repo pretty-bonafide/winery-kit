@@ -2,10 +2,8 @@ import { hasPageSignedOut, onPageSignedOut } from '../storefront-api/page-sign-o
 import { appendUtmToUrl } from '../utm/core.js';
 import { readStoredAcquisition } from '../utm/storage.js';
 import {
-  afterSignOut,
-  isSigningOut,
   noteCartAdapterInUse,
-  noteCartChanges,
+  noteCartClosing,
   refuseCartAfterSignOut,
   signedOutCartAction,
   signedOutCartError,
@@ -46,6 +44,9 @@ export interface CartStoreState {
    * checkout session. Background cart persistence is intentionally invisible so
    * line controls and PDP CTAs stay responsive. */
   isMutating: boolean;
+  /** True from the press on Sign out until the store's answer: the cart takes no
+   * add, change, removal or checkout, so turn the controls for them off. */
+  isSigningOut: boolean;
   isSidebarOpen: boolean;
   /** Per-visible-line persistence failure. Missing means the line is usable;
    * it may still be syncing in the background. */
@@ -76,6 +77,7 @@ const initialState: CartStoreState = {
   isConfigured: false,
   isLoading: false,
   isMutating: false,
+  isSigningOut: false,
   isSidebarOpen: false,
   lineSync: {},
   persistedItemCount: null,
@@ -538,6 +540,10 @@ function blockedCheckoutError() {
   });
 }
 
+function takesChanges() {
+  return state.isConfigured && !state.isSigningOut;
+}
+
 function cartNotReadyError() {
   return new CartRequestError({
     code: 'cart_unavailable',
@@ -797,8 +803,7 @@ export const cartStore = {
    * platform's), after taking the add back off the displayed cart. */
   addItem(input: CartAddInput): Promise<CartSnapshot> {
     if (hasPageSignedOut()) return Promise.reject(signedOutCartAction());
-    if (!state.isConfigured) return Promise.reject(cartNotReadyError());
-    if (isSigningOut()) return afterSignOut(() => cartStore.addItem(input));
+    if (!takesChanges()) return Promise.reject(cartNotReadyError());
     seeded = true;
     bumpCartGeneration();
     const before = currentCart();
@@ -829,11 +834,10 @@ export const cartStore = {
   /** 0 removes the line, as `removeItem` does: it comes back if that fails. A
    * line whose quantity is fixed (a gift card) only goes: any other quantity is
    * refused with `quantity_fixed`, changing nothing. */
-  updateItem(lineId: string, quantity: number): Promise<CartSnapshot> {
+  updateItem(lineId: string, quantity: number) {
     if (hasPageSignedOut()) return Promise.reject(signedOutCartAction());
-    if (!state.isConfigured) return Promise.reject(cartNotReadyError());
+    if (!takesChanges()) return Promise.reject(cartNotReadyError());
     if (quantity <= 0) return cartStore.removeItem(lineId);
-    if (isSigningOut()) return afterSignOut(() => cartStore.updateItem(lineId, quantity));
     const fixed = currentCart().lines.find((line) => line.id === lineId)?.quantityFixed === true;
     if (fixed) return Promise.reject(quantityFixedError());
     seeded = true;
@@ -846,10 +850,9 @@ export const cartStore = {
     return Promise.resolve(state.cart as CartSnapshot);
   },
 
-  removeItem(lineId: string): Promise<CartSnapshot> {
+  removeItem(lineId: string) {
     if (hasPageSignedOut()) return Promise.reject(signedOutCartAction());
-    if (!state.isConfigured) return Promise.reject(cartNotReadyError());
-    if (isSigningOut()) return afterSignOut(() => cartStore.removeItem(lineId));
+    if (!takesChanges()) return Promise.reject(cartNotReadyError());
     seeded = true;
     const line = currentCart().lines.find((cartLine) => cartLine.id === lineId);
     if (line) removedLineSnapshots.set(lineId, line);
@@ -867,7 +870,7 @@ export const cartStore = {
 
   async checkout() {
     if (hasPageSignedOut()) throw signedOutCartAction();
-    if (!state.isConfigured) throw cartNotReadyError();
+    if (!takesChanges()) throw cartNotReadyError();
     beginCheckout();
     let asked: readonly CartLine[] = [];
     try {
@@ -875,8 +878,7 @@ export const cartStore = {
       refuseCartAfterSignOut();
       asked = currentCart().lines;
       const acquisition = readStoredAcquisition();
-      const createCheckout = () => adapter.createCheckout(checkoutInputOf(acquisition));
-      const { url } = await (isSigningOut() ? afterSignOut(createCheckout) : createCheckout());
+      const { url } = await adapter.createCheckout(checkoutInputOf(acquisition));
       // A checkout answered after this page signed out is not gone to.
       refuseCartAfterSignOut();
       window.location.href = appendUtmToUrl(url, acquisition.utm);
@@ -908,8 +910,13 @@ export const cartStore = {
   },
 };
 
-// A sign-out lets the changes under way finish first.
-noteCartChanges(() => (isOutboxIdle() ? undefined : finishChanges()));
+noteCartClosing(() => {
+  setState({ isSigningOut: true });
+  return {
+    saved: isOutboxIdle() ? undefined : finishChanges(),
+    reopen: () => setState({ isSigningOut: false }),
+  };
+});
 
 // A page that has signed out holds nothing of that customer's cart. (A cart the
 // sign-out left with the visitor is read again after the reload.)

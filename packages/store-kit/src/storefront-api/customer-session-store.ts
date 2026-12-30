@@ -27,7 +27,7 @@ import {
   cartTokenStorageForSignOut,
   endCartTokenForSignOut,
   readCartTokenForSignOut,
-  signOutAfterCartChanges,
+  signOutWithCartClosed,
 } from '../cart/cart-token-sign-out.js';
 import { createLocalStorageCartTokenStorage } from '../cart/storefront-api-cart-adapter.js';
 import { TOUCH_QUERY_PARAMS } from '../utm/core.js';
@@ -127,8 +127,9 @@ export interface CustomerSessionStore {
    * cart store's adapter keeps it, or, with no `CartRuntime` or an adapter the
    * kit did not make, it is under `tokenStorageKey`; one request, redirects not
    * followed, `CUSTOMER_SESSION_DEADLINE_MS` to answer in full). Cart changes
-   * under way finish first, for three seconds at most, and none starts until
-   * the answer: show that the sign-out is running while the call is pending.
+   * under way finish first, for three seconds at most, and the cart takes no new
+   * one until the answer (`isSigningOut` in its state): show that the sign-out
+   * is running while the call is pending.
    * A call while one is under way joins it. On the endpoint's own 2xx the page
    * has signed out: until it unloads it sends nothing further, applies nothing
    * still in flight and holds nothing of the customer (page-sign-out.ts), and
@@ -463,7 +464,7 @@ export function createCustomerSessionStore(
       // so it only does again what that sign-out did on this page.
       if (!hasPageSignedOut()) {
         const isJoining = signingOut !== null;
-        signingOut ??= signOutAfterCartChanges(() => signOutOfStore(active)).finally(() => {
+        signingOut ??= signOutWithCartClosed(() => signOutOfStore(active)).finally(() => {
           signingOut = null;
         });
         await signingOut;

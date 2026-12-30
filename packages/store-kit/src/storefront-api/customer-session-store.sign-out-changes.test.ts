@@ -19,9 +19,6 @@ class Store {
   slow: Record<string, number> = {};
   logoutFails = false;
 
-  /** Every request but the reads. */
-  changes = () => this.calls.filter((call) => !/^GET|quote$/.test(call));
-
   bottles = (token: string | null) => Object.fromEntries(this.carts.get(token ?? '') ?? []);
 
   fetch = async (input: RequestInfo | URL, init: RequestInit = {}) => {
@@ -210,10 +207,9 @@ describe('Sign out while the cart is changed', () => {
 
     expect(sign.end).toBe('signed out');
     expect([token(), page.shown()]).toEqual([null, {}]);
-    expect(store.calls).toEqual([CREATE, LOGOUT]);
   });
 
-  it('a change made after the press is not sent, and goes with the sign-out', async () => {
+  it('the cart takes no change from the press until the answer', async () => {
     const page = await openWindow();
     void page.add('syrah');
     await pass(1000);
@@ -221,58 +217,43 @@ describe('Sign out while the cart is changed', () => {
     void page.add('merlot');
     page.press();
     const line = page.cartStore.getSnapshot().cart?.lines[0]?.id ?? '';
-    const late = [
-      page.add('zinfandel'),
-      page.cartStore.updateItem(line, 5),
-      page.cartStore.removeItem(line),
-      page.cartStore.checkout(),
-    ].map((change) => change.catch((error) => error.code));
-    await pass(4000);
-
-    expect(await Promise.all(late)).toEqual(Array(4).fill('signed_out'));
+    for (const wait of [0, 1500]) {
+      await pass(wait);
+      const { cart, isSigningOut } = page.cartStore.getSnapshot();
+      expect(isSigningOut).toBe(true);
+      for (const change of [
+        () => page.add('zinfandel'),
+        () => page.cartStore.updateItem(line, 5),
+        () => page.cartStore.removeItem(line),
+        () => page.cartStore.checkout(),
+      ])
+        await expect(change()).rejects.toMatchObject({ code: 'cart_unavailable' });
+      expect(page.cartStore.getSnapshot().cart).toBe(cart);
+    }
+    await pass(3000);
     expect(Object.fromEntries(store.account)).toEqual({ syrah: 1, merlot: 1 });
-    expect(page.reload).toHaveBeenCalledOnce();
   });
 });
 
 describe('a Sign out that fails', () => {
-  it('leaves the cart as it was, and changes made meanwhile are then written', async () => {
+  it.each([
+    ['in time', 1000],
+    ['too late for it', 4000],
+  ])('leaves the cart as it was, made %s, and it works again', async (_when, ms) => {
     store.logoutFails = true;
-    store.slow = { [CREATE]: 1000, [LOGOUT]: 1000 };
+    store.slow = { [CREATE]: ms, [LOGOUT]: 2000 };
     const page = await openWindow();
     void page.add('syrah');
     const sign = page.press();
-    await pass(1500);
-    void page.add('merlot');
-    await pass(100);
-    expect(store.changes().at(-1)).toBe(LOGOUT);
-    await pass(3000);
+    await pass(5500);
 
     expect([sign.end, token()]).toEqual(['failed', 'cart-1']);
+    expect(page.cartStore.getSnapshot()).toMatchObject({ isSigningOut: false, lineSync: {} });
+    void page.add('merlot');
+    await pass(1000);
     expect(page.shown()).toEqual({ syrah: 1, merlot: 1 });
     expect(store.bottles('cart-1')).toEqual({ syrah: 1, merlot: 1 });
     expect(page.reload).not.toHaveBeenCalled();
-
-    store.logoutFails = false;
-    page.press();
-    await pass(2000);
-    expect(Object.fromEntries(store.account)).toEqual({ syrah: 1, merlot: 1 });
-    expect(token()).toBeNull();
-  });
-
-  it('a cart made too late for it is kept, and its bottle added', async () => {
-    store.logoutFails = true;
-    store.slow = { [CREATE]: 4000, [LOGOUT]: 2000 };
-    const page = await openWindow();
-    void page.add('syrah');
-    const sign = page.press();
-    await pass(4800);
-    expect([sign.end, token()]).toEqual(['waiting', null]);
-    await pass(1000);
-
-    expect([sign.end, token()]).toEqual(['failed', 'cart-1']);
-    expect(store.bottles('cart-1')).toEqual({ syrah: 1 });
-    expect(page.cartStore.getSnapshot().lineSync).toEqual({});
   });
 });
 

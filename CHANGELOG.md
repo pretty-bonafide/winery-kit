@@ -14,11 +14,16 @@ breaks), **notice** (it behaves differently with no code change) and **may**
 Sign out waits for the cart (WINE-8683). No code change is needed.
 
 - **notice:** a bottle that is still being added when the customer presses Sign out
-  goes into their account too, the first one included. `signOut()` lets cart changes
+  goes into their account too, the first one included, if the store answers in time. `signOut()` lets cart changes
   under way finish first, for three seconds at most, so its promise can take that much
   longer: a button that shows it is busy until the promise settles needs no change.
-- **notice:** a cart change made after the press waits for the answer. If the sign-out
-  fails it is written; if not, it is dropped with the page.
+- **notice:** from the press until the answer the cart takes no change: an add, a
+  quantity change, a removal or a checkout rejects with `cart_unavailable`. The kit's
+  drawer, purchase panels, product card buttons and ticket panel are off for that time.
+  If the sign-out fails, everything is on again and the cart is as it was.
+- **may:** a site with its own drawer or buttons can turn them off too: `isSigningOut`
+  in the cart state (`useCartStore()`, `useCartSidebar()`, `useAddToCart()`) and in
+  `usePurchasePanel()`. `CartSidebarView` has a new prop, `linesDisabled`.
 - **notice:** a confirmed sign-out always leaves an empty cart in that browser. A cart
   token that arrives late, in this window or another, is no longer kept. The cart still
   stays when nobody was signed in on the store any more.

@@ -237,7 +237,7 @@ test suites) and `winery-kit/packages/store-ui` (PurchasePanel compound API);
 **State management**
 - A single external cart store (`useSyncExternalStore` pattern) shared by all Astro islands —
   indicator, sidebar, and add-to-cart buttons subscribe to one source of truth.
-- Store state: `{ cart, error, isLoading, isMutating, isSidebarOpen }`.
+- Store state: `{ cart, error, isLoading, isMutating, isSigningOut, isSidebarOpen }`.
 - **No optimistic math:** every mutation returns the full cart snapshot from the API and
   replaces state wholesale.
 - Window events for cross-island coordination: `pg:cart-refresh` (refresh) and
@@ -455,10 +455,11 @@ nowhere else: a page on a preview host on another domain, a `*.workers.dev` fall
   rethrown asynchronously and stops neither the other subscribers nor the navigation.
 - **Cart changes finish before the sign-out is sent.** From the press the kit writes the
   changes that wait or are under way, for three seconds at most, then reads the token and
-  sends the request. A change made after the press, and every cart write once the request
-  is sent, waits for the answer: it goes on if the sign-out failed and is dropped if it was
-  confirmed. The token of a cart whose creation began before a confirmed sign-out, in any
-  tab, is not stored. A sign-out does not wait for another tab's changes.
+  sends the request. Until the answer the cart takes no new change (`isSigningOut` in its
+  state; a call rejects with `cart_unavailable`) and its controls are off. An add not
+  answered within the three seconds can be lost. The token of a cart whose creation began before a confirmed sign-out, in any
+  tab, is not stored. A sign-out does not wait for another tab's changes, and can end a cart that a
+  visitor starts there before the kit hears the answer.
 - **`not_signed_in` keeps the token on a first try, and removes it on a retry.** On a first
   try nobody was signed in on the store, so the cart is the visitor's. After a try that got
   no confirmation it means that the earlier try went through. Before each request the kit

@@ -782,11 +782,16 @@ export function AccountLink({ storefrontApi }) {
 - **Cart changes and Sign out.** Changes under way when Sign out is pressed finish first,
   for three seconds at most; then the token is read and the request sent. So a bottle
   still being added goes into the account, the first one included, and the promise can
-  take that much longer: show that the button is busy until it settles. A change the
-  visitor makes after the press waits for the answer: it is written if the sign-out
-  fails, and dropped if it is confirmed. A cart token that arrives after a confirmed
-  sign-out is not kept, in this tab or another. A bottle that another tab is adding at
-  that very moment can be lost: a sign-out waits only for its own page's changes.
+  take that much longer: show that the button is busy until it settles. Until the answer
+  the cart takes no new change (a call rejects with `cart_unavailable`) and the kit's
+  cart controls are off; with your own, turn them off while `useCartStore()` says
+  `isSigningOut`. If the sign-out fails, they are on again and the cart is as it was.
+- **What a sign-out can lose.** It goes ahead after the three seconds, so an add the store
+  has not answered by then can be missing from the account. It doesn't wait for another
+  tab: a bottle being added there at that moment can be lost, and so can a cart that a
+  visitor starts there between the store's sign-out and this tab hearing of it. A
+  confirmed sign-out leaves no cart for the next person: a token that arrives later is
+  not kept, in this tab or another.
 - **When the token stays.** If nobody was signed in on the store (`not_signed_in`), the
   cart is the visitor's and stays. After a try that got no confirmation, the same answer
   means that the earlier try went through, so the token goes. The kit notes each try in

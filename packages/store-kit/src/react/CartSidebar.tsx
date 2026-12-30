@@ -121,6 +121,8 @@ export interface CartSidebarViewProps {
   savedCartLabel?: string;
   loading?: boolean;
   mutating?: boolean;
+  /** Turns the lines' controls off. */
+  linesDisabled?: boolean;
   errorMessage?: string | null;
   lines: CartLineView[];
   /** Cart-level promotions (see `CartSidebarProps.promotions`). */
@@ -525,6 +527,7 @@ export function CartSidebarView({
   savedCartLabel = 'View saved cart',
   loading = false,
   mutating = false,
+  linesDisabled = false,
   errorMessage = null,
   lines,
   promotions = [],
@@ -679,7 +682,7 @@ export function CartSidebarView({
                     key={view.id}
                     view={view}
                     showImage={theme.showLineImages ?? true}
-                    disabled={false}
+                    disabled={linesDisabled}
                     includesCaption={includesCaption}
                     recipientCaption={recipientCaption}
                     ticketCopy={ticketCopy}
@@ -789,6 +792,7 @@ export function CartSidebar({
     error,
     isLoading,
     isMutating,
+    isSigningOut,
     isSidebarOpen,
     lineSync,
     lines,
@@ -828,7 +832,8 @@ export function CartSidebar({
       savedCartMessage={savedCartMessage}
       savedCartLabel={savedCartLabel}
       loading={isLoading}
-      mutating={isMutating}
+      mutating={isMutating || isSigningOut}
+      linesDisabled={isSigningOut}
       errorMessage={error && errorText(error, ticketCopy)}
       lines={views}
       promotions={displayPromotions}
