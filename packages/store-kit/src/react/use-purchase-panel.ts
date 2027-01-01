@@ -191,6 +191,8 @@ export interface UsePurchasePanelResult {
   isProductPending: boolean;
   isAdding: boolean;
   isMutating: boolean;
+  /** Sign out was pressed and not answered yet: turn the quantity controls off. */
+  isSigningOut: boolean;
   addInput: AddToCartInput | null;
   addLabel: string;
   addDisabled: boolean;
@@ -345,7 +347,7 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
   }, [followsSharedSession, hasSiteSession, settledStatus, suppliedStatus]);
   const labels = { ...DEFAULT_ADD_LABELS, ...options.labels };
 
-  const { cart, isMutating } = useCartStore();
+  const { cart, isMutating, isSigningOut } = useCartStore();
   // Mount gate: false on the server and the first client render (so hydration
   // matches SSR), then true after the effect runs. Gating the CTA on this turns
   // a silently-inert pre-hydration button into a visibly-disabled one.
@@ -807,6 +809,7 @@ export function usePurchasePanel(options: UsePurchasePanelOptions): UsePurchaseP
     isProductPending,
     isAdding: addAction.isAdding,
     isMutating,
+    isSigningOut,
     addInput,
     addLabel: addAction.label,
     addDisabled: addAction.disabled,

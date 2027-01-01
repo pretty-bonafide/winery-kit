@@ -9,6 +9,30 @@ changed and what a site must do to take it: **must** (it will not compile, or it
 breaks), **notice** (it behaves differently with no code change) and **may**
 (opt-in).
 
+## [Unreleased]
+
+Sign out waits for the cart (WINE-8683). A site that uses the kit's own cart controls
+needs no code change; one with its own drawer or buttons should make a small one.
+
+- **notice:** a bottle that is still being added when the customer presses Sign out
+  goes into their account too, the first one included, if the store answers in time. `signOut()` lets cart changes
+  under way finish first, for three seconds at most, so its promise can take that much
+  longer: a button that shows it is busy until the promise settles needs no change.
+- **notice:** from the press until the answer the cart takes no change: an add, a
+  quantity change, a removal or a checkout, one already under way included, rejects with
+  `cart_unavailable`. The kit's
+  drawer, purchase panels, product card buttons and ticket panel are off for that time.
+  If the sign-out fails, everything is on again and the cart is as it was.
+- **notice:** a site with its own drawer or buttons should switch them off, Checkout
+  included, while `isSigningOut` is true. It is in the cart state (`useCartStore()`,
+  `useCartSidebar()`, `useAddToCart()`) and in `usePurchasePanel()`. Expect a refused
+  change too: catch the rejection of `addItem`, `updateItem`, `removeItem` and
+  `checkout`, since a press can come just before the controls are off. Around
+  `CartSidebarView`, pass `linesDisabled` for the lines and `mutating` for Checkout.
+- **notice:** a confirmed sign-out always leaves an empty cart in that browser. A cart
+  token that arrives late, in this window or another, is no longer kept. The cart still
+  stays when nobody was signed in on the store any more.
+
 ## [0.22.0] - 2026-12-30
 
 A customer with a price of their own sees that price in the cart drawer, on the wine page

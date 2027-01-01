@@ -801,17 +801,22 @@ import { useCustomerSession } from '@bonafide/store-kit/react';
 export function AccountLink({ storefrontApi }) {
   const { status, customer } = useCustomerSession(storefrontApi);
   const [signOutFailed, setSignOutFailed] = useState(false);
+  const [isSigningOut, setIsSigningOut] = useState(false);
   if (status === 'authenticated') {
     const signOut = () => {
       setSignOutFailed(false);
+      setIsSigningOut(true); // it can take a few seconds: the cart is saved first
       // On success the page reloads. A rejection (a CustomerSignOutError) changed
       // nothing on the page: say that the sign-out failed, and keep the button.
       // Pressing it again is safe, whatever became of the first try.
-      customerSessionStore.signOut().catch(() => setSignOutFailed(true));
+      customerSessionStore.signOut().catch(() => {
+        setSignOutFailed(true);
+        setIsSigningOut(false);
+      });
     };
     return (
       <>
-        <button type="button" onClick={signOut}>
+        <button type="button" onClick={signOut} disabled={isSigningOut}>
           Sign out{customer?.firstName ? `, ${customer.firstName}` : ''}
         </button>
         {signOutFailed && <p role="alert">We couldn’t sign you out. Try again.</p>}
@@ -843,12 +848,25 @@ export function AccountLink({ storefrontApi }) {
   runtime, or with a cart adapter the kit did not make, takes it from the
   `tokenStorageKey` of the `storefrontApi` the session was configured with, or the default
   key. The store moves that cart into the customer's account. On the endpoint's own 2xx
-  the token that was sent is removed if it is still stored there, the session becomes
+  the cart token stored there is removed, whichever it is, the session becomes
   `anonymous`, and the page reloads, or goes to `redirectTo` (an http(s) URL on this
   site, username and password dropped; one that is this document, a fragment at most
   differing, is gone to and then reloaded). A session subscriber that throws, on this or
   any publication, is rethrown asynchronously and stops nothing. A `redirectTo` off this
   site is refused before anything is sent.
+- **Cart changes and Sign out.** Changes under way when Sign out is pressed finish first,
+  for three seconds at most; then the token is read and the request sent. So a bottle
+  still being added goes into the account, the first one included, and the promise can
+  take that much longer: show that the button is busy until it settles. Until the answer
+  the cart takes no new change (a call rejects with `cart_unavailable`) and the kit's
+  cart controls are off; with your own, turn them off while `useCartStore()` says
+  `isSigningOut`. If the sign-out fails, they are on again and the cart is as it was.
+- **What a sign-out can lose.** It goes ahead after the three seconds, so an add the store
+  has not answered by then can be missing from the account. It doesn't wait for another
+  tab: a bottle being added there at that moment can be lost, and so can a cart that a
+  visitor starts there between the store's sign-out and this tab hearing of it. A
+  confirmed sign-out leaves no cart for the next person: a token that arrives later is
+  not kept, in this tab or another.
 - **When the token stays.** If nobody was signed in on the store (`not_signed_in`), the
   cart is the visitor's and stays. After a try that got no confirmation, the same answer
   means that the earlier try went through, so the token goes. The kit notes each try in

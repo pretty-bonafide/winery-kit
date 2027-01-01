@@ -1,4 +1,10 @@
-// What a sign-out means for the cart. Once this page has signed out
+// What a sign-out means for the cart. From the press until the store's answer
+// (`signOutWithCartClosed()`) the cart takes no new change. The changes that wait
+// or are under way finish first, for three seconds at most; only then is the cart
+// token read and the sign-out sent, so the first bottle of all goes into the
+// account too. If the sign-out fails, the cart is open again, as it was.
+//
+// Once this page has signed out
 // (`hasPageSignedOut()`, storefront-api/page-sign-out.ts, set at the store's
 // 2xx and never cleared while the document lives):
 // - no cart adapter touches its token storage, writes and clears alike. A
@@ -30,6 +36,41 @@ import type { CartTokenStorage } from './storefront-api-cart-adapter.js';
 // included), and which of them the cart store uses now.
 const storageOfAdapter = new WeakMap<CartAdapter, CartTokenStorage>();
 let storageInUse: CartTokenStorage | undefined;
+
+/** How long a sign-out waits for the cart changes under way. */
+const CART_CHANGES_DEADLINE_MS = 3000;
+
+interface CartLock {
+  /** Takes no new change from now on, and writes what waits. The promise settles
+   * once nothing is under way; undefined when nothing is. */
+  close: () => Promise<unknown> | undefined;
+  reopen: () => void;
+}
+let cartLock: CartLock = { close: () => undefined, reopen: () => {} };
+
+/** The cart store's. */
+export function noteCartLock(lock: CartLock): void {
+  cartLock = lock;
+}
+
+/** Runs `signOut`, which reads the cart token first of all, with the cart
+ * closed, once the changes under way are through or their time is up. */
+export async function signOutWithCartClosed<T>(signOut: () => Promise<T>): Promise<T> {
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const saved = cartLock.close();
+    if (saved) {
+      const timeUp = new Promise((resolve) => {
+        deadline = setTimeout(resolve, CART_CHANGES_DEADLINE_MS);
+      });
+      await Promise.race([saved, timeUp]);
+    }
+    return await signOut();
+  } finally {
+    clearTimeout(deadline);
+    cartLock.reopen();
+  }
+}
 
 /** Wraps an adapter's token storage. Until this page signs out every call
  * passes through; from then on the adapter does not touch the storage at all:
@@ -87,14 +128,13 @@ export function readCartTokenForSignOut(storage: CartTokenStorage): string | und
   }
 }
 
-/** The sign-out ended the cart of `sentToken` (the caller has marked the page
- * signed out): the token is removed from the storage it came from, only while
- * it is still there, since another tab may have started a new cart meanwhile. A
- * storage that throws is logged and may keep its token; the sign-out still
- * completes. */
-export function endCartTokenForSignOut(storage: CartTokenStorage, sentToken: string): void {
+/** The sign-out ended the page's cart (the caller has marked the page signed
+ * out): no token stays, not even one that another tab has saved since the
+ * sign-out was sent. That may be a new visitor's cart, but leaving the customer's
+ * to the next person is worse. A storage that throws is logged and may keep its token; the sign-out still completes. */
+export function endCartTokenForSignOut(storage: CartTokenStorage): void {
   try {
-    if (storage.getCartToken() === sentToken) storage.clearCartToken();
+    storage.clearCartToken();
   } catch (error) {
     console.error('[storefront] sign-out could not remove the cart token from storage', error);
   }

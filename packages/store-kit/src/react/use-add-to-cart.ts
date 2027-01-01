@@ -16,7 +16,7 @@ interface UseAddToCartOptions {
  * `adding` until the platform answers; a refusal ends in `error`, whose
  * `refusal` says why and whose `message` is the platform's, shown as given. */
 export function useAddToCart(defaultInput?: CartAddInput, options: UseAddToCartOptions = {}) {
-  const { isConfigured, isMutating } = useCartStore();
+  const { isConfigured, isMutating, isSigningOut } = useCartStore();
   const [status, setStatus] = useState<AddToCartStatus>('idle');
   const [error, setError] = useState<CartErrorPayload | null>(null);
   const resetDelayMs = options.resetDelayMs ?? 1600;
@@ -56,6 +56,7 @@ export function useAddToCart(defaultInput?: CartAddInput, options: UseAddToCartO
     isAdding: status === 'adding',
     isConfigured,
     isMutating,
+    isSigningOut,
     status,
   };
 }

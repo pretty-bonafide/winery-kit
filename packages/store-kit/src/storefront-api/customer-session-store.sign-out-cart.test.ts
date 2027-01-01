@@ -304,7 +304,7 @@ describe('signOut: what the answer does to the token and the note', () => {
     expect(stored().cart).toBe('cart-a');
   });
 
-  it('keeps a cart and a note that another tab wrote while the try ran', async () => {
+  it('removes a cart that another tab made while the try ran, and leaves that tab’s note', async () => {
     const { press } = await openPage();
 
     await press(() => {
@@ -313,7 +313,7 @@ describe('signOut: what the answer does to the token and the note', () => {
       return cartIs('moved')();
     });
 
-    expect(stored()).toEqual({ cart: 'cart-b', note: 'cart-b' });
+    expect(stored()).toEqual({ cart: null, note: 'cart-b' });
   });
 });
 

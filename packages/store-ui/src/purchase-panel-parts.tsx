@@ -322,7 +322,7 @@ export interface StepperClasses {
 /** Quantity stepper for the carted line. Renders only when a cart line
  * exists; increments are clamped by the entitlement cap (canIncrement). */
 export function Stepper({ classes: c = {} }: { classes?: StepperClasses }) {
-  const { view, setCartQuantity, unitNoun } = usePurchasePanelContext();
+  const { view, isSigningOut, setCartQuantity, unitNoun } = usePurchasePanelContext();
   const cartLine = view.cartLine;
   if (!cartLine) return null;
 
@@ -333,6 +333,7 @@ export function Stepper({ classes: c = {} }: { classes?: StepperClasses }) {
         data-stepper-action="decrement"
         aria-label={`Decrease ${unitNoun}`}
         className={c.button}
+        disabled={isSigningOut}
         onClick={() => void setCartQuantity(cartLine.quantity - 1)}
       >
         −
@@ -347,7 +348,7 @@ export function Stepper({ classes: c = {} }: { classes?: StepperClasses }) {
         data-stepper-action="increment"
         aria-label={`Increase ${unitNoun}`}
         className={c.button}
-        disabled={!view.canIncrement}
+        disabled={isSigningOut || !view.canIncrement}
         onClick={() => void setCartQuantity(cartLine.quantity + 1)}
       >
         +

@@ -58,6 +58,11 @@ export function tellOtherTabsSignedOut(): void {
   withLocalStorage((storage) => storage.setItem(SIGNED_OUT_KEY, String(Date.now())));
 }
 
+/** Differs once a tab of this site, this one included, has signed out since. */
+export function lastSignOut(): string | null {
+  return withLocalStorage((storage) => storage.getItem(SIGNED_OUT_KEY)) ?? null;
+}
+
 /** Whether a `storage` event is another tab's `tellOtherTabsSignedOut()`. */
 export function isOtherTabSignOut(event: Pick<StorageEvent, 'key' | 'newValue'>): boolean {
   return event.key === SIGNED_OUT_KEY && event.newValue !== null;

@@ -148,7 +148,9 @@ export function usePurchaseAction(options: UsePurchaseActionOptions): PurchaseAc
   const [isHydrated, setIsHydrated] = useState(false);
   const resolvesCommerce = policy.kind === 'resolve-commerce';
 
-  const { addToCart, error, isAdding, isConfigured, status } = useAddToCart(input ?? undefined);
+  const { addToCart, error, isAdding, isConfigured, isSigningOut, status } = useAddToCart(
+    input ?? undefined,
+  );
   const productInput = input && isProductAdd(input) ? input : null;
   const variationId =
     options.variationId ?? productInput?.purchaseOptionId ?? productInput?.variantId;
@@ -185,6 +187,7 @@ export function usePurchaseAction(options: UsePurchaseActionOptions): PurchaseAc
     isChecking,
     isConfigured,
     isHydrated,
+    isSigningOut,
     isUnavailable,
     policyPending: policy.kind === 'resolved' && Boolean(policy.pending),
   });
@@ -271,6 +274,7 @@ function resolveDisabledReason({
   isChecking,
   isConfigured,
   isHydrated,
+  isSigningOut,
   isUnavailable,
   policyPending,
 }: {
@@ -280,6 +284,7 @@ function resolveDisabledReason({
   isChecking: boolean;
   isConfigured: boolean;
   isHydrated: boolean;
+  isSigningOut: boolean;
   isUnavailable: boolean;
   policyPending: boolean;
 }): PurchaseActionDisabledReason {
@@ -291,6 +296,8 @@ function resolveDisabledReason({
   if (isAdding) return 'adding';
   if (isChecking) return 'commerce-loading';
   if (isUnavailable) return 'unavailable';
+  // Who the customer is, is about to change; the label stays.
+  if (isSigningOut) return 'policy-pending';
   return null;
 }
 

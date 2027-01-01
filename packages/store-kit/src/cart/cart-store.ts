@@ -6,6 +6,7 @@ import { readStoredAcquisition } from '../utm/storage.js';
 import {
   cartTokenInUse,
   noteCartAdapterInUse,
+  noteCartLock,
   refuseCartAfterSignOut,
   signedOutCartAction,
   signedOutCartError,
@@ -52,6 +53,9 @@ export interface CartStoreState {
    * checkout session. Background cart persistence is intentionally invisible so
    * line controls and PDP CTAs stay responsive. */
   isMutating: boolean;
+  /** True from the press on Sign out until the store's answer: the cart takes no
+   * add, change, removal or checkout, so turn the controls for them off. */
+  isSigningOut: boolean;
   isSidebarOpen: boolean;
   /** Per-visible-line persistence failure. Missing means the line is usable;
    * it may still be syncing in the background. */
@@ -88,6 +92,7 @@ const initialState: CartStoreState = {
   isConfigured: false,
   isLoading: false,
   isMutating: false,
+  isSigningOut: false,
   isSidebarOpen: false,
   lineSync: {},
   persistedItemCount: null,
@@ -141,6 +146,8 @@ let adapterVersion = 0;
 // then shows what the platform has, and a failed add stays beside its cart. The
 // answer to an add tells only of the line it wrote.
 let checkoutWrites = 0;
+let signOutsPressed = 0;
+let signOutsAnswered = 0;
 const serverLineIds = new Map<string, string>();
 const optimisticInputs = new Map<string, CartAddInput>();
 // --- Gift-card and configured-bundle adds -------------------------------------
@@ -203,8 +210,18 @@ let amounts: 'known' | 'void' | 'awaited' = 'known';
 
 const listeners = new Set<CartStoreListener>();
 
+// One that throws is reported to the page's error handling and stops neither the
+// others nor the caller, as in the session store.
 function emit() {
-  for (const listener of listeners) listener();
+  for (const listener of listeners) {
+    try {
+      listener();
+    } catch (error) {
+      queueMicrotask(() => {
+        throw error;
+      });
+    }
+  }
 }
 
 function buildLineSync(): Record<string, CartLineSyncState> {
@@ -556,6 +573,10 @@ function blockedCheckoutError() {
   });
 }
 
+function takesChanges() {
+  return state.isConfigured && !state.isSigningOut;
+}
+
 function cartNotReadyError() {
   return new CartRequestError({
     code: 'cart_unavailable',
@@ -689,14 +710,18 @@ async function drainLineQueue(localId: string, version: number) {
   }
 }
 
-async function waitForWritableCart() {
+/** Writes every change that waits, and resolves once none is under way. */
+async function finishChanges() {
   flushScheduledDrains();
 
   while (drainingLines.size > 0 || drainTimers.size > 0) {
     flushScheduledDrains();
     await Promise.allSettled([...drainingLines.values()]);
   }
+}
 
+async function waitForWritableCart() {
+  await finishChanges();
   if ([...failedLines.values()].some((failure) => failure.holdsCheckout)) {
     throw blockedCheckoutError();
   }
@@ -874,7 +899,7 @@ export const cartStore = {
    * platform's), after taking the add back off the displayed cart. */
   addItem(input: CartAddInput): Promise<CartSnapshot> {
     if (hasPageSignedOut()) return Promise.reject(signedOutCartAction());
-    if (!state.isConfigured) return Promise.reject(cartNotReadyError());
+    if (!takesChanges()) return Promise.reject(cartNotReadyError());
     bumpCartGeneration();
     const before = currentCart();
     const existing = before.lines.find((cartLine) => sameCartLineForAdd(cartLine, input));
@@ -907,7 +932,7 @@ export const cartStore = {
    * refused with `quantity_fixed`, changing nothing. */
   updateItem(lineId: string, quantity: number) {
     if (hasPageSignedOut()) return Promise.reject(signedOutCartAction());
-    if (!state.isConfigured) return Promise.reject(cartNotReadyError());
+    if (!takesChanges()) return Promise.reject(cartNotReadyError());
     if (quantity <= 0) return cartStore.removeItem(lineId);
     const fixed = currentCart().lines.find((line) => line.id === lineId)?.quantityFixed === true;
     if (fixed) return Promise.reject(quantityFixedError());
@@ -922,7 +947,7 @@ export const cartStore = {
 
   removeItem(lineId: string) {
     if (hasPageSignedOut()) return Promise.reject(signedOutCartAction());
-    if (!state.isConfigured) return Promise.reject(cartNotReadyError());
+    if (!takesChanges()) return Promise.reject(cartNotReadyError());
     const line = currentCart().lines.find((cartLine) => cartLine.id === lineId);
     if (line) removedLineSnapshots.set(lineId, line);
     failedLines.delete(lineId);
@@ -939,17 +964,22 @@ export const cartStore = {
 
   async checkout() {
     if (hasPageSignedOut()) throw signedOutCartAction();
-    if (!state.isConfigured) throw cartNotReadyError();
+    if (!takesChanges()) throw cartNotReadyError();
     beginCheckout();
     let asked: readonly CartLine[] = [];
+    // Sign out ends a checkout under way: it is not sent, or not gone to.
+    const pressedBefore = signOutsPressed;
+    const refuseAfterPress = () => {
+      refuseCartAfterSignOut();
+      if (signOutsPressed !== pressedBefore) throw cartNotReadyError();
+    };
     try {
       await waitForWritableCart();
-      refuseCartAfterSignOut();
+      refuseAfterPress();
       asked = currentCart().lines;
       const acquisition = readStoredAcquisition();
       const { url } = await adapter.createCheckout(checkoutInputOf(acquisition));
-      // A checkout answered after this page signed out is not gone to.
-      refuseCartAfterSignOut();
+      refuseAfterPress();
       window.location.href = appendUtmToUrl(url, acquisition.utm);
     } catch (error) {
       if (hasPageSignedOut()) throw error;
@@ -977,6 +1007,18 @@ export const cartStore = {
     return (await adapter.getSavedCart?.()) ?? null;
   },
 };
+
+noteCartLock({
+  close() {
+    signOutsPressed += 1;
+    setState({ isSigningOut: true });
+    return isOutboxIdle() ? undefined : finishChanges();
+  },
+  reopen() {
+    signOutsAnswered += 1;
+    setState({ isSigningOut: signOutsPressed > signOutsAnswered });
+  },
+});
 
 // A page that has signed out holds nothing of that customer's cart. (A cart the
 // sign-out left with the visitor is read again after the reload.)

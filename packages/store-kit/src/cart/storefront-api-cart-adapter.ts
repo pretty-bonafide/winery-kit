@@ -1,5 +1,6 @@
 import type { z } from 'zod';
 import { hasPageSignedOut } from '../storefront-api/page-sign-out.js';
+import { lastSignOut } from '../storefront-api/sign-out-try.js';
 import { cartRefusalOf } from './cart-refusal.js';
 import {
   guardCartTokenStorage,
@@ -200,6 +201,7 @@ export function createStorefrontApiCartAdapter(
   // deadline. The token is saved only when it came in time: a late one must not
   // replace the cart made after it.
   async function createCartToken() {
+    const signedOutBefore = lastSignOut();
     const { cartToken } = await withDeadline(async (signal) =>
       parseJsonResponse(
         await request('/carts', { method: 'POST', signal }),
@@ -207,6 +209,8 @@ export function createStorefrontApiCartAdapter(
         'cart_unavailable',
       ),
     );
+    // Another tab has signed out since: this cart was that customer's.
+    if (lastSignOut() !== signedOutBefore) throw cartNotAvailableError();
     tokenStorage.setCartToken(cartToken);
     return cartToken;
   }

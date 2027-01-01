@@ -139,6 +139,8 @@ export interface CartSidebarViewProps {
   /** Reads the cart again, after it or a line's price didn't load. */
   onRetry?: () => void;
   mutating?: boolean;
+  /** Turns the lines' controls off. */
+  linesDisabled?: boolean;
   errorMessage?: string | null;
   lines: CartLineView[];
   /** Cart-level promotions (see `CartSidebarProps.promotions`). */
@@ -577,6 +579,7 @@ export function CartSidebarView({
   retryLabel = 'Try again',
   onRetry,
   mutating = false,
+  linesDisabled = false,
   errorMessage = null,
   lines,
   promotions = [],
@@ -749,7 +752,7 @@ export function CartSidebarView({
                     key={view.id}
                     view={view}
                     showImage={theme.showLineImages ?? true}
-                    disabled={false}
+                    disabled={linesDisabled}
                     includesCaption={includesCaption}
                     recipientCaption={recipientCaption}
                     ticketCopy={ticketCopy}
@@ -871,6 +874,7 @@ export function CartSidebar({
     error,
     isLoading,
     isMutating,
+    isSigningOut,
     isSidebarOpen,
     lineSync,
     lines,
@@ -920,7 +924,8 @@ export function CartSidebar({
       cartFailedMessage={cartFailedMessage}
       retryLabel={retryLabel}
       onRetry={retryRead}
-      mutating={isMutating}
+      mutating={isMutating || isSigningOut}
+      linesDisabled={isSigningOut}
       errorMessage={error && errorText(error, ticketCopy)}
       lines={views}
       promotions={displayPromotions}
