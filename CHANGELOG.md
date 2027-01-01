@@ -9,10 +9,12 @@ changed and what a site must do to take it: **must** (it will not compile, or it
 breaks), **notice** (it behaves differently with no code change) and **may**
 (opt-in).
 
-## [Unreleased]
+## [0.22.1] - 2027-01-01
 
-Sign out waits for the cart (WINE-8683). A site that uses the kit's own cart controls
-needs no code change; one with its own drawer or buttons should make a small one.
+Sign out waits for the cart (WINE-8683). This fixes the known limit of 0.22.0: a bottle
+still being added at Sign out no longer stays in the browser. A site that uses the kit's
+own cart controls needs no code change; one with its own drawer or buttons should make a
+small one.
 
 - **notice:** a bottle that is still being added when the customer presses Sign out
   goes into their account too, the first one included, if the store answers in time. `signOut()` lets cart changes
