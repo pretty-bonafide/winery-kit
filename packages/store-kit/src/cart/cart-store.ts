@@ -146,6 +146,8 @@ let adapterVersion = 0;
 // then shows what the platform has, and a failed add stays beside its cart. The
 // answer to an add tells only of the line it wrote.
 let checkoutWrites = 0;
+// Those of them that have gone to the store: they end if this page comes back.
+let checkoutsGone = 0;
 let signOutsPressed = 0;
 let signOutsAnswered = 0;
 const serverLineIds = new Map<string, string>();
@@ -732,6 +734,7 @@ async function waitForWritableCart() {
  * add still waiting for its answer rejects with `error`. */
 function forgetPendingWork(error: CartRequestError) {
   checkoutWrites = 0;
+  checkoutsGone = 0;
   serverLineIds.clear();
   optimisticInputs.clear();
   pendingQuantity.clear();
@@ -981,6 +984,7 @@ export const cartStore = {
       const { url } = await adapter.createCheckout(checkoutInputOf(acquisition));
       refuseAfterPress();
       window.location.href = appendUtmToUrl(url, acquisition.utm);
+      checkoutsGone += 1;
     } catch (error) {
       if (hasPageSignedOut()) throw error;
       markRefusedTicketLines(error, asked);
@@ -1049,5 +1053,12 @@ if (typeof window !== 'undefined') {
 
   window.addEventListener('pg:cart-open', () => {
     cartStore.openSidebar();
+  });
+
+  // The Back button brought the page back as it was left. A checkout that still
+  // waits for its answer goes on.
+  window.addEventListener('pageshow', (event) => {
+    if (!event.persisted) return;
+    for (; checkoutsGone > 0; checkoutsGone -= 1) endCheckout();
   });
 }

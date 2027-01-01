@@ -33,6 +33,12 @@ needs no code change; one with its own drawer or buttons should make a small one
   token that arrives late, in this window or another, is no longer kept. The cart still
   stays when nobody was signed in on the store any more.
 
+Checkout works again after the browser's Back button (WINE-8785).
+
+- **notice:** a customer who goes to checkout and comes back with the Back button can press
+  Checkout again. Before, in browsers that keep the page, the button said "Saving..." and
+  stayed off until a reload. No code change is needed.
+
 ## [0.22.0] - 2026-12-30
 
 A customer with a price of their own sees that price in the cart drawer, on the wine page
